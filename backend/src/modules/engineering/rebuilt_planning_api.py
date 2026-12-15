@@ -1,0 +1,181 @@
+"""Published graph, material and immutable processing-route references."""
+
+from collections import defaultdict
+
+from domain.edition_routes import AssemblyChild
+from domain.material_routes import MaterialEntry
+from domain.plan_routes import RouteDesign
+from domain.production_operations import ENTRY_NODES
+from schemas.engineering_rebuilt import RouteGraphPayload
+from sqlalchemy import and_, func, select, tuple_
+from sqlalchemy.dialects.postgresql import insert
+
+from modules.engineering.persistence_rebuilt import (
+    ProcessingRoute,
+    ProcessingRouteStep,
+    Product,
+    ProductAssembly,
+    ProductAssemblyBom,
+    ProductEdition,
+    ProductMapping,
+    ProductMaterial,
+    ProductPart,
+    ProductPartBom,
+    ProductRoute,
+    ProductRouteEdge,
+    ProductRouteNode,
+)
+from modules.engineering.rebuilt_queries import (
+    get_edition_route,
+    read_route_graph,
+)
+from modules.errors import DomainError
+
+
+def material_labels_projection():
+    material = ProductMaterial
+    return select(
+        material.product_code, material.version, material.item_code, material.item_kind,
+        Product.product_name,
+        func.coalesce(ProductPart.part_name, ProductAssembly.assembly_name, Product.product_name).label("item_name"),
+    ).select_from(material).join(Product, Product.code == material.product_code).outerjoin(ProductPart, and_(
+        ProductPart.product_code == material.product_code, ProductPart.code == material.part_code,
+    )).outerjoin(ProductAssembly, and_(
+        ProductAssembly.product_code == material.product_code, ProductAssembly.version == material.version,
+        ProductAssembly.code == material.assembly_code,
+    )).subquery()
+
+
+def processing_step_references():
+    return select(ProcessingRouteStep.processing_route_id, ProcessingRouteStep.step_no,
+                  ProcessingRouteStep.process_code).subquery()
+
+
+def route_edge_references():
+    return select(ProductRouteEdge.route_id, ProductRouteEdge.source_node_code, ProductRouteEdge.target_node_code).subquery()
+
+
+def customer_product_mappings(session, customer_code, codes):
+    return {row.customer_product_code: (row.product_code, row.version)
+            for row in session.scalars(select(ProductMapping).where(
+                ProductMapping.customer_code == customer_code, ProductMapping.customer_product_code.in_(set(codes)),
+            ))}
+
+
+def read_published_designs(session, keys):
+    keys = set(keys)
+    if not keys:
+        return {}
+    headers = list(session.execute(select(ProductEdition, ProductRoute).outerjoin(ProductRoute, and_(
+        ProductRoute.product_code == ProductEdition.product_code, ProductRoute.version == ProductEdition.version,
+        ProductRoute.edition == ProductEdition.edition,
+    )).where(tuple_(ProductEdition.product_code, ProductEdition.version, ProductEdition.edition).in_(sorted(keys)))))
+    if {(row.product_code, row.version, row.edition) for row, _ in headers} != keys:
+        raise DomainError("edition_not_found", "工程版号不存在", status_code=404)
+    if any(row.state != "published" for row, _ in headers):
+        raise DomainError("plan_edition_not_published", "请选择已发布的工程版号", status_code=409, path="edition")
+    if any(route is None for _, route in headers):
+        raise DomainError("edition_route_missing", "该版号缺少工艺路线", status_code=409)
+    route_ids = {route.id for _, route in headers}
+    versions = sorted({key[:2] for key in keys})
+    assemblies = list(session.scalars(select(ProductAssembly).where(
+        tuple_(ProductAssembly.product_code, ProductAssembly.version).in_(versions),
+    )))
+    assembly_codes = {row.id: row.code for row in assemblies}
+    boms = {(row.product_code, row.version): {} for row in assemblies}
+    for row in assemblies:
+        boms[row.product_code, row.version][row.code] = []
+    for row in session.scalars(select(ProductAssemblyBom).where(
+        tuple_(ProductAssemblyBom.product_code, ProductAssemblyBom.version).in_(versions),
+    )):
+        code = row.part_code if row.child_kind == "part" else assembly_codes[row.child_assembly_id]
+        boms[row.product_code, row.version][assembly_codes[row.assembly_id]].append(
+            AssemblyChild(row.child_kind, code, row.usage_quantity))
+    parts, materials, nodes, edges = defaultdict(dict), defaultdict(dict), defaultdict(list), defaultdict(list)
+    for row in session.scalars(select(ProductPartBom).where(
+        tuple_(ProductPartBom.product_code, ProductPartBom.version).in_(versions),
+    )):
+        parts[row.product_code, row.version][row.part_code] = row.usage_quantity
+    for row in session.scalars(select(ProductMaterial).where(
+        tuple_(ProductMaterial.product_code, ProductMaterial.version).in_(versions),
+    )):
+        materials[row.product_code, row.version][row.item_code] = row.item_kind
+    for row in session.scalars(select(ProductRouteNode).where(ProductRouteNode.route_id.in_(route_ids)).order_by(ProductRouteNode.code)):
+        nodes[row.route_id].append({
+            **{field: getattr(row, field) for field in ("code", "node_kind", "part_code", "operation_node_code", "outsource_process", "x", "y", "display")},
+            "assembly_code": assembly_codes[row.assembly_id] if row.assembly_id is not None else None,
+        })
+    for row in session.scalars(select(ProductRouteEdge).where(ProductRouteEdge.route_id.in_(route_ids)).order_by(ProductRouteEdge.code)):
+        edges[row.route_id].append({field: getattr(row, field) for field in ("code", "source_node_code", "target_node_code", "display")})
+    result = {}
+    for edition, route in headers:
+        key = edition.product_code, edition.version, edition.edition
+        graph = RouteGraphPayload.model_validate({"nodes": nodes[route.id], "edges": edges[route.id]})
+        result[key] = RouteDesign(
+            route_id=route.id, nodes=tuple(graph.nodes), edges=tuple(graph.edges),
+            part_quantities=parts[key[:2]], assemblies={code: tuple(sorted(children, key=lambda child: (child.kind, child.item_code)))
+                                                      for code, children in boms.get(key[:2], {}).items()},
+            entry_points={node.code: node.operation_node_code for node in graph.nodes if node.operation_node_code in ENTRY_NODES},
+            material_kinds=materials[key[:2]],
+        )
+    return result
+
+
+def read_published_design(session, key):
+    return read_published_designs(session, {key})[key]
+
+
+def processing_routes(session, product_code, department_code, *, lock=False):
+    statement = select(ProcessingRoute).where(
+        ProcessingRoute.product_code == product_code, ProcessingRoute.department_code == department_code,
+    ).order_by(ProcessingRoute.id)
+    if lock:
+        statement = statement.with_for_update(read=True)
+    records = list(session.scalars(statement))
+    if not records:
+        return []
+    steps = defaultdict(list)
+    for step in session.scalars(select(ProcessingRouteStep).where(
+        ProcessingRouteStep.processing_route_id.in_([row.id for row in records]),
+    ).order_by(ProcessingRouteStep.processing_route_id, ProcessingRouteStep.step_no)):
+        steps[step.processing_route_id].append({
+            "step_no": step.step_no, "process_code": step.process_code, "unit_price": step.unit_price,
+        })
+    return [{
+        "id": row.id, "route_version": row.route_version, "scope_kind": row.scope_kind,
+        "scope_code": row.scope_code, "steps": steps[row.id],
+    } for row in records]
+
+
+def create_processing_route(session, product_code, payload):
+    route_id = session.scalar(insert(ProcessingRoute).values(
+        product_code=product_code, department_code=payload.department_code, scope_kind=payload.scope_kind,
+        scope_code=payload.scope_code, route_version=payload.route_version,
+    ).on_conflict_do_nothing().returning(ProcessingRoute.id))
+    if route_id is None:
+        raise DomainError("processing_route_version_exists", "该范围已配置此版本，请创建新版本", status_code=409)
+    steps = [{"step_no": index, "process_code": step.process_code, "unit_price": step.unit_price}
+             for index, step in enumerate(payload.steps, start=1)]
+    session.add_all(ProcessingRouteStep(processing_route_id=route_id, **step) for step in steps)
+    session.flush()
+    return {"id": route_id, "route_version": payload.route_version, "scope_kind": payload.scope_kind,
+            "scope_code": payload.scope_code, "steps": steps}
+
+
+def read_material_entries(session, key):
+    """Read formal receiving nodes directly from the edition graph, without another catalog."""
+    route = get_edition_route(session, key)
+    graph = read_route_graph(session, route)
+    return {node.code: MaterialEntry(
+        node.code, "finished" if node.operation_node_code == "OP-FINISHED" else "warehouse",
+        route.id, node.code, None, None,
+    ) for node in graph.nodes if node.operation_node_code in ENTRY_NODES}
+
+
+def lock_processing_routes(session, route_ids):
+    ids = {route_id for route_id in route_ids if route_id is not None}
+    found = set(session.scalars(select(ProcessingRoute.id).where(
+        ProcessingRoute.id.in_(ids),
+    ).order_by(ProcessingRoute.id).with_for_update(read=True)))
+    if found != ids:
+        raise DomainError("processing_route_missing", "内部路线版本已变化，请刷新后重试", status_code=409)

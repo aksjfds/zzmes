@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import ast
-from collections import defaultdict
+import hashlib
 import importlib
+import json
 import os
-from pathlib import Path
 import re
 import sys
+from argparse import ArgumentParser
+from collections import defaultdict
+from pathlib import Path
 
 from database_sql import SCHEMA_FILES
-
+from schema_contract import group, named_body, parse_database, tokens
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend" / "src"
@@ -190,128 +193,168 @@ def owners() -> dict[str, str]:
     return ast.literal_eval(assignment.value)
 
 
-def named_calls(node: ast.AST | None, kinds: set[str]) -> set[str]:
-    result = set()
-    for call in ast.walk(node) if node else ():
-        if not isinstance(call, ast.Call) or call_name(call) not in kinds:
-            continue
-        value = keyword(call, "name")
-        if value is None and call_name(call) == "Index" and call.args:
-            value = call.args[0]
-        if name := string(value):
-            result.add(name)
-    return result
-
-
-def orm_schema() -> dict[str, dict]:
-    result = {}
-    for path in sorted(MODULES.glob("*/persistence*.py")):
-        for cls in (node for node in tree(path).body if isinstance(node, ast.ClassDef)):
-            table_name, table_args, columns = None, None, set()
-            for node in cls.body:
-                if isinstance(node, ast.Assign):
-                    names = {target.id for target in node.targets if isinstance(target, ast.Name)}
-                    if "__tablename__" in names:
-                        table_name = string(node.value)
-                    if "__table_args__" in names:
-                        table_args = node.value
-                elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-                    if (
-                        isinstance(node.value, ast.Call)
-                        and call_name(node.value) == "mapped_column"
-                    ):
-                        columns.add(node.target.id)
-            if table_name:
-                result[table_name] = {
-                    "module": path.parent.name,
-                    "columns": columns,
-                    "constraints": named_calls(
-                        cls,
-                        {
-                            "CheckConstraint",
-                            "ForeignKey",
-                            "ForeignKeyConstraint",
-                            "UniqueConstraint",
-                        },
-                    ),
-                    "indexes": named_calls(table_args, {"Index"}),
-                }
-    return result
-
-
-def split_items(block: str) -> list[str]:
-    result, start, depth, quote = [], 0, 0, None
-    for index, character in enumerate(block):
-        if character in {"'", '"'} and (index == 0 or block[index - 1] != "\\"):
-            quote = None if quote == character else character if quote is None else quote
-        if quote is not None:
-            continue
-        depth += character == "("
-        depth -= character == ")"
-        if character == "," and depth == 0:
-            result.append(block[start:index].strip())
-            start = index + 1
-    return result + [block[start:].strip()]
-
-
-def sql_schema() -> tuple[dict[str, dict], set[str]]:
-    sql = "\n".join(path.read_text(encoding="utf-8") for path in SCHEMA_FILES)
-    sql = re.sub(r"--[^\n]*", "", sql)
-    result = {}
-    for match in re.finditer(r"CREATE TABLE\s+([a-z_][a-z0-9_]*)\s*\(", sql, re.I):
-        depth, end = 1, match.end()
-        while depth:
-            depth += sql[end] == "("
-            depth -= sql[end] == ")"
-            end += 1
-        block = sql[match.end():end - 1]
-        columns = set()
-        for item in split_items(block):
-            first = item.split(None, 1)[0].lower()
-            if first not in {"constraint", "primary", "foreign", "unique", "check"}:
-                columns.add(first)
-        result[match.group(1)] = {
-            "columns": columns,
-            "constraints": set(re.findall(r"\bCONSTRAINT\s+([a-z_][a-z0-9_]*)", block, re.I)),
-        }
-    for alter in re.finditer(
-        r"ALTER TABLE\s+([a-z_][a-z0-9_]*)\s+(.*?);",
-        sql,
-        re.I | re.S,
-    ):
-        table_name, statements = alter.groups()
-        for constraint in re.findall(
-            r"ADD CONSTRAINT\s+([a-z_][a-z0-9_]*)",
-            statements,
-            re.I,
-        ):
-            result[table_name]["constraints"].add(constraint)
-    indexes = set(re.findall(r"CREATE\s+(?:UNIQUE\s+)?INDEX\s+([a-z_][a-z0-9_]*)", sql, re.I))
-    return result, indexes
-
-
-def schema_checks(metadata: dict) -> list[str]:
-    errors, table_owners, orm = [], owners(), orm_schema()
-    sql, sql_indexes = sql_schema()
-    comparisons = (
-        ("ownership/ORM", set(table_owners), set(orm)),
-        ("SQL/ORM", set(sql), set(orm)),
+def orm_schema():
+    from schema_registry import registered_schema
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.schema import (
+        AddConstraint,
+        CreateIndex,
+        CreateSequence,
+        CreateTable,
     )
-    for label, left, right in comparisons:
-        for name in sorted(left ^ right):
-            errors.append(f"{label} table mismatch: {name}")
-    for name in sorted(set(sql) & set(orm)):
-        if table_owners.get(name) != orm[name]["module"]:
-            errors.append(f"owner mismatch: {name}")
-        if name not in metadata[orm[name]["module"]]["owns"]:
-            errors.append(f"descriptor owner missing: {orm[name]['module']}.{name}")
-        for column in sorted(sql[name]["columns"] ^ orm[name]["columns"]):
-            errors.append(f"column mismatch: {name}.{column}")
-        for constraint in sorted(sql[name]["constraints"] ^ orm[name]["constraints"]):
-            errors.append(f"constraint mismatch: {name}.{constraint}")
-    orm_indexes = {value for table in orm.values() for value in table["indexes"]}
-    for name in sorted(sql_indexes ^ orm_indexes):
-        errors.append(f"index mismatch: {name}")
+
+    metadata, model_owners = registered_schema()
+    dialect = postgresql.dialect()
+    tables = sorted(metadata.tables.values(), key=lambda table: table.name)
+    definitions = [
+        str(CreateTable(table, include_foreign_key_constraints=()).compile(dialect=dialect))
+        for table in tables
+    ]
+    for table in tables:
+        definitions.extend(
+            str(AddConstraint(foreign_key, isolate_from_table=False).compile(dialect=dialect))
+            for foreign_key in table.foreign_key_constraints
+        )
+        definitions.extend(str(CreateIndex(index).compile(dialect=dialect)) for index in table.indexes)
+    definitions.extend(
+        str(CreateSequence(sequence).compile(dialect=dialect))
+        for sequence in metadata._sequences.values()
+    )
+    return parse_database(";\n".join(definitions)), model_owners
+
+
+def has_lookup_path(contract, table_name: str, columns: list[str]) -> bool:
+    table = contract.tables.get(table_name)
+    if table is None or any(column not in table.columns for column in columns):
+        return False
+    keys = []
+    for constraint in table.constraints:
+        _, body = named_body(constraint)
+        if body[:2] == ("primary", "key") or body[:1] == ("unique",):
+            fields, _ = group(body[body.index("("):])
+            keys.append(list(fields[::2]))
+    for definition in contract.indexes.values():
+        on_at = definition.index("on")
+        if definition[on_at + 1] != table_name:
+            continue
+        start, end = definition.index("("), definition.index(")")
+        fields = list(definition[start + 1:end])
+        tail = definition[end + 1:]
+        if tail and not (
+            tail[:1] == ("where",) and len(tail) == 5
+            and tail[1] in columns and tail[2:] == ("is", "not", "null")
+        ):
+            continue
+        keys.append(fields)
+    return any(key[:len(columns)] == columns for key in keys)
+
+
+def rule_checks(contract) -> list[str]:
+    catalog = json.loads((ROOT / "database" / "constraint_catalog.json").read_text(encoding="utf-8"))
+    if catalog.get("version") != 1:
+        return ["Unsupported database constraint catalog version"]
+    errors = []
+    function_specs, trigger_specs = catalog["functions"], catalog["triggers"]
+    if set(function_specs) != set(contract.functions):
+        errors.append("Database function catalog mismatch")
+    if set(trigger_specs) != set(contract.triggers):
+        errors.append("Database trigger catalog mismatch")
+    for name, spec in function_specs.items():
+        actual = contract.functions.get(name)
+        if actual is None:
+            continue
+        expected_signature = tokens(spec["signature"])
+        digest = hashlib.sha256(actual.body.encode("utf-8")).hexdigest()
+        if (actual.signature != expected_signature or actual.returns != tokens(spec["returns"])
+                or actual.language != "plpgsql" or digest != spec["body_sha256"]):
+            errors.append(f"Database function contract mismatch: {name}")
+        source_file = ROOT / "database" / spec["file"]
+        if not source_file.is_file() or source_file not in SCHEMA_FILES:
+            errors.append(f"Function source is outside the import order: {name}")
+        elif not re.search(
+            r"^\s*CREATE\s+FUNCTION\s+" + re.escape(name) + r"\s*\(",
+            source_file.read_text(encoding="utf-8"), re.MULTILINE | re.IGNORECASE,
+        ):
+            errors.append(f"Function is missing from its declared source: {name}")
+        for path in spec["lookup_paths"]:
+            if not has_lookup_path(contract, path["table"], path["columns"]):
+                errors.append(f"Missing function lookup index: {name} {path}")
+    for name, spec in trigger_specs.items():
+        actual = contract.triggers.get(name)
+        if actual is None:
+            continue
+        arguments = tokens(", ".join("'" + arg.replace("'", "''") + "'" for arg in spec["arguments"]))
+        if (actual.table != spec["table"] or actual.function != spec["function"]
+                or actual.timing != spec["timing"].lower() or actual.events != tokens(spec["events"])
+                or actual.arguments != arguments or actual.deferred != spec["deferred"]):
+            errors.append(f"Database trigger contract mismatch: {name}")
+        if actual.function == "require_open_operation":
+            table = contract.tables[actual.table]
+            if len(spec["arguments"]) == 1:
+                if spec["arguments"][0] not in table.columns:
+                    errors.append(f"Invalid operation field in trigger: {name}")
+            else:
+                parent, reference = spec["arguments"]
+                if (reference not in table.columns or parent not in contract.tables
+                        or "created_ledger_no" not in contract.tables[parent].columns
+                        or not has_lookup_path(contract, parent, ["no"])):
+                    errors.append(f"Invalid operation parent in trigger: {name}")
+    return errors
+
+
+def readiness_checks() -> list[str]:
+    catalog = json.loads((ROOT / "database" / "constraint_catalog.json").read_text(encoding="utf-8"))
+    definitions = {node.targets[0].id: ast.literal_eval(node.value)
+                   for node in tree(BACKEND / "schema_readiness.py").body
+                   if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+                   and node.targets[0].id in {"REQUIRED_GUARDS", "REQUIRED_FUNCTIONS"}}
+    guards = {(spec["table"], name, spec["function"], spec["deferred"])
+              for name, spec in catalog["triggers"].items()}
+    errors = []
+    if set(definitions.get("REQUIRED_GUARDS", ())) != guards:
+        errors.append("Readiness trigger contract does not match the database catalog")
+    if set(definitions.get("REQUIRED_FUNCTIONS", ())) != set(catalog["functions"]):
+        errors.append("Readiness function contract does not match the database catalog")
+    return errors
+
+
+def schema_checks(descriptors_by_module: dict) -> list[str]:
+    errors, table_owners = [], owners()
+    sql_contract = parse_database("\n".join(path.read_text(encoding="utf-8") for path in SCHEMA_FILES))
+    errors.extend(rule_checks(sql_contract) + readiness_checks())
+    try:
+        orm_contract, model_owners = orm_schema()
+    except (AttributeError, ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        return [*errors, f"Target ORM compilation: {type(exc).__name__}: {exc}"]
+
+    sql, orm = sql_contract.tables, orm_contract.tables
+    declared_owners = defaultdict(list)
+    for module, descriptor in descriptors_by_module.items():
+        for name in descriptor["owns"]:
+            declared_owners[name].append(module)
+    for name in sorted(set(sql) | set(orm) | set(table_owners) | set(declared_owners)):
+        owner = table_owners.get(name)
+        if name not in sql or name not in orm:
+            errors.append(f"SQL/ORM table mismatch: {name}")
+        if owner is None or owner != model_owners.get(name) or declared_owners[name] != [owner]:
+            errors.append(f"ownership/descriptor/ORM mismatch: {name}")
+        if name not in sql or name not in orm:
+            continue
+        sql_table, orm_table = sql[name], orm[name]
+        for column in sorted(sql_table.columns.keys() | orm_table.columns.keys()):
+            if sql_table.columns.get(column) != orm_table.columns.get(column):
+                errors.append(f"column contract mismatch: {name}.{column}")
+        for label, difference in (
+            ("missing from ORM", sql_table.constraints - orm_table.constraints),
+            ("missing from SQL", orm_table.constraints - sql_table.constraints),
+        ):
+            for constraint in sorted(difference):
+                errors.append(f"constraint {label}: {name} {' '.join(constraint)}")
+    for name in sorted(sql_contract.indexes.keys() | orm_contract.indexes.keys()):
+        if sql_contract.indexes.get(name) != orm_contract.indexes.get(name):
+            errors.append(f"index contract mismatch: {name}")
+    if sql_contract.sequences != orm_contract.sequences:
+        errors.append("SQL/ORM sequence contract mismatch")
     return errors
 
 
@@ -331,10 +374,13 @@ def frontend_checks() -> list[str]:
                 target = None
             if target is None:
                 continue
-            parts = target.resolve().relative_to(FRONTEND.resolve()).parts
-            if relative.parts[0] == "shared" and parts[0] == "features":
+            resolved = target.resolve()
+            if not resolved.is_relative_to(FRONTEND):
+                continue
+            parts = resolved.relative_to(FRONTEND).parts
+            if relative.parts[0] == "shared" and parts[:1] == ("features",):
                 errors.append(f"{path.relative_to(ROOT)}: shared -> feature")
-            if relative.parts[0] == "features" and parts[0] == "features":
+            if relative.parts[0] == "features" and parts[:1] == ("features",):
                 source, destination = relative.parts[1], parts[1]
                 if (
                     source != destination
@@ -345,24 +391,158 @@ def frontend_checks() -> list[str]:
 
 
 def application_check() -> list[str]:
-    os.environ.setdefault("APP_ENV", "development")
-    sys.path[:0] = [str(BACKEND), str(ROOT)]
     try:
         app = importlib.import_module("main").app
-    except Exception as exc:
+        paths = app.openapi()["paths"]
+        expected = {
+            "/": {"get"},
+            "/login-options": {"get"},
+            "/login": {"post"},
+            "/current_user": {"get"},
+            "/logout": {"post"},
+            "/admin/accounts": {"get", "post"},
+            "/admin/accounts/{account_id}": {"put"},
+            "/admin/accounts/{account_id}/state": {"put"},
+            "/admin/accounts/{account_id}/permissions": {"put"},
+            "/production-departments": {"get"},
+            "/production-departments/process-nodes": {"get"},
+            "/production-departments/workshops": {"get"},
+            "/workshop-catalog/workers": {"get", "post"},
+            "/workshop-catalog/workers/{code}": {"put"},
+            "/workshop-catalog/processes": {"get", "post"},
+            "/workshop-catalog/processes/{code}": {"put"},
+            "/products": {"get", "post"},
+            "/products/detail": {"get", "put"},
+            "/products/versions": {"post"},
+            "/products/editions": {"get", "post"},
+            "/products/editions/publish": {"post"},
+            "/products/customer-codes": {"get", "put"},
+            "/products/bom": {"put"},
+            "/products/assembly-bom": {"put"},
+            "/products/route": {"put"},
+            "/customers": {"get", "post"},
+            "/customer-orders": {"get", "post"},
+            "/customer-orders/detail": {"get"},
+            "/customer-orders/close": {"post"},
+            "/production-plans": {"get", "post"},
+            "/production-plans/detail": {"get", "put"},
+            "/production-plans/order-plan-links": {"get"},
+            "/production-plans/actions": {"post"},
+            "/production-plans/freeze": {"put"},
+            "/stocking-plans": {"get", "post"},
+            "/stocking-plans/detail": {"get", "put"},
+            "/stocking-plans/actions": {"post"},
+            "/stocking-plans/preparation-options": {"get"},
+            "/operation-tasks": {"get"},
+            "/operation-tasks/schedule-context": {"get"},
+            "/operation-tasks/schedule": {"put"},
+            "/operation-tasks/processing-routes": {"get", "put"},
+            "/materials/current": {"get"},
+            "/materials/summary": {"get"},
+            "/departments/{department_code}/work-orders": {"get"},
+            "/production-progress": {"get"},
+            "/production-progress/orders": {"get"},
+            "/workshop/assignments": {"get", "post"},
+            "/workshop/repairs": {"get", "post"},
+            "/workshop/repairs/stock-options": {"get"},
+            "/workshop/executions/sources": {"get"},
+            "/workshop/executions/result": {"post"},
+            "/workshop/assignments/inspection-options": {"get"},
+            "/workshop/assignments/stock-options": {"get"},
+            "/quality/inspections": {"get"},
+            "/quality/inspections/send": {"post"},
+            "/quality/inspections/receive": {"post"},
+            "/quality/inspections/result": {"post"},
+            "/quality/inspections/assignments": {"get", "post"},
+            "/quality/results/detail": {"get"},
+            "/quality/result-transfers": {"get", "post"},
+            "/quality/result-transfers/receive": {"post"},
+            "/products/processing-routes": {"post"},
+            "/warehouse-stock": {"get"},
+            "/warehouse-stock/bins": {"get"},
+            "/warehouse-stock/sources": {"get"},
+            "/material-requests": {"get", "post"},
+            "/material-requests/stock-options": {"get"},
+            "/material-requests/detail": {"get"},
+            "/material-handoffs": {"get"},
+            "/material-handoffs/detail": {"get"},
+            "/material-handoffs/inbound-options": {"get"},
+            "/material-handoffs/internal-options": {"get"},
+            "/material-handoffs/inbound": {"post"},
+            "/material-handoffs/outbound": {"post"},
+            "/material-handoffs/internal": {"post"},
+            "/material-handoffs/actions": {"post"},
+            "/sales-shipments": {"get", "post"},
+            "/sales-shipments/detail": {"get"},
+            "/sales-shipments/stock-options": {"get"},
+            "/sales-shipments/sources": {"get"},
+            "/sales-shipments/actions": {"post"},
+            "/operations/detail": {"get"},
+            "/operations/trace": {"get"},
+            "/operations/material-trace": {"get"},
+            "/operations": {"get"},
+            "/workbench/todos": {"get"},
+            "/documents/detail": {"get"},
+            "/departments/{department_code}/reports/query": {"post"},
+            "/departments/{department_code}/reports.xlsx": {"post"},
+            "/production-plans/reports/plan-choices": {"get"},
+            "/production-plans/reports/query": {"post"},
+            "/production-plans/reports/production.xlsx": {"post"},
+        }
+        if {path: set(actions) for path, actions in paths.items()} != expected:
+            return ["Main application route contract does not match"]
+        registrations = [(route.path, method) for route in app.routes for method in getattr(route, "methods", ())]
+        if len(set(registrations)) != len(registrations):
+            return ["Main application registers duplicate routes"]
+        if not {("/health", "GET"), ("/health", "HEAD"), ("/ready", "GET")} <= set(registrations):
+            return ["Main application is missing health or readiness routes"]
+        def has_csrf(dependant):
+            return (getattr(dependant.call, "__name__", "") == "get_csrf_session"
+                    or any(has_csrf(child) for child in dependant.dependencies))
+        for route in app.routes:
+            if (getattr(route, "methods", set()) & {"POST", "PUT", "PATCH", "DELETE"}
+                    and route.path != "/login" and not has_csrf(route.dependant)):
+                return [f"Missing CSRF dependency: {route.path}"]
+        for path, actions in paths.items():
+            if path.startswith("/production-plans/reports/"):
+                continue
+            if not path.startswith((
+                "/production-plans", "/stocking-plans", "/operation-tasks", "/workshop/", "/quality/",
+                "/warehouse-stock", "/material-requests", "/material-handoffs", "/sales-shipments", "/operations/",
+            )):
+                continue
+            for method, operation in actions.items():
+                if method in {"post", "put"} and not any(
+                    parameter.get("in") == "header"
+                    and parameter.get("name", "").lower() == "idempotency-key"
+                    and parameter.get("required")
+                    for parameter in operation.get("parameters", ())
+                ):
+                    return [f"Missing required idempotency header: {method} {path}"]
+    except (AttributeError, ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
         return [f"application import: {type(exc).__name__}: {exc}"]
     print(f"Application import: {app.title!r}, {len(app.routes)} routes")
     return []
 
 
 def main() -> int:
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--schema-only", action="store_true",
+        help="Check target SQL/ORM and constraint contracts without importing the application.",
+    )
+    args = parser.parse_args()
+    sys.path[:0] = [str(BACKEND), str(ROOT)]
     errors = []
     try:
         metadata = descriptors()
-        dependency_errors, graph = dependency_checks(metadata)
-        errors += dependency_errors + cycle_checks(graph)
-        errors += router_checks(metadata) + structure_checks()
-        errors += schema_checks(metadata) + frontend_checks() + application_check()
+        errors += schema_checks(metadata)
+        if not args.schema_only:
+            dependency_errors, graph = dependency_checks(metadata)
+            errors += dependency_errors + cycle_checks(graph)
+            errors += router_checks(metadata) + structure_checks() + frontend_checks()
+            os.environ.setdefault("APP_ENV", "development")
+            errors += application_check()
     except (OSError, SyntaxError, ValueError, KeyError) as exc:
         errors.append(f"check infrastructure: {type(exc).__name__}: {exc}")
     if errors:
@@ -370,7 +550,7 @@ def main() -> int:
             print(f"ERROR: {error}")
         print(f"Architecture check failed with {len(set(errors))} issue(s)")
         return 1
-    print("Architecture check passed")
+    print("Target schema check passed" if args.schema_only else "Architecture check passed")
     return 0
 
 

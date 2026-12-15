@@ -1,0 +1,1781 @@
+{
+  "version": 1,
+  "functions": {
+    "assert_task_step": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Validate a local step reference against the task's actual route.",
+      "signature": "p_task_id BIGINT, p_step_no INTEGER, p_process_code TEXT DEFAULT NULL, p_require_step BOOLEAN DEFAULT FALSE",
+      "returns": "VOID",
+      "body_sha256": "452f91bd69bf3b0479a3e34366f1e3801c24dcecf6b9b6daad4f091cb586c6ee",
+      "lookup_paths": [
+        {
+          "table": "operation_task",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "processing_route_step",
+          "columns": [
+            "processing_route_id",
+            "step_no"
+          ]
+        }
+      ]
+    },
+    "check_task_plan_reference": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Protect the polymorphic plan-item reference and manual-QC identity.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "99f43e248598d92e28179a52445592866709f16bde3cff83c9c2a69ca55df490",
+      "lookup_paths": [
+        {
+          "table": "production_plan_item",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "stocking_plan_item",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    "protect_plan_item_identity": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Reverse protection for both polymorphic plan-item parents.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "ca48ee68f35f42b8f8c6d195e8b8ec6c40397647ae271d489c90b845f3de055c",
+      "lookup_paths": [
+        {
+          "table": "operation_task",
+          "columns": [
+            "plan_type",
+            "plan_id"
+          ]
+        }
+      ]
+    },
+    "check_processing_scope": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Protect the polymorphic organization scope without interpreting a route.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "40e85b0cc161510f4be38fcfd69b04bec7a99cfa85cb254aba5440d7a8ee8882",
+      "lookup_paths": [
+        {
+          "table": "department",
+          "columns": [
+            "code"
+          ]
+        },
+        {
+          "table": "group",
+          "columns": [
+            "code"
+          ]
+        },
+        {
+          "table": "workshop",
+          "columns": [
+            "code"
+          ]
+        }
+      ]
+    },
+    "protect_processing_scope_parent": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Reverse protection of processing-route department/group/workshop references.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "05ce97ff7b479c7ff64ce785d72806b53397d43e241211c517f7cdbb444f4402",
+      "lookup_paths": [
+        {
+          "table": "processing_route",
+          "columns": [
+            "scope_kind",
+            "scope_code"
+          ]
+        }
+      ]
+    },
+    "check_worker_inspection_pay": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Keep QC worker pay and account binding valid when workers change.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "d4309d7cbcb07de2062bb98b0c58fe991fcd0516f9a5bc3d28b33e72bd7d2534",
+      "lookup_paths": [
+        {
+          "table": "workshop",
+          "columns": [
+            "code"
+          ]
+        },
+        {
+          "table": "users",
+          "columns": [
+            "worker_code"
+          ]
+        }
+      ]
+    },
+    "check_account_worker_binding": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Validate the real QC-account-to-worker relation.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "c9d4a012a9475ccdbf937eaa1632809fb1406d2e6a0d8a2b5596725fc592775f",
+      "lookup_paths": [
+        {
+          "table": "worker",
+          "columns": [
+            "code"
+          ]
+        },
+        {
+          "table": "workshop",
+          "columns": [
+            "code"
+          ]
+        }
+      ]
+    },
+    "protect_workshop_inspection_binding": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Reverse account/pay protection when a workshop department changes.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "5f7ab3cb5a6ab871cf563a8dfc7e2d347e68f3d46b56b2165127fd6dfd817596",
+      "lookup_paths": [
+        {
+          "table": "worker",
+          "columns": [
+            "workshop_code"
+          ]
+        },
+        {
+          "table": "users",
+          "columns": [
+            "worker_code"
+          ]
+        }
+      ]
+    },
+    "check_stock_progress_scope": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Protect stock/progress/route/task edition consistency.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "062f8125d5ab5101d8ca39f42472efe99ef6044116576e91c00a6adce220e218",
+      "lookup_paths": [
+        {
+          "table": "stock",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "product_route",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "operation_task",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    "check_operation_stock_scope": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Validate balance references while allowing internal QC and assembly inputs.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "8fc14599d45af59f502aa97c0fc89840467a7ebf8a7b6b527aeff7c61b1a6416",
+      "lookup_paths": [
+        {
+          "table": "stock",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "operation_task",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "worker",
+          "columns": [
+            "code"
+          ]
+        },
+        {
+          "table": "workshop",
+          "columns": [
+            "code"
+          ]
+        }
+      ]
+    },
+    "check_assignment_reference": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Protect assignment task/route/step/process/worker/output references.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "03e3627e7844108d460a552ab3839ed8b5aa9c89f4c916a1145f0ea5fb1cc871",
+      "lookup_paths": [
+        {
+          "table": "operation_task",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "worker",
+          "columns": [
+            "code"
+          ]
+        },
+        {
+          "table": "process",
+          "columns": [
+            "code"
+          ]
+        },
+        {
+          "table": "stock",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    "check_repair_reference": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Protect repair root assignment and unchanged process scope.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "97de7c07b9abe1deab0de38f7f2e49cb2357410e9c644fe14c7e870b0e2a4969",
+      "lookup_paths": [
+        {
+          "table": "inspection_result",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "processing_record",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "assignment",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "process",
+          "columns": [
+            "code"
+          ]
+        },
+        {
+          "table": "worker",
+          "columns": [
+            "code"
+          ]
+        }
+      ]
+    },
+    "check_processing_record_reference": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Protect optional common prior-progress identity without merging source histories.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "8611d61b6748b9a2491abb7d0916b6e52cb92087a5629d19c095be0a7bdce310",
+      "lookup_paths": [
+        {
+          "table": "assignment",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "stock_progress",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    "check_progress_process_step": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Validate a completed process against its actual task and optional route.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "c6228a45c4d3d0c5c4ab0bc76e6963bbc9ccb210fd5c3ccf5497eb05284ffed1",
+      "lookup_paths": []
+    },
+    "check_inspection_reference": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Validate internal or independent QC references, including manual stocking QC.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "59b7786dbd7bed054255c32aab5af06dd11e430015e88ff2d70d65909c4ab09e",
+      "lookup_paths": [
+        {
+          "table": "processing_record",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "inspection_result",
+          "columns": [
+            "processing_record_no"
+          ]
+        },
+        {
+          "table": "assignment",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "operation_task",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "processing_route_step",
+          "columns": [
+            "processing_route_id",
+            "step_no"
+          ]
+        },
+        {
+          "table": "process",
+          "columns": [
+            "code"
+          ]
+        }
+      ]
+    },
+    "check_quality_assignment_worker": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Validate the one inspector's actual workshop and pay category.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "9f5b2247edb9420c4ae65ed6c6741a116109210904d47e19050667ac80a93f5d",
+      "lookup_paths": [
+        {
+          "table": "inspection",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "worker",
+          "columns": [
+            "code"
+          ]
+        }
+      ]
+    },
+    "check_inspection_result_reference": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Protect result/inspection/account references without duplicating permission logic.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "b593639b874bc2bd13206614c861a02f684015db4dd15c227a0ea579dfa2a2b4",
+      "lookup_paths": [
+        {
+          "table": "processing_record",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "inspection",
+          "columns": [
+            "processing_record_no"
+          ]
+        },
+        {
+          "table": "quality_assignment",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "users",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    "check_assignment_source_reference": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Protect ordinary-dispatch and repair main-material source scope.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "b126014b1b2605ca8d673d421da574391d7616f23a1d996d12691b42ced5810c",
+      "lookup_paths": [
+        {
+          "table": "assignment",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "repair",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "stock_in_operation",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    "check_handoff_line_reference": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Protect handoff sender, receiver, target edition and per-request-line references.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "ac4103c7d108ddbe25a730dfbf286e50b0cbc877ee1a4c22e492f9a8c8ae5b04",
+      "lookup_paths": [
+        {
+          "table": "material_handoff",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "stock_in_operation",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "stock_in_warehouse",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "warehouse_bin",
+          "columns": [
+            "code"
+          ]
+        },
+        {
+          "table": "operation_task",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "stock",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "product_material",
+          "columns": [
+            "product_code",
+            "version",
+            "item_code"
+          ]
+        },
+        {
+          "table": "material_request_item",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "material_request",
+          "columns": [
+            "no"
+          ]
+        }
+      ]
+    },
+    "check_request_item_warehouse": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Protect the one-source-warehouse request relation.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "e611dde563a9ceb00f38cac73ef48829b7f015f69c9fdafd9090d15bc82467b4",
+      "lookup_paths": [
+        {
+          "table": "material_request",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "stock_in_warehouse",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    "check_transit_reference": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Validate transit snapshot references, retaining the dispatched source progress.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "7cd3e68e54ecc161871f02a7b4bcf1f66a8890c5e6ee628d1d5e4e5a6d591d90",
+      "lookup_paths": [
+        {
+          "table": "material_handoff_line",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "material_handoff",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "stock_in_operation",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "stock_in_warehouse",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    "check_sales_stock_reference": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Protect actual finished-stock identity without warehouse-type flags.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "e056abde960442ad4085a700152087e4f7cbdea67d28833840b956ab957b0474",
+      "lookup_paths": [
+        {
+          "table": "stock_in_warehouse",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "stock",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "product_material",
+          "columns": [
+            "product_code",
+            "version",
+            "item_code"
+          ]
+        }
+      ]
+    },
+    "check_source_balance_reference": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Bound the projection to its immutable positive receipt, without replaying history.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "3f9de4a04f344bf406f2783c260e810a0d92cb32a280842a1cd7ef9fc4e54cad",
+      "lookup_paths": [
+        {
+          "table": "operation_ledger_line",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    "check_reservation_reference": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Protect reservation-to-credit-to-handoff position references.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "65c15decc408c98b0cad0a382eb42d30364cae23123e32134fcd9353afd7546f",
+      "lookup_paths": [
+        {
+          "table": "operation_ledger_line",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "material_handoff_line",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    "check_ledger_reservation_reference": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Keep reservation movements separate from stock and at their real position.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "8ad04a3c1c1f590c6b811ab972de879cc134e0ca384c9ad446422948547e13ff",
+      "lookup_paths": [
+        {
+          "table": "stock_reservation",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "operation_ledger_line",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    "check_result_output_reference": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Validate only final positive result outputs after same-operation conversion completes.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "934424513213a3400a4b499ffe945facd569a779b0c2d74db2f418d896aae2f8",
+      "lookup_paths": [
+        {
+          "table": "operation_ledger_line",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "inspection_result",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "stock_in_operation",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "processing_record",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "assignment",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "quality_assignment",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "inspection",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "material_stock_consumption",
+          "columns": [
+            "source_ledger_line_id"
+          ]
+        }
+      ]
+    },
+    "check_inspection_handoff_reference": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Validate inspection and its fully created handoff without choosing a QC node.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "80b11ec7c6abde76d514205beb1346e3d5608a5eca7856f6e3d931ab1ae06471",
+      "lookup_paths": [
+        {
+          "table": "material_handoff",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "processing_record",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "assignment",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "material_handoff_line",
+          "columns": [
+            "handoff_no"
+          ]
+        }
+      ]
+    },
+    "protect_result_transfer_reference": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Claim one result category for one whole handoff while allowing multiple source lines.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "c21fff87ad5b15bf792a2b811180a64014c2df25c33785ee2f137b94ee0d419d",
+      "lookup_paths": [
+        {
+          "table": "inspection_result",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "material_handoff_line",
+          "columns": [
+            "inspection_result_no",
+            "result_type"
+          ]
+        }
+      ]
+    },
+    "protect_processing_route_steps": {
+      "file": "schema/14_immutable_facts.sql",
+      "purpose": "Lock the configuration parent before protecting all steps of a used route version.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "0d236d97ce132c0cdadec7543a7c112f7f2b86930742938d14b6dc3d7bbad420",
+      "lookup_paths": [
+        {
+          "table": "processing_route",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "assignment",
+          "columns": [
+            "processing_route_id"
+          ]
+        }
+      ]
+    },
+    "protect_processing_route_version": {
+      "file": "schema/14_immutable_facts.sql",
+      "purpose": "Protect a used processing-route identity, keeping revision changes in new rows.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "fcee5e85b163a1396e08f1b528c9f84dfff46568f3b4fe4f88cf0aeac9325b90",
+      "lookup_paths": [
+        {
+          "table": "assignment",
+          "columns": [
+            "processing_route_id"
+          ]
+        }
+      ]
+    },
+    "reject_fact_change": {
+      "file": "schema/14_immutable_facts.sql",
+      "purpose": "Protect append-only business facts and immutable progress content.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "7f3f4d640d83d7b824c322989b33492f29e4eb6306687b201bb4888714e67d35",
+      "lookup_paths": []
+    },
+    "protect_quantity_dimensions": {
+      "file": "schema/14_immutable_facts.sql",
+      "purpose": "Keep historical balance dimensions fixed while allowing numeric projection changes.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "08d7ba7e2024023b465c86b4df56a44794922a6d9ada1983f8a04759f83fefe0",
+      "lookup_paths": []
+    },
+    "protect_progress_extension": {
+      "file": "schema/14_immutable_facts.sql",
+      "purpose": "Freeze progress child collections before they can change historical meaning.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "30dc891d2cdf85cbd505642bbfc3ef0cb40406803ceceb34db0e285b8f155307",
+      "lookup_paths": [
+        {
+          "table": "stock_progress",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "stock_in_operation",
+          "columns": [
+            "progress_id"
+          ]
+        },
+        {
+          "table": "stock_in_warehouse",
+          "columns": [
+            "progress_id"
+          ]
+        },
+        {
+          "table": "stock_in_transit",
+          "columns": [
+            "progress_id"
+          ]
+        },
+        {
+          "table": "processing_record",
+          "columns": [
+            "prior_progress_id"
+          ]
+        },
+        {
+          "table": "material_handoff_line",
+          "columns": [
+            "target_progress_id"
+          ]
+        }
+      ]
+    },
+    "protect_reservation_release": {
+      "file": "schema/14_immutable_facts.sql",
+      "purpose": "Preserve reservation identity and record release only once.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "8c084a005ef5fdfd0fa3672fed9a7308c6b1577dfcc36a4fbc5277e0eb7c4b95",
+      "lookup_paths": []
+    },
+    "assert_operation_open": {
+      "file": "schema/14_immutable_facts.sql",
+      "purpose": "Serialize the immutable operation boundary; the completed header is inserted last.",
+      "signature": "p_operation_no TEXT",
+      "returns": "VOID",
+      "body_sha256": "9d601260011a869aeb1ce2c4cb9cbe1d24b75505ea9d3c3359b7d921c3bdb7fb",
+      "lookup_paths": [
+        {
+          "table": "operation_ledger",
+          "columns": [
+            "no"
+          ]
+        }
+      ]
+    },
+    "require_open_operation": {
+      "file": "schema/14_immutable_facts.sql",
+      "purpose": "Reject late facts without legacy compatibility or extra posting-state columns.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "3f2edd855a4374da5fac47c61d6a4badf0464a1107105ab3cd894a325440f19e",
+      "lookup_paths": []
+    },
+    "protect_handoff_milestones": {
+      "file": "schema/14_immutable_facts.sql",
+      "purpose": "Keep handoff identity and each actual send/receive milestone immutable.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "390ae8e497021a0d402c7a017a4efc4d71c3fdb7580857ff2a8dca09cc79bdc2",
+      "lookup_paths": []
+    },
+    "protect_shipment_milestones": {
+      "file": "schema/14_immutable_facts.sql",
+      "purpose": "Keep sales confirmation separate from the immutable physical-departure fact.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "0c7d87fb052d3a29479f311075031c9145184e132b52c36e5f8d4e98ea973b70",
+      "lookup_paths": []
+    },
+    "check_consumption_references": {
+      "file": "schema/14_immutable_facts.sql",
+      "purpose": "Protect physical source/debit/output directions with bounded primary-key reads.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "32d00921f6d8e3976d28bda69fc5d8019546bdc7b90a857948b9cd020c46b695",
+      "lookup_paths": [
+        {
+          "table": "operation_ledger_line",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "operation_ledger",
+          "columns": [
+            "no"
+          ]
+        }
+      ]
+    },
+    "check_reservation_open_operation": {
+      "file": "schema/14_immutable_facts.sql",
+      "purpose": "Allow reservation facts only as part of the original handoff creation.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "f2b59912d24bdf260f8607d5a606a83aeba49b271bd56941485f4b3ed05a7e26",
+      "lookup_paths": [
+        {
+          "table": "material_handoff_line",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "material_handoff",
+          "columns": [
+            "no"
+          ]
+        }
+      ]
+    },
+    "protect_task_identity": {
+      "file": "schema/14_immutable_facts.sql",
+      "purpose": "Keep actual task, plan, node and material identity stable during scheduling.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "0d2aff9d3a5c5ebeffbc8e94a4f13d85fec36f839162fd0f3b10ff21ae5f40ee",
+      "lookup_paths": []
+    },
+    "protect_route_identity": {
+      "file": "schema/14_immutable_facts.sql",
+      "purpose": "Keep an actual route ID permanently tied to the same product edition.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "d96f249aff824079670aa9d423638e61167391a28e7210d07f69d261ec56ed34",
+      "lookup_paths": []
+    },
+    "protect_warehouse_custody": {
+      "file": "schema/14_immutable_facts.sql",
+      "purpose": "Protect historical and pending warehouse-custody references.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "5c2fc03105b42d8cd38136a2225cfbde187665b31ac4d25fe786ec0b474cf650",
+      "lookup_paths": [
+        {
+          "table": "stock_in_warehouse",
+          "columns": [
+            "warehouse_code"
+          ]
+        },
+        {
+          "table": "material_handoff_line",
+          "columns": [
+            "target_warehouse_code"
+          ]
+        }
+      ]
+    }
+  },
+  "triggers": {
+    "task_plan_reference": {
+      "table": "operation_task",
+      "function": "check_task_plan_reference",
+      "timing": "BEFORE",
+      "events": "INSERT OR UPDATE OF plan_type, plan_id, product_code, version, edition, preparation_qc_node_code",
+      "arguments": [],
+      "deferred": false
+    },
+    "production_item_identity": {
+      "table": "production_plan_item",
+      "function": "protect_plan_item_identity",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [
+        "production"
+      ],
+      "deferred": false
+    },
+    "stocking_item_identity": {
+      "table": "stocking_plan_item",
+      "function": "protect_plan_item_identity",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [
+        "stocking"
+      ],
+      "deferred": false
+    },
+    "processing_scope_reference": {
+      "table": "processing_route",
+      "function": "check_processing_scope",
+      "timing": "BEFORE",
+      "events": "INSERT OR UPDATE OF scope_kind, scope_code, department_code",
+      "arguments": [],
+      "deferred": false
+    },
+    "scope_parent_department": {
+      "table": "department",
+      "function": "protect_processing_scope_parent",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [
+        "department"
+      ],
+      "deferred": false
+    },
+    "scope_parent_group": {
+      "table": "group",
+      "function": "protect_processing_scope_parent",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [
+        "group"
+      ],
+      "deferred": false
+    },
+    "scope_parent_workshop": {
+      "table": "workshop",
+      "function": "protect_processing_scope_parent",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [
+        "workshop"
+      ],
+      "deferred": false
+    },
+    "worker_inspection_pay": {
+      "table": "worker",
+      "function": "check_worker_inspection_pay",
+      "timing": "BEFORE",
+      "events": "INSERT OR UPDATE OF workshop_code, pay_type",
+      "arguments": [],
+      "deferred": false
+    },
+    "account_worker_reference": {
+      "table": "users",
+      "function": "check_account_worker_binding",
+      "timing": "BEFORE",
+      "events": "INSERT OR UPDATE OF worker_code, department_code, position",
+      "arguments": [],
+      "deferred": false
+    },
+    "workshop_inspection_binding": {
+      "table": "workshop",
+      "function": "protect_workshop_inspection_binding",
+      "timing": "BEFORE",
+      "events": "UPDATE OF department_code",
+      "arguments": [],
+      "deferred": false
+    },
+    "stock_progress_scope": {
+      "table": "stock_progress",
+      "function": "check_stock_progress_scope",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "operation_stock_scope": {
+      "table": "stock_in_operation",
+      "function": "check_operation_stock_scope",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "assignment_reference": {
+      "table": "assignment",
+      "function": "check_assignment_reference",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "repair_reference": {
+      "table": "repair",
+      "function": "check_repair_reference",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "processing_record_reference": {
+      "table": "processing_record",
+      "function": "check_processing_record_reference",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "progress_process_step": {
+      "table": "stock_progress_process",
+      "function": "check_progress_process_step",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "inspection_reference": {
+      "table": "inspection",
+      "function": "check_inspection_reference",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "quality_assignment_worker": {
+      "table": "quality_assignment",
+      "function": "check_quality_assignment_worker",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "inspection_result_reference": {
+      "table": "inspection_result",
+      "function": "check_inspection_result_reference",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "assignment_source_reference": {
+      "table": "assignment_item",
+      "function": "check_assignment_source_reference",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "repair_source_reference": {
+      "table": "repair_source",
+      "function": "check_assignment_source_reference",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "handoff_line_reference": {
+      "table": "material_handoff_line",
+      "function": "check_handoff_line_reference",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "request_item_warehouse": {
+      "table": "material_request_item",
+      "function": "check_request_item_warehouse",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "transit_reference": {
+      "table": "stock_in_transit",
+      "function": "check_transit_reference",
+      "timing": "BEFORE",
+      "events": "INSERT OR UPDATE OF quantity",
+      "arguments": [],
+      "deferred": false
+    },
+    "sales_stock_reference": {
+      "table": "sales_shipment_line",
+      "function": "check_sales_stock_reference",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "source_balance_reference": {
+      "table": "stock_source_balance",
+      "function": "check_source_balance_reference",
+      "timing": "BEFORE",
+      "events": "INSERT OR UPDATE OF remaining_quantity",
+      "arguments": [],
+      "deferred": false
+    },
+    "reservation_reference": {
+      "table": "stock_reservation",
+      "function": "check_reservation_reference",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "ledger_reservation_reference": {
+      "table": "operation_ledger_line",
+      "function": "check_ledger_reservation_reference",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "result_output_reference": {
+      "table": "inspection_result_output",
+      "function": "check_result_output_reference",
+      "timing": "AFTER",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": true
+    },
+    "inspection_handoff_reference": {
+      "table": "inspection",
+      "function": "check_inspection_handoff_reference",
+      "timing": "AFTER",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": true
+    },
+    "result_transfer_reference": {
+      "table": "material_handoff_line",
+      "function": "protect_result_transfer_reference",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "processing_route_steps_immutable": {
+      "table": "processing_route_step",
+      "function": "protect_processing_route_steps",
+      "timing": "BEFORE",
+      "events": "INSERT OR UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "processing_route_version_immutable": {
+      "table": "processing_route",
+      "function": "protect_processing_route_version",
+      "timing": "BEFORE",
+      "events": "UPDATE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_assignment": {
+      "table": "assignment",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_assignment_item": {
+      "table": "assignment_item",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_repair": {
+      "table": "repair",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_repair_source": {
+      "table": "repair_source",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_repair_item": {
+      "table": "repair_item",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_processing_record": {
+      "table": "processing_record",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_inspection": {
+      "table": "inspection",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_quality_assignment": {
+      "table": "quality_assignment",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_inspection_result": {
+      "table": "inspection_result",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_inspection_result_output": {
+      "table": "inspection_result_output",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_material_request": {
+      "table": "material_request",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_material_request_item": {
+      "table": "material_request_item",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_material_handoff_line": {
+      "table": "material_handoff_line",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_sales_shipment_item": {
+      "table": "sales_shipment_item",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_sales_shipment_line": {
+      "table": "sales_shipment_line",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_operation_ledger": {
+      "table": "operation_ledger",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_operation_ledger_line": {
+      "table": "operation_ledger_line",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_material_stock_consumption": {
+      "table": "material_stock_consumption",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_stock_progress": {
+      "table": "stock_progress",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_stock_progress_operation": {
+      "table": "stock_progress_operation",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_stock_progress_process": {
+      "table": "stock_progress_process",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "dimensions_stock": {
+      "table": "stock",
+      "function": "protect_quantity_dimensions",
+      "timing": "BEFORE",
+      "events": "UPDATE",
+      "arguments": [
+        "quantity"
+      ],
+      "deferred": false
+    },
+    "dimensions_stock_in_operation": {
+      "table": "stock_in_operation",
+      "function": "protect_quantity_dimensions",
+      "timing": "BEFORE",
+      "events": "UPDATE",
+      "arguments": [
+        "quantity",
+        "reserved_quantity"
+      ],
+      "deferred": false
+    },
+    "dimensions_stock_in_warehouse": {
+      "table": "stock_in_warehouse",
+      "function": "protect_quantity_dimensions",
+      "timing": "BEFORE",
+      "events": "UPDATE",
+      "arguments": [
+        "quantity",
+        "reserved_quantity"
+      ],
+      "deferred": false
+    },
+    "dimensions_stock_in_transit": {
+      "table": "stock_in_transit",
+      "function": "protect_quantity_dimensions",
+      "timing": "BEFORE",
+      "events": "UPDATE",
+      "arguments": [
+        "quantity"
+      ],
+      "deferred": false
+    },
+    "dimensions_stock_source_balance": {
+      "table": "stock_source_balance",
+      "function": "protect_quantity_dimensions",
+      "timing": "BEFORE",
+      "events": "UPDATE",
+      "arguments": [
+        "remaining_quantity",
+        "reserved_quantity"
+      ],
+      "deferred": false
+    },
+    "progress_operation_extension": {
+      "table": "stock_progress_operation",
+      "function": "protect_progress_extension",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "progress_process_extension": {
+      "table": "stock_progress_process",
+      "function": "protect_progress_extension",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "reservation_release_immutable": {
+      "table": "stock_reservation",
+      "function": "protect_reservation_release",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "open_operation_header": {
+      "table": "operation_ledger",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "no"
+      ],
+      "deferred": false
+    },
+    "open_operation_line": {
+      "table": "operation_ledger_line",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "ledger_no"
+      ],
+      "deferred": false
+    },
+    "open_operation_assignment": {
+      "table": "assignment",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "created_ledger_no"
+      ],
+      "deferred": false
+    },
+    "open_operation_repair": {
+      "table": "repair",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "created_ledger_no"
+      ],
+      "deferred": false
+    },
+    "open_operation_processing_record": {
+      "table": "processing_record",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "created_ledger_no"
+      ],
+      "deferred": false
+    },
+    "open_operation_inspection": {
+      "table": "inspection",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "created_ledger_no"
+      ],
+      "deferred": false
+    },
+    "open_operation_quality_assignment": {
+      "table": "quality_assignment",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "created_ledger_no"
+      ],
+      "deferred": false
+    },
+    "open_operation_inspection_result": {
+      "table": "inspection_result",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "created_ledger_no"
+      ],
+      "deferred": false
+    },
+    "open_operation_material_request": {
+      "table": "material_request",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "created_ledger_no"
+      ],
+      "deferred": false
+    },
+    "open_operation_material_handoff": {
+      "table": "material_handoff",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "created_ledger_no"
+      ],
+      "deferred": false
+    },
+    "open_operation_sales_shipment": {
+      "table": "sales_shipment",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "created_ledger_no"
+      ],
+      "deferred": false
+    },
+    "open_operation_assignment_item": {
+      "table": "assignment_item",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "assignment",
+        "assignment_no"
+      ],
+      "deferred": false
+    },
+    "open_operation_repair_source": {
+      "table": "repair_source",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "repair",
+        "repair_no"
+      ],
+      "deferred": false
+    },
+    "open_operation_repair_item": {
+      "table": "repair_item",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "repair",
+        "repair_no"
+      ],
+      "deferred": false
+    },
+    "open_operation_inspection_result_output": {
+      "table": "inspection_result_output",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "inspection_result",
+        "inspection_result_no"
+      ],
+      "deferred": false
+    },
+    "open_operation_material_request_item": {
+      "table": "material_request_item",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "material_request",
+        "request_no"
+      ],
+      "deferred": false
+    },
+    "open_operation_material_handoff_line": {
+      "table": "material_handoff_line",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "material_handoff",
+        "handoff_no"
+      ],
+      "deferred": false
+    },
+    "open_operation_sales_shipment_item": {
+      "table": "sales_shipment_item",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "sales_shipment",
+        "shipment_no"
+      ],
+      "deferred": false
+    },
+    "open_operation_sales_shipment_line": {
+      "table": "sales_shipment_line",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "sales_shipment",
+        "shipment_no"
+      ],
+      "deferred": false
+    },
+    "handoff_milestones": {
+      "table": "material_handoff",
+      "function": "protect_handoff_milestones",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "shipment_milestones": {
+      "table": "sales_shipment",
+      "function": "protect_shipment_milestones",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "consumption_references": {
+      "table": "material_stock_consumption",
+      "function": "check_consumption_references",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "reservation_open_operation": {
+      "table": "stock_reservation",
+      "function": "check_reservation_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": false
+    },
+    "task_identity": {
+      "table": "operation_task",
+      "function": "protect_task_identity",
+      "timing": "BEFORE",
+      "events": "UPDATE",
+      "arguments": [],
+      "deferred": false
+    },
+    "source_projection_history": {
+      "table": "stock_source_balance",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "route_identity": {
+      "table": "product_route",
+      "function": "protect_route_identity",
+      "timing": "BEFORE",
+      "events": "UPDATE",
+      "arguments": [],
+      "deferred": false
+    },
+    "warehouse_custody": {
+      "table": "warehouse_bin",
+      "function": "protect_warehouse_custody",
+      "timing": "BEFORE",
+      "events": "UPDATE OF department_code",
+      "arguments": [],
+      "deferred": false
+    }
+  }
+}

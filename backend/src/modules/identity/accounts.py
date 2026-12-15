@@ -1,23 +1,35 @@
 """System directory changes keep historical actor IDs and invalidate sessions."""
 
-from database import SessionLocal
 from domain.permissions import DEPARTMENT_NAMES, MANAGEMENT_ROLES
+from domain.production_operations import QC_NODES
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from database import SessionLocal
+from modules.engineering.node_api import operation_nodes, require_inspection_worker
 from modules.errors import DomainError
 from modules.identity.authentication import hash_password, serialize_user
-from modules.identity.permissions import account_department, basic_permission_groups, defaults, department_permissions
+from modules.identity.permissions import (
+    account_department,
+    basic_permission_groups,
+    defaults,
+    department_permissions,
+)
 from modules.identity.persistence import User
 from modules.identity.repository import (
-    account_execution_codes,
+    account_operation_codes,
     account_workshop_codes,
     delete_user_sessions,
-    execution_codes_projection,
-    replace_execution_codes,
+    operation_codes_projection,
+    replace_operation_codes,
     replace_workshop_codes,
     workshop_codes_projection,
 )
-from modules.organization.read_api import execution_target_choices, workshop_choices
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from modules.organization.planning_catalog import (
+    inspection_worker_choices,
+    worker_reference,
+)
+from modules.organization.read_api import workshop_choices
 
 
 def managed_account(user, workshops, targets):
@@ -27,10 +39,13 @@ def managed_account(user, workshops, targets):
 
 def account_directory():
     with SessionLocal() as session:
-        users = session.execute(select(User, workshop_codes_projection(), execution_codes_projection())
+        users = session.execute(select(User, workshop_codes_projection(), operation_codes_projection())
             .where(User.deleted_at.is_(None)).order_by(User.id)).all()
         workshops = workshop_choices(session)
-        targets = execution_target_choices(session)
+        targets = list(operation_nodes(session).values())
+        inspection_workshops = {node['workshop_code'] for node in targets if node['code'] in QC_NODES}
+        inspection_workers = [worker for worker in inspection_worker_choices(session)
+                              if worker['workshop_code'] in inspection_workshops]
         departments = []
         for code, name in DEPARTMENT_NAMES.items():
             catalogue = department_permissions(code)
@@ -41,10 +56,16 @@ def account_directory():
                 'basic_permission_groups': basic_permission_groups(code, catalogue),
                 'supervisor': defaults(code, 'supervisor'),
                 'clerk': defaults(code, 'clerk'),
+                'worker': defaults(code, 'worker'),
+                'worker_permissions': list(department_permissions(code, position='worker').values()),
                 'workshops': [shop for shop in workshops if shop['department_code'] == code],
-                'execution_targets': [target for target in targets if target['department_code'] == code],
+                'operation_nodes': [target for target in targets if target['department_code'] == code],
             })
-        return {'accounts': [managed_account(user, codes, targets) for user, codes, targets in users], 'departments': departments}
+        return {
+            'accounts': [managed_account(user, codes, targets) for user, codes, targets in users],
+            'departments': departments,
+            'inspection_workers': inspection_workers,
+        }
 
 
 def department_login_options():
@@ -72,16 +93,16 @@ def save_account(session, user):
         session.flush()
     except IntegrityError as exc:
         constraint = getattr(getattr(exc.orig, 'diag', None), 'constraint_name', None)
-        if constraint == 'uq_users_active_supervisor':
+        if constraint == 'uq_users_coalesce_department_code_role_active':
             raise DomainError('account_active_supervisor', '该部门已有启用的主管账户，请先停用原主管', status_code=409) from exc
         if constraint == 'uq_users_username':
             raise DomainError('account_username_used', '该用户名已被使用', status_code=409) from exc
         raise
-    return managed_account(user, account_workshop_codes(session, user), account_execution_codes(session, user))
+    return managed_account(user, account_workshop_codes(session, user), account_operation_codes(session, user))
 
 
 def create_account(payload):
-    if payload.department not in DEPARTMENT_NAMES or payload.position not in {'supervisor', 'clerk'}:
+    if payload.department not in DEPARTMENT_NAMES or payload.position not in {'supervisor', 'clerk', 'worker'}:
         raise DomainError('account_department', '请选择有效的部门和岗位')
     role = MANAGEMENT_ROLES.get(payload.department, 'production')
     with SessionLocal.begin() as session:
@@ -94,6 +115,7 @@ def create_account(payload):
             position=payload.position,
             enabled=True,
         )
+        bind_inspection_worker(session, user, payload.worker_code)
         session.add(user)
         return save_account(session, user)
 
@@ -117,13 +139,9 @@ def update_account(account_id, payload):
     with SessionLocal.begin() as session:
         user = locked_account(session, account_id, payload.revision)
         user.display_name = payload.name
-        if payload.password is not None:
-            if user.is_system and len(payload.password) < 12:
-                raise DomainError('account_admin_password', '系统管理员密码至少需要 12 个字符')
-            user.password_hash = hash_password(payload.password)
-            return change_account(session, user)
-        user.revision += 1
-        return save_account(session, user)
+        if 'worker_code' in payload.model_fields_set:
+            bind_inspection_worker(session, user, payload.worker_code)
+        return change_account_details(session, user, payload)
 
 
 def update_account_state(account_id, revision, enabled):
@@ -141,10 +159,18 @@ def update_account_permissions(account_id, payload):
         department = account_department(user)
         if user.is_system or department is None:
             raise DomainError('account_permission_scope', '系统管理员不参与部门业务授权')
+        if user.position == 'worker':
+            if payload.workshop_codes is not None or payload.operation_node_codes is not None:
+                raise DomainError('inspection_worker_grants', '质检工人不能分配文员节点或车间权限')
+            if payload.permissions is not None and set(payload.permissions) - {'qc:inspect', 'qc:reinspect'}:
+                raise DomainError('inspection_worker_grants', '质检工人只能登记本人检验结果')
+        if (user.position != 'worker' and payload.permissions is not None
+                and set(payload.permissions) & {'qc:inspect', 'qc:reinspect'}):
+            raise DomainError('inspection_result_worker_only', 'QC结果登记权限只适用于质检工人账户')
         if payload.permissions is None:
             user.permissions = None
         else:
-            allowed = department_permissions(department)
+            allowed = department_permissions(department, position=user.position)
             if set(payload.permissions) - allowed.keys():
                 raise DomainError('account_permission_scope', '权限超出该部门的操作范围')
             user.permissions = ','.join(dict.fromkeys(payload.permissions))
@@ -156,12 +182,35 @@ def update_account_permissions(account_id, payload):
             if {shop['code'] for shop in choices} != codes:
                 raise DomainError('account_workshop_scope', '车间必须属于此文员所在部门')
             replace_workshop_codes(session, user, codes)
-        if payload.execution_target_codes is not None:
+        if payload.operation_node_codes is not None:
             if user.department_code is None or user.position != 'clerk':
                 raise DomainError('account_target_role', '仅生产文员可分配节点权限')
-            codes = set(payload.execution_target_codes)
-            allowed = {target['code'] for target in execution_target_choices(session) if target['department_code'] == user.department_code}
+            codes = set(payload.operation_node_codes)
+            allowed = {code for code, target in operation_nodes(session).items() if target['department_code'] == user.department_code}
             if codes - allowed:
                 raise DomainError('account_target_scope', '节点必须属于此文员所在部门')
-            replace_execution_codes(session, user, codes)
+            replace_operation_codes(session, user, codes)
         return change_account(session, user)
+
+
+def bind_inspection_worker(session, user, worker_code):
+    if user.position != "worker":
+        if worker_code is not None:
+            raise DomainError("account_worker_role", "只有质检工人账户可以绑定工人", path="worker_code")
+        return
+    if user.department_code != "qc" or worker_code is None:
+        raise DomainError("account_worker_required", "质检工人账户须属于品质部并绑定工人", path="worker_code")
+    worker = worker_reference(session, worker_code, lock=True)
+    require_inspection_worker(session, worker)
+    user.worker_code = worker_code
+
+
+def change_account_details(session, user, payload):
+    if payload.password is not None:
+        if user.is_system and len(payload.password) < 12:
+            raise DomainError("account_admin_password", "系统管理员密码至少需要12个字符")
+        user.password_hash = hash_password(payload.password)
+    if payload.password is None and "worker_code" not in payload.model_fields_set:
+        user.revision += 1
+        return save_account(session, user)
+    return change_account(session, user)

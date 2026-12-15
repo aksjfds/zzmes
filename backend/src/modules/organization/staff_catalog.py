@@ -1,0 +1,69 @@
+"""Worker and process catalogs constrained to the caller's concrete workshops."""
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+
+from modules.errors import DomainError
+from modules.organization.persistence import Process, Worker, Workshop
+
+CATALOG_ENTRIES = {"workers": Worker, "processes": Process}
+
+
+def _record(record, workshop):
+    result = {
+        "code": record.code, "name": record.name, "enabled": record.enabled,
+        "workshop_code": workshop.code, "workshop_name": workshop.name,
+        "department_code": workshop.department_code,
+    }
+    if isinstance(record, Worker):
+        result["pay_type"] = record.pay_type
+    return result
+
+
+def list_rebuilt_staff(session, kind, filters, *, workshop_codes):
+    model = CATALOG_ENTRIES[kind]
+    query = select(model, Workshop).join(Workshop, Workshop.code == model.workshop_code).where(
+        Workshop.code.in_(workshop_codes),
+    )
+    for column, value in ((model.code, filters.code), (model.workshop_code, filters.workshop_code)):
+        if value is not None:
+            query = query.where(column == value)
+    if filters.keyword:
+        query = query.where(model.name.icontains(filters.keyword, autoescape=True))
+    if filters.enabled_only:
+        query = query.where(model.enabled.is_(True), Workshop.enabled.is_(True))
+    total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = session.execute(query.order_by(model.code).offset(
+        (filters.page - 1) * filters.page_size,
+    ).limit(filters.page_size))
+    return {"data": [_record(*row) for row in rows], "total": total}
+
+
+def save_rebuilt_staff(session, kind, code, payload, *, create, workshop_codes):
+    model = CATALOG_ENTRIES[kind]
+    workshop = session.scalar(select(Workshop).where(
+        Workshop.code == payload.workshop_code, Workshop.code.in_(workshop_codes), Workshop.enabled.is_(True),
+    ).with_for_update(read=True))
+    if workshop is None:
+        raise DomainError("staff_workshop_denied", "无权维护此车间的工人或工艺", status_code=403)
+    if kind == "workers" and workshop.department_code == "qc" and payload.pay_type != "piece":
+        raise DomainError("inspection_worker_piece_required", "质检工人必须为计件类别", path="pay_type")
+    if create:
+        record = model(code=code, workshop_code=workshop.code)
+        if isinstance(record, Process):
+            record.department_code = workshop.department_code
+        session.add(record)
+    else:
+        record = session.get(model, code, with_for_update=True)
+        if record is None or record.workshop_code != workshop.code:
+            raise DomainError("staff_record_denied", "档案不属于此车间", status_code=403)
+    record.name, record.enabled = payload.name, payload.enabled
+    if isinstance(record, Worker):
+        record.pay_type = payload.pay_type
+    try:
+        session.flush()
+    except IntegrityError as exc:
+        if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) == f"{model.__tablename__}_pkey":
+            raise DomainError("staff_code_conflict", "工人或工艺编号已存在", status_code=409) from exc
+        raise
+    return _record(record, workshop)

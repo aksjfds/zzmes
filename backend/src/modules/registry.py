@@ -2,6 +2,7 @@ from modules.customer_orders.descriptor import MODULE as CUSTOMER_ORDERS
 from modules.department_assembly.descriptor import MODULE as DEPARTMENT_ASSEMBLY
 from modules.department_machining.descriptor import MODULE as DEPARTMENT_MACHINING
 from modules.department_outsource.descriptor import MODULE as DEPARTMENT_OUTSOURCE
+from modules.department_purchase.descriptor import MODULE as DEPARTMENT_PURCHASE
 from modules.department_qc.descriptor import MODULE as DEPARTMENT_QC
 from modules.department_stamp.descriptor import MODULE as DEPARTMENT_STAMP
 from modules.department_surface.descriptor import MODULE as DEPARTMENT_SURFACE
@@ -25,6 +26,7 @@ MODULES = {
         DEPARTMENT_MACHINING,
         DEPARTMENT_SURFACE,
         DEPARTMENT_OUTSOURCE,
+        DEPARTMENT_PURCHASE,
         DEPARTMENT_ASSEMBLY,
         DEPARTMENT_QC,
         DEPARTMENT_WAREHOUSE,

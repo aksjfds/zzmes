@@ -2,24 +2,31 @@ from datetime import date
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from schemas.table_filters import TableFilters
 
-class OrderItemCreate(BaseModel):
+
+class CustomerOrderClose(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    expected_revision: int = Field(strict=True, gt=0)
+
+
+class RebuiltOrderModel(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
-    product_name: str = Field(min_length=1, max_length=200)
-    customer_code: str = Field(default='', max_length=200)
-    factory_code: str = Field(default='', max_length=200)
-    appearance: str = Field(default='', max_length=200)
-    order_quantity: int = Field(strict=True, gt=0, le=2147483647)
 
 
-class CustomerOrderCreate(BaseModel):
-    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
-    customer_id: int = Field(gt=0)
-    order_no: str = Field(min_length=1, max_length=200)
+class RebuiltOrderItemCreate(RebuiltOrderModel):
+    customer_product_code: str = Field(min_length=1, max_length=200)
+    quantity: int = Field(strict=True, gt=0, le=9_007_199_254_740_991)
+    note: str = Field(default='', max_length=1000)
+
+
+class RebuiltOrderCreate(RebuiltOrderModel):
+    customer_code: str = Field(min_length=1, max_length=200)
+    no: str = Field(min_length=1, max_length=200)
     order_date: date
     delivery_date: date
     note: str = Field(default='', max_length=1000)
-    items: list[OrderItemCreate] = Field(min_length=1)
+    items: list[RebuiltOrderItemCreate] = Field(min_length=1, max_length=1000)
 
     @model_validator(mode='after')
     def valid_order(self):
@@ -28,6 +35,51 @@ class CustomerOrderCreate(BaseModel):
         return self
 
 
-class CustomerOrderClose(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    expected_revision: int = Field(strict=True, gt=0)
+class RebuiltOrderFilters(TableFilters):
+    page: int = Field(default=1, ge=1, le=100)
+    page_size: int = Field(default=50, ge=1, le=200)
+    include_total: bool = False
+    order_no: str | None = Field(default=None, min_length=1, max_length=200)
+    customer_product_code: str = Field(default='', max_length=200)
+    order_date_from: date | None = None
+    order_date_to: date | None = None
+    delivery_date_from: date | None = None
+    delivery_date_to: date | None = None
+    is_closed: bool | None = None
+
+    @property
+    def term(self) -> str:
+        return self.search.strip()
+
+
+class RebuiltOrderItemResponse(RebuiltOrderModel):
+    id: int
+    customer_product_code: str
+    quantity: int
+    note: str
+    delivered_quantity: int
+
+
+class RebuiltOrderResponse(RebuiltOrderModel):
+    no: str
+    customer_code: str
+    customer_name: str
+    order_date: date
+    delivery_date: date
+    note: str
+    created_by: int
+    created_at: str
+    closed_by: int | None
+    closed_at: str | None
+    is_closed: bool
+    revision: int
+    items: list[RebuiltOrderItemResponse]
+
+
+class RebuiltOrderEnvelope(RebuiltOrderModel):
+    data: RebuiltOrderResponse
+
+
+class RebuiltOrderListEnvelope(RebuiltOrderModel):
+    data: list[RebuiltOrderResponse]
+    total: int | None

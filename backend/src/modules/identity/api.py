@@ -18,7 +18,6 @@ from modules.identity.sessions import (
     revoke_user_session,
 )
 
-
 __all__ = [
     "AuthenticatedSession",
     "ExpiredSession",

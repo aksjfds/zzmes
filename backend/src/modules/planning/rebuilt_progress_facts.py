@@ -1,0 +1,183 @@
+"""Read each dispatch/result once, independently of its source and output cardinalities."""
+
+from collections import defaultdict
+
+from sqlalchemy import and_, func, literal, or_, select, union_all
+from sqlalchemy.orm import aliased
+
+from modules.planning.persistence_rebuilt_execution import (
+    Assignment,
+    Inspection,
+    InspectionResult,
+    InspectionResultOutput,
+    OperationTask,
+    ProcessingRecord,
+    QualityAssignment,
+    Repair,
+)
+from modules.planning.persistence_rebuilt_inventory import (
+    MaterialHandoff,
+    MaterialHandoffLine,
+    Stock,
+    StockInOperation,
+    StockProgress,
+    StockProgressOperation,
+)
+from modules.planning.persistence_rebuilt_ledger import OperationLedgerLine
+
+METRICS = (
+    "assigned_quantity", "repair_quantity", "processing_quantity", "sent_quantity", "inspection_received_quantity",
+    "result_quantity", "recheck_quantity", "passed_quantity", "repair_result_quantity", "scrap_quantity",
+    "lost_quantity", "completed_quantity",
+)
+
+
+def dispatch_facts():
+    def statement(repair):
+        root = Repair if repair else Assignment
+        quantity = Repair.quantity if repair else Assignment.quantity
+        result = select(
+            literal("repair" if repair else "assignment").label("record_kind"), root.no.label("record_no"),
+            Assignment.no.label("assignment_no"), Assignment.task_id, Assignment.output_stock_id,
+            Assignment.process_code, Assignment.step_no,
+            root.worker_code, quantity.label("quantity"), root.created_at,
+            ProcessingRecord.no.label("processing_record_no"), ProcessingRecord.actual_work_hours,
+            Inspection.no.label("inspection_no"), Inspection.qc_task_id, Inspection.qc_step_no, Inspection.qc_node_code,
+            Inspection.inspection_workshop_code,
+            Inspection.created_at.label("inspection_created_at"),
+            QualityAssignment.no.label("quality_assignment_no"), QualityAssignment.inspector_worker_code,
+            QualityAssignment.created_at.label("quality_assigned_at"),
+            InspectionResult.no.label("inspection_result_no"), InspectionResult.created_at.label("result_at"),
+            InspectionResult.created_ledger_no.label("result_ledger_no"),
+            MaterialHandoff.received_at.label("inspection_received_at"),
+            *(func.coalesce(getattr(InspectionResult, f"{kind}_quantity"), 0).label(f"{kind}_quantity")
+              for kind in ("passed", "repair", "scrap", "lost")),
+        ).select_from(root)
+        if repair:
+            result = result.join(Assignment, Assignment.no == Repair.assignment_no)
+            match = ProcessingRecord.repair_no == Repair.no
+        else:
+            match = and_(ProcessingRecord.assignment_no == Assignment.no, ProcessingRecord.repair_no.is_(None))
+        return result.outerjoin(ProcessingRecord, match).outerjoin(
+            Inspection, Inspection.processing_record_no == ProcessingRecord.no,
+        ).outerjoin(MaterialHandoff, MaterialHandoff.no == Inspection.handoff_no).outerjoin(
+            QualityAssignment, QualityAssignment.inspection_no == Inspection.no,
+        ).outerjoin(InspectionResult, InspectionResult.processing_record_no == ProcessingRecord.no)
+    return union_all(statement(False), statement(True)).subquery()
+
+
+def _completed_nodes(session, task_ids, *, quality):
+    task = aliased(OperationTask)
+    query = select(task.id, func.sum(OperationLedgerLine.quantity_delta)).select_from(InspectionResultOutput).join(
+        InspectionResult, InspectionResult.no == InspectionResultOutput.inspection_result_no,
+    ).join(ProcessingRecord, ProcessingRecord.no == InspectionResult.processing_record_no).join(
+        Assignment, Assignment.no == ProcessingRecord.assignment_no,
+    )
+    if quality:
+        query = query.join(Inspection, Inspection.processing_record_no == ProcessingRecord.no).join(
+            task, task.id == Inspection.qc_task_id,
+        ).where(Inspection.qc_task_id != Assignment.task_id)
+    else:
+        query = query.join(task, task.id == Assignment.task_id)
+    query = query.join(OperationLedgerLine, OperationLedgerLine.id == InspectionResultOutput.ledger_line_id).join(
+        StockInOperation, StockInOperation.id == OperationLedgerLine.stock_in_operation_id,
+    ).outerjoin(StockProgressOperation, and_(
+        StockProgressOperation.progress_id == StockInOperation.progress_id,
+        StockProgressOperation.node_code == task.node_code,
+    )).where(
+        task.id.in_(task_ids), InspectionResultOutput.result_type == "passed",
+        or_(task.node_code.is_(None), StockProgressOperation.node_code.is_not(None)),
+        StockInOperation.stock_id == Assignment.output_stock_id,
+    ).group_by(task.id)
+    return dict(session.execute(query).all())
+
+
+def task_metrics(session, task_ids):
+    ids = set(task_ids)
+    if not ids:
+        return {}
+    facts = dispatch_facts()
+    result = {task_id: dict.fromkeys(METRICS, 0) for task_id in ids}
+    columns = (
+        func.sum(facts.c.quantity).filter(facts.c.record_kind == "assignment"),
+        func.sum(facts.c.quantity).filter(facts.c.record_kind == "repair"),
+        func.sum(facts.c.quantity).filter(facts.c.processing_record_no.is_not(None)),
+        func.sum(facts.c.quantity).filter(facts.c.inspection_no.is_not(None)),
+        func.sum(facts.c.quantity).filter(facts.c.inspection_received_at.is_not(None)),
+        func.sum(facts.c.quantity).filter(facts.c.inspection_result_no.is_not(None)),
+        func.sum(facts.c.quantity).filter(and_(facts.c.record_kind == "repair", facts.c.inspection_result_no.is_not(None))),
+        *(func.sum(getattr(facts.c, f"{kind}_quantity")) for kind in ("passed", "repair", "scrap", "lost")),
+    )
+    for task_id, *values in session.execute(select(facts.c.task_id, *columns).where(
+        facts.c.task_id.in_(ids),
+    ).group_by(facts.c.task_id)):
+        result[task_id].update({key: int(value or 0) for key, value in zip(METRICS[:-1], values, strict=True)})
+    qc_keys = METRICS[3:11]
+    qc_columns = (columns[3], columns[4], columns[5], columns[6], *columns[7:])
+    for task_id, *values in session.execute(select(facts.c.qc_task_id, *qc_columns).where(
+        facts.c.qc_task_id.in_(ids), facts.c.qc_task_id != facts.c.task_id,
+    ).group_by(facts.c.qc_task_id)):
+        result[task_id].update({key: int(value or 0) for key, value in zip(qc_keys, values, strict=True)})
+    for quality in (False, True):
+        for task_id, quantity in _completed_nodes(session, ids, quality=quality).items():
+            result[task_id]["completed_quantity"] = int(quantity)
+    return result
+
+
+def task_flow_quantities(session, task_ids):
+    ids = set(task_ids)
+    result = defaultdict(lambda: defaultdict(lambda: {"received_quantity": 0, "issued_quantity": 0, "accepted_output_quantity": 0}))
+    if not ids:
+        return {}
+    line, head = MaterialHandoffLine, MaterialHandoff
+    incoming = select(line.target_task_id, Stock.item_code, func.sum(line.quantity)).select_from(line).join(
+        head, head.no == line.handoff_no,
+    ).join(Stock, Stock.id == line.target_stock_id).outerjoin(
+        StockInOperation, StockInOperation.id == line.source_stock_in_operation_id,
+    ).where(line.target_task_id.in_(ids), head.received_at.is_not(None),
+            or_(line.source_stock_in_warehouse_id.is_not(None), StockInOperation.task_id != line.target_task_id)
+    ).group_by(line.target_task_id, Stock.item_code)
+    for task_id, item, quantity in session.execute(incoming):
+        result[task_id][item]["received_quantity"] = int(quantity)
+    outgoing = select(StockInOperation.task_id, Stock.item_code, func.sum(line.quantity),
+                      func.sum(line.quantity).filter(head.received_at.is_not(None))).select_from(line).join(
+        head, head.no == line.handoff_no,
+    ).join(StockInOperation, StockInOperation.id == line.source_stock_in_operation_id).join(
+        Stock, Stock.id == line.stock_id,
+    ).where(StockInOperation.task_id.in_(ids),
+            or_(head.confirmed_at.is_not(None), and_(head.transfer_mode == "direct", head.received_at.is_not(None))),
+            or_(line.target_task_id.is_(None), line.target_task_id != StockInOperation.task_id)
+    ).group_by(StockInOperation.task_id, Stock.item_code)
+    for task_id, item, issued, received in session.execute(outgoing):
+        result[task_id][item].update(issued_quantity=int(issued), accepted_output_quantity=int(received or 0))
+    return {task_id: [{"item_code": item, **values} for item, values in sorted(materials.items())]
+            for task_id, materials in result.items()}
+
+
+def warehouse_receipts(session, task_ids):
+    ids = set(task_ids)
+    if not ids:
+        return []
+    target = aliased(Stock)
+    query = select(
+        Assignment.task_id.label("source_task_id"), StockInOperation.task_id.label("qc_task_id"),
+        StockProgress.entry_point_code, MaterialHandoffLine.target_warehouse_code.label("warehouse_code"),
+        Stock.item_code.label("source_item_code"), target.item_code.label("target_item_code"),
+        func.sum(MaterialHandoffLine.quantity).label("quantity"),
+    ).select_from(MaterialHandoffLine).join(MaterialHandoff, MaterialHandoff.no == MaterialHandoffLine.handoff_no).join(
+        InspectionResult, InspectionResult.no == MaterialHandoffLine.inspection_result_no,
+    ).join(ProcessingRecord, ProcessingRecord.no == InspectionResult.processing_record_no).join(
+        Assignment, Assignment.no == ProcessingRecord.assignment_no,
+    ).join(StockInOperation, StockInOperation.id == MaterialHandoffLine.source_stock_in_operation_id).join(
+        Stock, Stock.id == MaterialHandoffLine.stock_id,
+    ).join(target, target.id == MaterialHandoffLine.target_stock_id).join(
+        StockProgress, StockProgress.id == MaterialHandoffLine.target_progress_id,
+    ).where(
+        MaterialHandoff.handoff_type == "warehouse_in", MaterialHandoff.received_at.is_not(None),
+        MaterialHandoffLine.result_type == "passed",
+        or_(Assignment.task_id.in_(ids), StockInOperation.task_id.in_(ids)),
+    )
+    return [dict(row) for row in session.execute(query.group_by(
+        Assignment.task_id, StockInOperation.task_id, StockProgress.entry_point_code,
+        MaterialHandoffLine.target_warehouse_code, Stock.item_code, target.item_code,
+    )).mappings()]

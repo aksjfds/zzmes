@@ -3,7 +3,12 @@ from datetime import datetime
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from modules.identity.persistence import User, UserExecutionTarget, UserSession, UserWorkshop
+from modules.identity.persistence import (
+    User,
+    UserOperationNode,
+    UserSession,
+    UserWorkshop,
+)
 
 
 def workshop_codes_projection():
@@ -11,21 +16,21 @@ def workshop_codes_projection():
         UserWorkshop.user_id == User.id).correlate(User).scalar_subquery()
 
 
-def execution_codes_projection():
-    return select(func.array_agg(UserExecutionTarget.target_code)).where(
-        UserExecutionTarget.user_id == User.id).correlate(User).scalar_subquery()
+def operation_codes_projection():
+    return select(func.array_agg(UserOperationNode.operation_node_code)).where(
+        UserOperationNode.user_id == User.id).correlate(User).scalar_subquery()
 
 
-def account_execution_codes(session: Session, user: User) -> list[str]:
+def account_operation_codes(session: Session, user: User) -> list[str]:
     if user.position != 'clerk' or user.department_code is None:
         return []
-    return list(session.scalars(select(UserExecutionTarget.target_code).where(UserExecutionTarget.user_id == user.id)))
+    return list(session.scalars(select(UserOperationNode.operation_node_code).where(UserOperationNode.user_id == user.id)))
 
 
-def replace_execution_codes(session: Session, user: User, execution_codes: set[str]) -> None:
-    session.execute(delete(UserExecutionTarget).where(UserExecutionTarget.user_id == user.id))
-    session.add_all(UserExecutionTarget(user_id=user.id, department_code=user.department_code, target_code=code)
-                    for code in sorted(execution_codes))
+def replace_operation_codes(session: Session, user: User, operation_node_codes: set[str]) -> None:
+    session.execute(delete(UserOperationNode).where(UserOperationNode.user_id == user.id))
+    session.add_all(UserOperationNode(user_id=user.id, department_code=user.department_code, operation_node_code=code)
+                    for code in sorted(operation_node_codes))
 
 def account_workshop_codes(session: Session, user: User) -> list[str]:
     if user.position != 'clerk' or user.department_code is None:
@@ -62,7 +67,7 @@ def delete_session(session: Session, session_id: int) -> None:
 
 def find_session_user(session: Session, token_hash: str) -> tuple[UserSession, User, list[str] | None, list[str] | None] | None:
     return (
-        session.query(UserSession, User, workshop_codes_projection(), execution_codes_projection())
+        session.query(UserSession, User, workshop_codes_projection(), operation_codes_projection())
         .join(User, User.id == UserSession.user_id)
         .filter(UserSession.token_hash == token_hash)
         .one_or_none()

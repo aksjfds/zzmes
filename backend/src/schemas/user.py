@@ -2,6 +2,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+
 class UserModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -29,12 +30,12 @@ class UserResponse(UserModel):
     is_system: bool
     role: str
     department_code: str | None
-    operation_codes: list[str]
     workshop_codes: list[str] | None
-    execution_target_codes: list[str] | None
+    operation_node_codes: list[str] | None
     account_department: str | None
-    position: Literal['administrator', 'supervisor', 'clerk']
+    position: Literal['administrator', 'supervisor', 'clerk', 'worker']
     permissions: list[str]
+    worker_code: str | None
 
 
 class LoginResponse(UserModel):
@@ -52,14 +53,16 @@ class MessageResponse(UserModel):
 
 
 class DepartmentAccountCreate(UserModel):
+    worker_code: str | None = Field(default=None, min_length=1, max_length=100)
     username: str = Field(min_length=1, max_length=50, pattern=r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
     name: str = Field(min_length=1, max_length=100)
     department: str = Field(min_length=1, max_length=50)
-    position: Literal['supervisor', 'clerk']
+    position: Literal['supervisor', 'clerk', 'worker']
     password: str = Field(min_length=8, max_length=100)
 
 
 class DepartmentAccountUpdate(UserModel):
+    worker_code: str | None = Field(default=None, min_length=1, max_length=100)
     name: str = Field(min_length=1, max_length=100)
     password: str | None = Field(default=None, min_length=8, max_length=100)
     revision: int = Field(ge=1)
@@ -73,7 +76,7 @@ class AccountStateUpdate(UserModel):
 class AccountPermissionsUpdate(UserModel):
     permissions: list[str] | None = Field(max_length=150)
     workshop_codes: list[Annotated[str, Field(min_length=1, max_length=50)]] | None = Field(default=None, max_length=150)
-    execution_target_codes: list[Annotated[str, Field(min_length=1, max_length=50)]] | None = Field(default=None, max_length=150)
+    operation_node_codes: list[Annotated[str, Field(min_length=1, max_length=50)]] | None = Field(default=None, max_length=150)
     revision: int = Field(ge=1)
 
 
@@ -100,13 +103,14 @@ class AccountWorkshop(UserModel):
     name: str
     department_code: str
     group_code: str | None
-    kind: str
 
 
-class AccountExecutionTarget(UserModel):
+class AccountOperationNode(UserModel):
     code: str
     name: str
     department_code: str
+    group_code: str | None
+    workshop_code: str | None
 
 
 class AccountDepartment(UserModel):
@@ -116,10 +120,19 @@ class AccountDepartment(UserModel):
     basic_permission_groups: list[BasicPermissionGroup]
     supervisor: list[str]
     clerk: list[str]
+    worker: list[str]
+    worker_permissions: list[OperationPermission]
     workshops: list[AccountWorkshop]
-    execution_targets: list[AccountExecutionTarget]
+    operation_nodes: list[AccountOperationNode]
+
+
+class InspectionWorkerChoice(UserModel):
+    code: str
+    name: str
+    workshop_code: str
 
 
 class AccountDirectory(UserModel):
     accounts: list[ManagedAccount]
     departments: list[AccountDepartment]
+    inspection_workers: list[InspectionWorkerChoice]

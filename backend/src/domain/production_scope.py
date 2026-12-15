@@ -1,15 +1,15 @@
 class ProductionScope(str):
-    """Department code carried with the authenticated clerk's narrower grants."""
+    """Department scope carrying a clerk's operation-node and workshop grants."""
 
-    def __new__(cls, department, target_codes, workshop_codes):
+    def __new__(cls, department, operation_node_codes, workshop_codes):
         scope = super().__new__(cls, department)
-        scope.target_codes = frozenset(target_codes)
+        scope.operation_node_codes = frozenset(operation_node_codes)
         scope.workshop_codes = frozenset(workshop_codes)
         return scope
 
 
-def execution_scope(scope):
-    return scope.target_codes if isinstance(scope, ProductionScope) else None
+def operation_scope(scope):
+    return scope.operation_node_codes if isinstance(scope, ProductionScope) else None
 
 
 def workshop_scope(scope):

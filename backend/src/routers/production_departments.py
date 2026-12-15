@@ -1,10 +1,16 @@
-from fastapi import APIRouter
-
+from application.organization import list_process_nodes
 from authorization import CurrentUser, production_scope
 from domain import permissions as p
-from modules.organization.api import list_departments, list_process_nodes, list_workshops
-from schemas.organization import DepartmentResponse, OperationResponse, WorkshopLocations
-
+from fastapi import APIRouter
+from modules.organization.api import (
+    list_departments,
+    list_workshops,
+)
+from schemas.organization import (
+    DepartmentResponse,
+    OperationResponse,
+    WorkshopLocations,
+)
 
 router = APIRouter(prefix="/production-departments", tags=["production-departments"])
 
@@ -14,7 +20,7 @@ def department_list(user: CurrentUser):
     p.require_grant(user['permissions'], p.PRODUCT_VIEW, p.PLAN_VIEW, p.PLAN_PROGRESS, p.DEPARTMENT_WORK_ORDER_VIEW,
                     p.HANDOFF_VIEW, p.HISTORY_VIEW, p.MATERIAL_VIEW, p.TODO_VIEW, p.STOCK_VIEW,
                     p.LEDGER_VIEW, p.REQUEST_VIEW, p.QC_HISTORY, p.QC_WORKER_STATS,
-                    p.GRIND_STATS, p.GRIND_WORKER_MANAGE, p.GRIND_PROCESS_MANAGE, p.OUTSOURCE_VIEW)
+                    p.GRIND_STATS, p.GRIND_WORKER_MANAGE, p.GRIND_PROCESS_MANAGE)
     return list_departments(user["department_code"])
 
 
@@ -26,6 +32,6 @@ def process_nodes(user: CurrentUser):
 
 @router.get("/workshops", response_model=WorkshopLocations)
 def workshops(user: CurrentUser):
-    p.require_grant(user['permissions'], p.GRIND_ASSIGN, p.QC_ASSIGN, p.REPAIR_RETURN,
+    p.require_grant(user['permissions'], p.GRIND_ASSIGN, p.QC_ASSIGN, p.QC_INSPECT, p.QC_REINSPECT, p.REPAIR_RETURN,
                     p.GRIND_WORKER_MANAGE, p.GRIND_PROCESS_MANAGE)
     return {'data': list_workshops(production_scope(user))}

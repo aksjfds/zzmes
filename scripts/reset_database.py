@@ -9,7 +9,7 @@ from pathlib import Path
 import psycopg2
 from dotenv import load_dotenv
 
-from database_sql import BASE_DATA_FILES, DEMO_DATA_FILES, RESET_FILE, RULE_FILES, SCHEMA_FILES
+from database_sql import BASE_DATA_FILES, DEMO_DATA_FILES, RESET_FILE, SCHEMA_FILES
 
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -42,7 +42,7 @@ def main() -> None:
         raise RuntimeError(
             "Database reset refused. Set ALLOW_DATABASE_RESET=yes explicitly."
         )
-    files = [RESET_FILE, *SCHEMA_FILES, *RULE_FILES, *BASE_DATA_FILES]
+    files = [RESET_FILE, *SCHEMA_FILES, *BASE_DATA_FILES]
     if not args.without_demo:
         files.extend(DEMO_DATA_FILES)
     statements = [(path, path.read_text(encoding="utf-8")) for path in files]

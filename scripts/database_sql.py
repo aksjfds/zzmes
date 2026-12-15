@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-
 DATABASE_DIR = Path(__file__).resolve().parents[1] / "database"
 RESET_FILE = DATABASE_DIR / "drop_and_recreate_public_schema.sql"
 
@@ -16,31 +15,22 @@ SCHEMA_FILES = _files("schema", (
     "02_customers.sql",
     "03_products_versions_bom_and_routes.sql",
     "04_customer_orders.sql",
-    "05_production_plans_and_work_orders.sql",
-    "06_workshop_staff_and_assignments.sql",
-    "07_material_handoffs_and_department_ledger.sql",
-    "08_qc_inspections_and_rework.sql",
-    "09_warehouse_stock_and_handoff_allocations.sql",
-    "10_purchase_orders_and_receipts.sql",
-    "11_outsource_dispatches_and_returns.sql",
-    "12_material_requests.sql",
-    "13_cross_module_foreign_keys.sql",
-))
-
-RULE_FILES = _files("rules", (
-    "01_plan_validation_and_output_limits.sql",
-    "02_handoff_receipt_rules.sql",
-    "03_grinding_piecework_rules.sql",
-    "04_qc_inspection_and_rework_rules.sql",
-    "05_warehouse_stock_rules.sql",
-    "06_purchase_and_outsource_rules.sql",
-    "07_operation_history_and_revocation_rules.sql",
-    "08_updated_at_triggers.sql",
+    "05_production_and_stocking_plans.sql",
+    "06_workers_and_internal_routes.sql",
+    "07_operation_tasks_and_assignments.sql",
+    "08_quality_inspections.sql",
+    "09_warehouse_and_department_stock.sql",
+    "10_material_handoffs_and_sales.sql",
+    "11_operation_ledger.sql",
+    "12_cross_table_references.sql",
+    "13_reference_integrity.sql",
+    "14_immutable_facts.sql",
 ))
 
 BASE_DATA_FILES = _files("seed/base", (
     "01_production_departments.sql",
     "02_development_accounts.sql",
+    "03_warehouse_bins.sql",
 ))
 
 DEMO_DATA_FILES = _files("seed/demo", (

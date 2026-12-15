@@ -1,12 +1,12 @@
-from functools import lru_cache
 import os
 import re
+from functools import lru_cache
+from math import isfinite
 from pathlib import Path
 from urllib.parse import urlencode
 
 from dotenv import load_dotenv
 from sqlalchemy.engine import URL
-
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -76,9 +76,20 @@ class Settings:
     session_idle_timeout_minutes: int
     cookie_secure: bool
     cookie_samesite: str
+    database_pool_size: int
+    database_max_overflow: int
+    database_pool_timeout: float
+    database_pool_recycle: int
 
     def __init__(self) -> None:
         self.database_url = _build_database_url()
+        self.database_pool_size = int(os.getenv("DB_POOL_SIZE", "5"))
+        self.database_max_overflow = int(os.getenv("DB_MAX_OVERFLOW", "0"))
+        self.database_pool_timeout = float(os.getenv("DB_POOL_TIMEOUT", "30"))
+        self.database_pool_recycle = int(os.getenv("DB_POOL_RECYCLE", "300"))
+        if (self.database_pool_size < 1 or self.database_max_overflow < 0 or self.database_pool_recycle < 1
+                or not isfinite(self.database_pool_timeout) or self.database_pool_timeout <= 0):
+            raise RuntimeError("Database pool capacity and timeouts must be finite and positive; overflow may be zero")
         self.allowed_origins = [
             origin.strip()
             for origin in os.getenv(

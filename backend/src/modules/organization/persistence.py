@@ -1,100 +1,98 @@
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, Text, UniqueConstraint, text
+"""Target ORM for the new database; no engine or legacy mappings."""
+
+from schema_base import Base
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    ForeignKeyConstraint,
+    Index,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
-from database import Base
 
-
-class ProductionDepartment(Base):
-    __tablename__ = "production_department"
-    __table_args__ = (UniqueConstraint("name", name="uq_production_department_name"),)
-
-    code: Mapped[str] = mapped_column(Text, primary_key=True)
-    name: Mapped[str] = mapped_column(Text, nullable=False)
-
-
-class ProductionOperation(Base):
-    __tablename__ = "production_operation"
-    __table_args__ = (UniqueConstraint("code", "department_code", name="uq_production_operation_department"),)
-
-    code: Mapped[str] = mapped_column(Text, primary_key=True)
-    department_code: Mapped[str] = mapped_column(Text, ForeignKey("production_department.code"), nullable=False)
-    name: Mapped[str] = mapped_column(Text, nullable=False)
-
-
-class ProductionGroup(Base):
-    __tablename__ = "production_group"
+class Department(Base):
+    __tablename__ = "department"
     __table_args__ = (
-        UniqueConstraint("code", "department_code", name="uq_production_group_department"),
-        UniqueConstraint("department_code", "name", name="uq_production_group_name"),
-    )
-    code: Mapped[str] = mapped_column(Text, primary_key=True)
-    department_code: Mapped[str] = mapped_column(Text, ForeignKey("production_department.code"), nullable=False)
-    name: Mapped[str] = mapped_column(Text, nullable=False)
-
-
-class ProductionWorkshop(Base):
-    __tablename__ = "production_workshop"
-    __table_args__ = (
-        UniqueConstraint("code", "department_code", name="uq_production_workshop_department"),
-        UniqueConstraint("department_code", "name", name="uq_production_workshop_department_name"),
-        ForeignKeyConstraint(
-            ["group_code", "department_code"],
-            ["production_group.code", "production_group.department_code"],
-            name="fk_production_workshop_group",
-        ),
-        CheckConstraint("kind IN ('workshop', 'area', 'inspection') AND (group_code IS NULL OR kind = 'workshop')", name="ck_production_workshop_kind"),
+        CheckConstraint("btrim(code) <> ''", name="ck_department_btrim_1"),
+        UniqueConstraint("name", name="uq_department_name"),
     )
 
-    code: Mapped[str] = mapped_column(Text, primary_key=True)
-    department_code: Mapped[str] = mapped_column(Text, ForeignKey("production_department.code"), nullable=False)
-    group_code: Mapped[str | None] = mapped_column(Text)
-    kind: Mapped[str] = mapped_column(Text, nullable=False)
-    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
 
 
-class ExecutionTarget(Base):
-    __tablename__ = "production_execution_target"
+class Group(Base):
+    __tablename__ = "group"
     __table_args__ = (
-        UniqueConstraint("code", "department_code", name="uq_execution_target_department"),
-        UniqueConstraint("code", "operation_code", name="uq_execution_target_operation"),
-        UniqueConstraint("operation_code", "inspection_type", name="uq_execution_target_inspection"),
-        ForeignKeyConstraint(["operation_code", "department_code"], ["production_operation.code", "production_operation.department_code"], name="fk_execution_target_operation"),
-        ForeignKeyConstraint(["group_code", "department_code"], ["production_group.code", "production_group.department_code"], name="fk_execution_target_group"),
-        ForeignKeyConstraint(["workshop_code", "department_code"], ["production_workshop.code", "production_workshop.department_code"], name="fk_execution_target_workshop"),
-        CheckConstraint("group_code IS NULL OR workshop_code IS NULL", name="ck_execution_target_place"),
-        CheckConstraint("(operation_code = 'qc') = (inspection_type IS NOT NULL) AND (inspection_type IS NULL OR (inspection_type IN ('IQC', 'IPQC', 'FQC', 'OQC', '线检') AND workshop_code IS NOT NULL))", name="ck_execution_target_inspection"),
-        Index("uq_execution_target_ordinary", "operation_code", unique=True, postgresql_where=text("inspection_type IS NULL")),
+        CheckConstraint("btrim(code) <> ''", name="ck_group_btrim_1"),
+        ForeignKeyConstraint(["department_code"], ["department.code"], name="fk_group_department_code"),
+        UniqueConstraint("code", "department_code", name="uq_group_code_department_code"),
+        UniqueConstraint("department_code", "name", name="uq_group_department_code_name"),
     )
-    code: Mapped[str] = mapped_column(Text, primary_key=True)
-    operation_code: Mapped[str] = mapped_column(Text, nullable=False)
+
+    code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
     department_code: Mapped[str] = mapped_column(Text, nullable=False)
-    group_code: Mapped[str | None] = mapped_column(Text)
-    workshop_code: Mapped[str | None] = mapped_column(Text)
-    inspection_type: Mapped[str | None] = mapped_column(Text)
 
 
-class WorkshopWorker(Base):
-    __tablename__ = "workshop_worker"
+class Workshop(Base):
+    __tablename__ = "workshop"
     __table_args__ = (
-        UniqueConstraint("workshop_code", "name", name="uq_workshop_worker_name"),
-        UniqueConstraint("id", "workshop_code", name="uq_workshop_worker_place"),
-        CheckConstraint("length(name) BETWEEN 1 AND 100 AND name ~ '[^[:space:]]'", name="ck_workshop_worker_name"),
+        CheckConstraint("btrim(code) <> ''", name="ck_workshop_btrim_1"),
+        ForeignKeyConstraint(["department_code"], ["department.code"], name="fk_workshop_department_code"),
+        ForeignKeyConstraint(
+            ["group_code","department_code"],
+            ["group.code","group.department_code"],
+            name="fk_workshop_group_code_department_code",
+        ),
+        UniqueConstraint("code", "department_code", name="uq_workshop_code_department_code"),
+        UniqueConstraint("department_code", "name", name="uq_workshop_department_code_name"),
+        Index("idx_workshop_group_code_department_code", "group_code", "department_code"),
     )
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    workshop_code: Mapped[str] = mapped_column(Text, ForeignKey("production_workshop.code"), nullable=False)
+
+    code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
-    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    department_code: Mapped[str] = mapped_column(Text, nullable=False)
+    group_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("TRUE"))
 
 
-class WorkshopProcess(Base):
-    __tablename__ = "workshop_process"
+class Worker(Base):
+    __tablename__ = "worker"
     __table_args__ = (
-        UniqueConstraint("workshop_code", "name", name="uq_workshop_process_name"),
-        UniqueConstraint("id", "workshop_code", name="uq_workshop_process_place"),
-        CheckConstraint("length(name) BETWEEN 1 AND 100 AND name ~ '[^[:space:]]'", name="ck_workshop_process_name"),
+        CheckConstraint("btrim(code) <> ''", name="ck_worker_btrim_1"),
+        ForeignKeyConstraint(["workshop_code"], ["workshop.code"], name="fk_worker_workshop_code"),
+        UniqueConstraint("code", "workshop_code", name="uq_worker_code_workshop_code"),
+        CheckConstraint("pay_type IN ('piece', 'time')", name="ck_worker_pay_type_4"),
+        Index("idx_worker_workshop_code_code", "workshop_code", "code"),
     )
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    workshop_code: Mapped[str] = mapped_column(Text, ForeignKey("production_workshop.code"), nullable=False)
+
+    code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
-    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    workshop_code: Mapped[str] = mapped_column(Text, nullable=False)
+    pay_type: Mapped[str] = mapped_column(Text, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("TRUE"))
+
+
+class Process(Base):
+    __tablename__ = "process"
+    __table_args__ = (
+        CheckConstraint("btrim(code) <> ''", name="ck_process_btrim_1"),
+        ForeignKeyConstraint(
+            ["workshop_code","department_code"],
+            ["workshop.code","workshop.department_code"],
+            name="fk_process_workshop_code_department_code",
+        ),
+        UniqueConstraint("code", "workshop_code", name="uq_process_code_workshop_code"),
+        Index("idx_process_workshop_code_code", "workshop_code", "code"),
+        Index("idx_process_department_code_code", "department_code", "code"),
+    )
+
+    code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    department_code: Mapped[str] = mapped_column(Text, nullable=False)
+    workshop_code: Mapped[str] = mapped_column(Text, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("TRUE"))

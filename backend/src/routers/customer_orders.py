@@ -1,47 +1,43 @@
-from datetime import date
 from typing import Annotated
 
-from authorization import CsrfUser, require_any_permission
+from application import customer_orders_rebuilt
+from authorization import require_any_permission
 from domain import permissions as p
-from fastapi import APIRouter, Depends, Query
-from modules.customer_orders.api import (
-    close_order,
-    create_order,
-    get_order,
-    list_orders,
+from fastapi import APIRouter, Depends, Query, status
+from schemas.customer_orders import (
+    CustomerOrderClose,
+    RebuiltOrderCreate,
+    RebuiltOrderEnvelope,
+    RebuiltOrderFilters,
+    RebuiltOrderListEnvelope,
 )
-from schemas.customer_orders import CustomerOrderClose, CustomerOrderCreate
-from schemas.table_filters import TableFilters
 
-router = APIRouter(prefix='/customer-orders', tags=['customer-orders'])
+rebuilt_router = APIRouter(prefix='/customer-orders', tags=['customer-orders'])
 Reader = Annotated[dict, Depends(require_any_permission('order:view'))]
 Writer = Annotated[dict, Depends(require_any_permission('order:add', csrf=True))]
+Closer = Annotated[dict, Depends(require_any_permission(p.ORDER_CLOSE, csrf=True))]
 
 
-@router.get('')
-def orders(table_filters: Annotated[TableFilters, Depends()], user: Reader, page: int = Query(default=1, gt=0), page_size: int = Query(default=50, gt=0, le=200),
-           keyword: str = Query(default='', max_length=200), product_keyword: str = Query(default='', max_length=200),
-           order_date_from: date | None = None, order_date_to: date | None = None,
-           delivery_date_from: date | None = None, delivery_date_to: date | None = None,
-           order_id: int | None = Query(default=None, gt=0), is_closed: bool | None = None):
-    rows, total = list_orders(page, page_size, keyword, product_keyword=product_keyword,
-                              order_date_from=order_date_from, order_date_to=order_date_to,
-                              delivery_date_from=delivery_date_from, delivery_date_to=delivery_date_to, order_id=order_id,
-                              is_closed=is_closed, table_filters=table_filters)
+@rebuilt_router.get('', response_model=RebuiltOrderListEnvelope)
+def rebuilt_orders(filters: Annotated[RebuiltOrderFilters, Depends()], *, _user: Reader):
+    rows, total = customer_orders_rebuilt.list_orders(filters)
     return {'data': rows, 'total': total}
 
 
-@router.post('')
-def create(payload: CustomerOrderCreate, user: Writer):
-    return {'data': create_order(payload)}
+@rebuilt_router.post('', response_model=RebuiltOrderEnvelope, status_code=status.HTTP_201_CREATED)
+def rebuilt_order_create(payload: RebuiltOrderCreate, *, user: Writer):
+    return {'data': customer_orders_rebuilt.create_order(payload, actor_user_id=user['id'])}
 
 
-@router.get('/{order_id}')
-def detail(order_id: int, user: Reader):
-    return {'data': get_order(order_id)}
+@rebuilt_router.get('/detail', response_model=RebuiltOrderEnvelope)
+def rebuilt_order_detail(order_no: Annotated[str, Query(min_length=1, max_length=200)], *, _user: Reader):
+    return {'data': customer_orders_rebuilt.get_order(order_no.strip())}
 
 
-@router.post('/{order_id}/close')
-def close(order_id: int, payload: CustomerOrderClose, user: CsrfUser):
-    p.require_grant(user['permissions'], p.ORDER_CLOSE)
-    return {'data': close_order(order_id, payload, actor_user_id=user['id'])}
+@rebuilt_router.post('/close', response_model=RebuiltOrderEnvelope)
+def rebuilt_order_close(
+    order_no: Annotated[str, Query(min_length=1, max_length=200)], payload: CustomerOrderClose, *, user: Closer,
+):
+    return {'data': customer_orders_rebuilt.close_order(
+        order_no.strip(), expected_revision=payload.expected_revision, actor_user_id=user['id'],
+    )}

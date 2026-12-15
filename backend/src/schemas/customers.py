@@ -1,16 +1,20 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
-class CustomerResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class RebuiltCustomer(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
 
-    id: int
-    customer_name: str
-    created_at: str
-    updated_at: str
+    code: str = Field(min_length=1, max_length=200)
+    name: str = Field(min_length=1, max_length=200)
 
 
-class CustomerListEnvelope(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class RebuiltCustomerEnvelope(BaseModel):
+    model_config = ConfigDict(extra='forbid')
 
-    data: list[CustomerResponse]
+    data: RebuiltCustomer
+
+
+class RebuiltCustomerListEnvelope(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    data: list[RebuiltCustomer]

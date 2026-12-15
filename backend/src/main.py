@@ -2,7 +2,6 @@ import logging
 from uuid import uuid4
 
 from config import get_settings
-from database import engine
 from domain.errors import DomainViolation
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError, ResponseValidationError
@@ -12,27 +11,18 @@ from modules.errors import DomainError
 from routers import (
     admin_accounts,
     auth,
-    customer_orders,
-    customers,
-    department_assembly,
-    department_machining,
-    department_outsource,
-    department_qc,
-    department_reports,
-    department_stamp,
-    department_surface,
-    department_warehouse,
-    workshop_catalog,
     production_departments,
-    production_plans,
-    products,
+    rebuilt,
 )
-from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
+from schema_readiness import schema_ready
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
+from database import engine
 
 app = FastAPI(title="zzerp")
 settings = get_settings()
 logger = logging.getLogger(__name__)
+
 
 
 @app.exception_handler(DomainError)
@@ -152,7 +142,7 @@ def _request_validation_message(error: dict) -> str:
     if error_type in {"string_too_long", "too_long"}:
         return "内容超过允许长度"
     if error_type == "literal_error":
-        return "流程版本或节点类型不正确"
+        return "请求值不在允许的选项中"
     if error_type == "extra_forbidden":
         return "请求包含不支持的字段"
     return "请求数据格式错误"
@@ -161,7 +151,7 @@ def _request_validation_message(error: dict) -> str:
 async def _request_element_id(request: Request, location: tuple) -> str | None:
     try:
         body = await request.json()
-    except Exception:
+    except ValueError:
         return None
     for collection in ("nodes", "edges"):
         if collection not in location:
@@ -170,10 +160,10 @@ async def _request_element_id(request: Request, location: tuple) -> str | None:
         if position + 1 >= len(location) or not isinstance(location[position + 1], int):
             continue
         index = location[position + 1]
-        flow = body.get("process_flow", body) if isinstance(body, dict) else {}
-        items = flow.get(collection, []) if isinstance(flow, dict) else []
-        if 0 <= index < len(items) and isinstance(items[index], dict):
-            element_id = items[index].get("id")
+        flow = body if isinstance(body, dict) else {}
+        items = flow.get(collection, [])
+        if isinstance(items, list) and 0 <= index < len(items) and isinstance(items[index], dict):
+            element_id = items[index].get("code")
             return element_id if isinstance(element_id, str) else None
     return None
 
@@ -183,7 +173,7 @@ app.add_middleware(
     allow_origin_regex=settings.allowed_origin_regex,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-CSRF-Token"],
+    allow_headers=["Content-Type", "X-CSRF-Token", "Idempotency-Key"],
 )
 
 
@@ -199,24 +189,8 @@ async def validate_request_origin(request: Request, call_next):
 
 app.include_router(auth.router)
 app.include_router(admin_accounts.router)
-app.include_router(workshop_catalog.router)
-app.include_router(products.router)
-app.include_router(customers.router)
-app.include_router(department_stamp.router)
-app.include_router(department_machining.router)
-app.include_router(department_surface.router)
-app.include_router(department_surface.operations)
-app.include_router(department_outsource.router)
-app.include_router(department_outsource.operations)
-app.include_router(department_assembly.router)
-app.include_router(department_reports.router)
-app.include_router(department_qc.router)
-app.include_router(department_qc.operations)
-app.include_router(department_warehouse.router)
-app.include_router(department_warehouse.operations)
-app.include_router(production_plans.router)
 app.include_router(production_departments.router)
-app.include_router(customer_orders.router)
+app.include_router(rebuilt.router)
 
 
 @app.get("/")
@@ -234,18 +208,16 @@ def health():
 def readiness():
     try:
         with engine.connect() as connection:
-            schema_ready = connection.scalar(
-                text("SELECT to_regclass('public.users') IS NOT NULL")
-            )
-    except Exception:
+            ready = schema_ready(connection)
+    except (OSError, SQLAlchemyError):
         logger.exception("Database readiness check failed")
         return JSONResponse(
             status_code=503,
             content={"status": "unavailable", "database": "unreachable"},
         )
-    if not schema_ready:
+    if not ready:
         return JSONResponse(
             status_code=503,
-            content={"status": "unavailable", "database": "schema_missing"},
+            content={"status": "unavailable", "database": "schema_mismatch"},
         )
     return {"status": "ready", "database": "ready"}

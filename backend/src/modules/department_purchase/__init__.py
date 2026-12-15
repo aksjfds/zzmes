@@ -1,0 +1,1 @@
+"""Purchase department production entry."""

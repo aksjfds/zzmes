@@ -3,10 +3,20 @@ from typing import Annotated
 from authorization import require_any_permission
 from domain.permissions import ADMIN_ACCOUNTS
 from fastapi import APIRouter, Depends
-from modules.identity.api import account_directory, create_account, update_account, update_account_permissions, update_account_state
+from modules.identity.api import (
+    account_directory,
+    create_account,
+    update_account,
+    update_account_permissions,
+    update_account_state,
+)
 from schemas.user import (
-    AccountDirectory, AccountPermissionsUpdate, AccountStateUpdate,
-    DepartmentAccountCreate, DepartmentAccountUpdate, ManagedAccount,
+    AccountDirectory,
+    AccountPermissionsUpdate,
+    AccountStateUpdate,
+    DepartmentAccountCreate,
+    DepartmentAccountUpdate,
+    ManagedAccount,
 )
 
 router = APIRouter(prefix='/admin/accounts', tags=['account-admin'])

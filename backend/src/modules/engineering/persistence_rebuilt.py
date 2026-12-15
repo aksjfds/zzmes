@@ -1,0 +1,537 @@
+"""Target ORM for the new database; no engine or legacy mappings."""
+
+from datetime import datetime
+from decimal import Decimal
+
+from schema_base import Base
+from sqlalchemy import (
+    TIMESTAMP,
+    BigInteger,
+    CheckConstraint,
+    Computed,
+    Double,
+    ForeignKeyConstraint,
+    Identity,
+    Index,
+    Integer,
+    Numeric,
+    Text,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+
+class Product(Base):
+    __tablename__ = "product"
+    __table_args__ = (
+        CheckConstraint("btrim(code) <> ''", name="ck_product_btrim_1"),
+        CheckConstraint("revision > 0", name="ck_product_revision_2"),
+    )
+
+    code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    product_name: Mapped[str] = mapped_column(Text, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+    updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+
+
+class ProductVersion(Base):
+    __tablename__ = "product_version"
+    __table_args__ = (
+        ForeignKeyConstraint(["product_code"], ["product.code"], name="fk_product_version_product_code"),
+    )
+
+    product_code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    version: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+
+
+class ProductEdition(Base):
+    __tablename__ = "product_edition"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["product_code","version"],
+            ["product_version.product_code","product_version.version"],
+            name="fk_product_edition_product_code_version",
+        ),
+        CheckConstraint("edition ~ '^[0-9]{2,}$'", name="ck_product_edition_edition_2"),
+        CheckConstraint("state IN ('draft', 'published')", name="ck_product_edition_state_3"),
+    )
+
+    product_code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    version: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    edition: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    state: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'draft'"))
+
+
+class ProductMapping(Base):
+    __tablename__ = "product_mapping"
+    __table_args__ = (
+        ForeignKeyConstraint(["customer_code"], ["customer.code"], name="fk_product_mapping_customer_code"),
+        ForeignKeyConstraint(
+            ["product_code","version"],
+            ["product_version.product_code","product_version.version"],
+            name="fk_product_mapping_product_code_version",
+        ),
+        CheckConstraint("btrim(customer_product_code) <> ''", name="ck_product_mapping_btrim_3"),
+        Index("idx_product_mapping_product_code_version", "product_code", "version"),
+    )
+
+    customer_code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    customer_product_code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    product_code: Mapped[str] = mapped_column(Text, nullable=False)
+    version: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class ProductPart(Base):
+    __tablename__ = "product_part"
+    __table_args__ = (
+        CheckConstraint("btrim(code) <> ''", name="ck_product_part_btrim_1"),
+        ForeignKeyConstraint(["product_code"], ["product.code"], name="fk_product_part_product_code"),
+    )
+
+    product_code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    part_name: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class ProductPartBom(Base):
+    __tablename__ = "product_part_bom"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["product_code","version"],
+            ["product_version.product_code","product_version.version"],
+            name="fk_product_part_bom_product_code_version",
+        ),
+        ForeignKeyConstraint(
+            ["product_code","part_code"],
+            ["product_part.product_code","product_part.code"],
+            name="fk_product_part_bom_product_code_part_code",
+        ),
+        UniqueConstraint(
+            "product_code",
+            "version",
+            "part_code",
+            "usage_quantity",
+            name="uq_product_part_bom_product_code_version_part_code_usa_bca75b49",
+        ),
+        CheckConstraint(
+            "usage_quantity BETWEEN 1 AND 9007199254740991",
+            name="ck_product_part_bom_usage_quantity_4",
+        ),
+        Index("idx_product_part_bom_product_code_part_code", "product_code", "part_code"),
+    )
+
+    product_code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    version: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    part_code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    usage_quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    remark: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ProductAssembly(Base):
+    __tablename__ = "product_assembly"
+    __table_args__ = (
+        CheckConstraint("btrim(code) <> ''", name="ck_product_assembly_btrim_1"),
+        ForeignKeyConstraint(
+            ["product_code","version"],
+            ["product_version.product_code","product_version.version"],
+            name="fk_product_assembly_product_code_version",
+        ),
+        UniqueConstraint(
+            "product_code",
+            "version",
+            "code",
+            name="uq_product_assembly_product_code_version_code",
+        ),
+        UniqueConstraint("id", "product_code", "version", name="uq_product_assembly_id_product_code_version"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, nullable=False)
+    product_code: Mapped[str] = mapped_column(Text, nullable=False)
+    version: Mapped[str] = mapped_column(Text, nullable=False)
+    code: Mapped[str] = mapped_column(Text, nullable=False)
+    assembly_name: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class ProductAssemblyBom(Base):
+    __tablename__ = "product_assembly_bom"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["assembly_id","product_code","version"],
+            ["product_assembly.id","product_assembly.product_code","product_assembly.version"],
+            name="fk_product_assembly_bom_assembly_id_product_code_version",
+        ),
+        ForeignKeyConstraint(
+            ["product_code","version","part_code","usage_quantity"],
+            [
+                "product_part_bom.product_code",
+                "product_part_bom.version",
+                "product_part_bom.part_code",
+                "product_part_bom.usage_quantity",
+            ],
+            name="fk_product_assembly_bom_product_code_version_part_code_193078d3",
+        ),
+        ForeignKeyConstraint(
+            ["child_assembly_id","product_code","version"],
+            ["product_assembly.id","product_assembly.product_code","product_assembly.version"],
+            name="fk_product_assembly_bom_child_assembly_id_product_code_version",
+        ),
+        UniqueConstraint(
+            "assembly_id",
+            "part_code",
+            "child_assembly_id",
+            name="uq_product_assembly_bom_assembly_id_part_code_child_assembly_id",
+            postgresql_nulls_not_distinct=True,
+        ),
+        CheckConstraint(
+            "usage_quantity BETWEEN 1 AND 9007199254740991",
+            name="ck_product_assembly_bom_usage_quantity_5",
+        ),
+        CheckConstraint(
+            "(child_kind = 'part' AND part_code IS NOT NULL AND child_assembly_id IS NULL) OR "
+            "(child_kind = 'assembly' AND part_code IS NULL AND child_assembly_id IS NOT NULL AND "
+            "child_assembly_id <> assembly_id AND usage_quantity = 1)",
+            name="ck_product_assembly_bom_child_kind_6",
+        ),
+        Index(
+            "idx_product_assembly_bom_child_assembly_id_active",
+            "child_assembly_id",
+            postgresql_where=text("child_assembly_id IS NOT NULL"),
+        ),
+        Index(
+            "idx_product_assembly_bom_product_code_version_part_cod_910be241",
+            "product_code",
+            "version",
+            "part_code",
+            "usage_quantity",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, nullable=False)
+    product_code: Mapped[str] = mapped_column(Text, nullable=False)
+    version: Mapped[str] = mapped_column(Text, nullable=False)
+    assembly_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    child_kind: Mapped[str] = mapped_column(Text, nullable=False)
+    part_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    child_assembly_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    usage_quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class ProductMaterial(Base):
+    __tablename__ = "product_material"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["product_code","version"],
+            ["product_version.product_code","product_version.version"],
+            name="fk_product_material_product_code_version",
+        ),
+        ForeignKeyConstraint(
+            ["product_code","version","part_code"],
+            ["product_part_bom.product_code","product_part_bom.version","product_part_bom.part_code"],
+            name="fk_product_material_product_code_version_part_code",
+        ),
+        ForeignKeyConstraint(
+            ["product_code","version","assembly_code"],
+            ["product_assembly.product_code","product_assembly.version","product_assembly.code"],
+            name="fk_product_material_product_code_version_assembly_code",
+        ),
+        UniqueConstraint(
+            "product_code",
+            "version",
+            "item_code",
+            "item_kind",
+            name="uq_product_material_product_code_version_item_code_item_kind",
+        ),
+        CheckConstraint(
+            "item_kind IN ('part', 'assembly', 'finished')",
+            name="ck_product_material_item_kind_5",
+        ),
+        CheckConstraint(
+            "item_kind <> 'finished' OR item_code = product_code",
+            name="ck_product_material_item_kind_6",
+        ),
+        Index(
+            "idx_product_material_product_code_version_assembly_code_active",
+            "product_code",
+            "version",
+            "assembly_code",
+            postgresql_where=text("assembly_code IS NOT NULL"),
+        ),
+    )
+
+    product_code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    version: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    item_code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    item_kind: Mapped[str] = mapped_column(Text, nullable=False)
+    part_code: Mapped[str | None] = mapped_column(
+        Text,
+        Computed("CASE WHEN item_kind = 'part' THEN item_code END", persisted=True),
+        nullable=True,
+    )
+    assembly_code: Mapped[str | None] = mapped_column(
+        Text,
+        Computed("CASE WHEN item_kind = 'assembly' THEN item_code END", persisted=True),
+        nullable=True,
+    )
+
+
+class ProductOperationNode(Base):
+    __tablename__ = "product_operation_node"
+    __table_args__ = (
+        CheckConstraint("btrim(code) <> ''", name="ck_product_operation_node_btrim_1"),
+        ForeignKeyConstraint(
+            ["department_code"],
+            ["department.code"],
+            name="fk_product_operation_node_department_code",
+        ),
+        ForeignKeyConstraint(
+            ["group_code","department_code"],
+            ["group.code","group.department_code"],
+            name="fk_product_operation_node_group_code_department_code",
+        ),
+        ForeignKeyConstraint(
+            ["workshop_code","department_code"],
+            ["workshop.code","workshop.department_code"],
+            name="fk_product_operation_node_workshop_code_department_code",
+        ),
+        UniqueConstraint("code", "department_code", name="uq_product_operation_node_code_department_code"),
+        UniqueConstraint(
+            "code",
+            "department_code",
+            "workshop_code",
+            name="uq_product_operation_node_code_department_code_workshop_code",
+        ),
+        CheckConstraint(
+            "num_nonnulls(group_code, workshop_code) <= 1",
+            name="ck_product_operation_node_num_nonnulls_7",
+        ),
+        CheckConstraint(
+            "department_code <> 'qc' OR (group_code IS NULL AND workshop_code IS NOT NULL)",
+            name="ck_product_operation_node_department_code_8",
+        ),
+        Index("idx_product_operation_node_department_code_code", "department_code", "code"),
+        Index(
+            "idx_product_operation_node_group_code_department_code_active",
+            "group_code",
+            "department_code",
+            postgresql_where=text("group_code IS NOT NULL"),
+        ),
+        Index(
+            "idx_product_operation_node_workshop_code_department_code_active",
+            "workshop_code",
+            "department_code",
+            postgresql_where=text("workshop_code IS NOT NULL"),
+        ),
+    )
+
+    code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    department_code: Mapped[str] = mapped_column(Text, nullable=False)
+    group_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    workshop_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ProductRoute(Base):
+    __tablename__ = "product_route"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["product_code","version","edition"],
+            ["product_edition.product_code","product_edition.version","product_edition.edition"],
+            name="fk_product_route_product_code_version_edition",
+        ),
+        UniqueConstraint(
+            "product_code",
+            "version",
+            "edition",
+            name="uq_product_route_product_code_version_edition",
+        ),
+        UniqueConstraint(
+            "id",
+            "product_code",
+            "version",
+            "edition",
+            name="uq_product_route_id_product_code_version_edition",
+        ),
+        UniqueConstraint("id", "product_code", "version", name="uq_product_route_id_product_code_version"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, nullable=False)
+    product_code: Mapped[str] = mapped_column(Text, nullable=False)
+    version: Mapped[str] = mapped_column(Text, nullable=False)
+    edition: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class ProductRouteNode(Base):
+    __tablename__ = "product_route_node"
+    __table_args__ = (
+        CheckConstraint("btrim(code) <> ''", name="ck_product_route_node_btrim_1"),
+        ForeignKeyConstraint(
+            ["route_id","product_code","version"],
+            ["product_route.id","product_route.product_code","product_route.version"],
+            name="fk_product_route_node_route_id_product_code_version",
+        ),
+        ForeignKeyConstraint(
+            ["product_code","version","part_code"],
+            ["product_part_bom.product_code","product_part_bom.version","product_part_bom.part_code"],
+            name="fk_product_route_node_product_code_version_part_code",
+        ),
+        ForeignKeyConstraint(
+            ["assembly_id","product_code","version"],
+            ["product_assembly.id","product_assembly.product_code","product_assembly.version"],
+            name="fk_product_route_node_assembly_id_product_code_version",
+        ),
+        ForeignKeyConstraint(
+            ["operation_node_code"],
+            ["product_operation_node.code"],
+            name="fk_product_route_node_operation_node_code",
+        ),
+        UniqueConstraint(
+            "route_id",
+            "code",
+            "operation_node_code",
+            name="uq_product_route_node_route_id_code_operation_node_code",
+        ),
+        CheckConstraint(
+            "(node_kind = 'part' AND part_code IS NOT NULL AND operation_node_code IS NULL AND "
+            "assembly_id IS NULL) OR (node_kind = 'operation' AND part_code IS NULL AND "
+            "operation_node_code IS NOT NULL)",
+            name="ck_product_route_node_node_kind_7",
+        ),
+        CheckConstraint("jsonb_typeof(display) = 'object'", name="ck_product_route_node_jsonb_typeof_8"),
+        Index(
+            "uq_product_route_node_route_id_part_code_active",
+            "route_id",
+            "part_code",
+            unique=True,
+            postgresql_where=text("part_code IS NOT NULL"),
+        ),
+        Index(
+            "idx_product_route_node_operation_node_code_route_id_active",
+            "operation_node_code",
+            "route_id",
+            postgresql_where=text("operation_node_code IS NOT NULL"),
+        ),
+        Index(
+            "idx_product_route_node_assembly_id_product_code_version_active",
+            "assembly_id",
+            "product_code",
+            "version",
+            postgresql_where=text("assembly_id IS NOT NULL"),
+        ),
+        Index("idx_product_route_node_product_code_reference", "product_code"),
+    )
+
+    route_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, nullable=False)
+    code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    product_code: Mapped[str] = mapped_column(Text, nullable=False)
+    version: Mapped[str] = mapped_column(Text, nullable=False)
+    node_kind: Mapped[str] = mapped_column(Text, nullable=False)
+    part_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    operation_node_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    assembly_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    outsource_process: Mapped[str | None] = mapped_column(Text, nullable=True)
+    x: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
+    y: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
+    display: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::JSONB"))
+
+
+class ProductRouteEdge(Base):
+    __tablename__ = "product_route_edge"
+    __table_args__ = (
+        CheckConstraint("btrim(code) <> ''", name="ck_product_route_edge_btrim_1"),
+        ForeignKeyConstraint(
+            ["route_id","source_node_code"],
+            ["product_route_node.route_id","product_route_node.code"],
+            name="fk_product_route_edge_route_id_source_node_code",
+        ),
+        ForeignKeyConstraint(
+            ["route_id","target_node_code"],
+            ["product_route_node.route_id","product_route_node.code"],
+            name="fk_product_route_edge_route_id_target_node_code",
+        ),
+        UniqueConstraint(
+            "route_id",
+            "source_node_code",
+            "target_node_code",
+            name="uq_product_route_edge_route_id_source_node_code_target_7bb22b79",
+        ),
+        CheckConstraint(
+            "source_node_code <> target_node_code",
+            name="ck_product_route_edge_source_node_code_5",
+        ),
+        CheckConstraint("jsonb_typeof(display) = 'object'", name="ck_product_route_edge_jsonb_typeof_6"),
+        Index(
+            "idx_product_route_edge_route_id_target_node_code_sourc_50975d6e",
+            "route_id",
+            "target_node_code",
+            "source_node_code",
+        ),
+    )
+
+    route_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, nullable=False)
+    code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
+    source_node_code: Mapped[str] = mapped_column(Text, nullable=False)
+    target_node_code: Mapped[str] = mapped_column(Text, nullable=False)
+    display: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::JSONB"))
+
+
+class ProcessingRoute(Base):
+    __tablename__ = "processing_route"
+    __table_args__ = (
+        ForeignKeyConstraint(["product_code"], ["product.code"], name="fk_processing_route_product_code"),
+        ForeignKeyConstraint(
+            ["department_code"],
+            ["department.code"],
+            name="fk_processing_route_department_code",
+        ),
+        CheckConstraint(
+            "scope_kind IN ('department', 'group', 'workshop')",
+            name="ck_processing_route_scope_kind_3",
+        ),
+        UniqueConstraint(
+            "scope_kind",
+            "scope_code",
+            "product_code",
+            "route_version",
+            name="uq_processing_route_scope_kind_scope_code_product_code_7107828f",
+        ),
+        UniqueConstraint("id", "product_code", name="uq_processing_route_id_product_code"),
+        Index("idx_processing_route_department_code_product_code_id", "department_code", "product_code", "id"),
+        Index("idx_processing_route_scope_kind_scope_code", "scope_kind", "scope_code"),
+        Index("idx_processing_route_product_code_reference", "product_code"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, nullable=False)
+    scope_kind: Mapped[str] = mapped_column(Text, nullable=False)
+    scope_code: Mapped[str] = mapped_column(Text, nullable=False)
+    department_code: Mapped[str] = mapped_column(Text, nullable=False)
+    product_code: Mapped[str] = mapped_column(Text, nullable=False)
+    route_version: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class ProcessingRouteStep(Base):
+    __tablename__ = "processing_route_step"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["processing_route_id"],
+            ["processing_route.id"],
+            name="fk_processing_route_step_processing_route_id",
+        ),
+        ForeignKeyConstraint(["process_code"], ["process.code"], name="fk_processing_route_step_process_code"),
+        UniqueConstraint(
+            "processing_route_id",
+            "step_no",
+            "process_code",
+            name="uq_processing_route_step_processing_route_id_step_no_p_3acec567",
+        ),
+        CheckConstraint("step_no > 0", name="ck_processing_route_step_step_no_4"),
+        CheckConstraint("unit_price >= 0", name="ck_processing_route_step_unit_price_5"),
+        Index("idx_processing_route_step_process_code", "process_code"),
+    )
+
+    processing_route_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, nullable=False)
+    step_no: Mapped[int] = mapped_column(Integer, primary_key=True, nullable=False)
+    process_code: Mapped[str] = mapped_column(Text, nullable=False)
+    unit_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)

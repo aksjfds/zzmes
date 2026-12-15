@@ -1,5 +1,4 @@
 from domain.errors import DomainViolation
-from domain.outsourcing import OUTSOURCE_PROCESS_NAMES
 from domain.production_operations import DEPARTMENT_NAMES as PRODUCTION_DEPARTMENT_NAMES
 
 PRODUCT_VIEW = "engineering:product:view"
@@ -29,21 +28,17 @@ REQUEST_CREATE = 'material-request:create'
 REQUEST_CANCEL = 'material-request:cancel'
 REQUEST_REJECT = 'material-request:reject'
 REQUEST_TICKET = 'material-request:ticket'
-TRANSFER_CREATE = 'transfer:create'
 TRANSFER_CONFIRM = 'transfer:confirm'
-COMPONENT_TRANSFER = 'transfer:component'
 REPAIR_RECEIVE = 'repair:receive'
 REPAIR_RETURN = 'repair:return'
-REPAIR_CONFIRM = 'repair:confirm'
 REPORT_VIEW = 'department-report:view'
 REPORT_EXPORT = 'department-report:export'
 
-QC_RECEIVE = 'qc:receive'
 QC_ASSIGN = 'qc:assign'
+QC_RECEIVE = 'qc:receive'
 QC_INSPECT = 'qc:inspect'
 QC_REINSPECT = 'qc:reinspect'
 QC_REPAIR_ORIGINAL = 'qc:repair-original'
-QC_REPAIR_CROSS = 'qc:repair-cross'
 QC_GOOD = 'qc:good-issue'
 QC_SCRAP = 'qc:scrap-issue'
 QC_SCRAP_BATCH = 'qc:scrap-batch'
@@ -57,29 +52,17 @@ GRIND_STATS = 'grinding:statistics'
 GRIND_WORKER_MANAGE = 'grinding:workers:manage'
 GRIND_PROCESS_MANAGE = 'grinding:processes:manage'
 
-OUTSOURCE_VIEW = 'outsource:view'
-OUTSOURCE_PROCESS_PERMISSIONS = {process: f'outsource:{process}' for process in OUTSOURCE_PROCESS_NAMES}
-OUTSOURCE_RETURN = 'outsource:return'
-OUTSOURCE_REPAIR_SEND = 'outsource:repair-send'
-OUTSOURCE_REPAIR_RECEIVE = 'outsource:repair-receive'
-
-WAREHOUSE_ISSUE = 'warehouse:issue'
 WAREHOUSE_TRANSFER_RECEIVE = 'warehouse:transfer-receive'
 WAREHOUSE_FINISHED_RECEIVE = 'warehouse:finished-receive'
 WAREHOUSE_MANUAL = 'warehouse:manual-stock'
 WAREHOUSE_SALE_CONFIRM = 'warehouse:sales-confirm'
 WAREHOUSE_SALE_CANCEL = 'warehouse:sales-cancel'
-PURCHASE_VIEW = 'purchase:view'
-PURCHASE_CREATE = 'purchase:create'
-PURCHASE_RECEIVE = 'purchase:receive'
-PURCHASE_ISSUE = 'purchase:issue'
 
 ORDER_CLOSE = 'order:close'
 PLAN_PROGRESS = 'plan:progress'
 PLAN_SCHEDULE = 'plan:schedule'
 PLAN_UNCONFIRM = 'plan:unconfirm'
 PLAN_COMPLETE = 'plan:complete'
-PLAN_DELETE = 'plan:delete'
 PLAN_FREEZE = 'plan:freeze'
 PLAN_UNFREEZE = 'plan:unfreeze'
 PLAN_REPORT = 'plan:report-export'
@@ -87,33 +70,26 @@ PREPARATION_ADD = 'preparation:add'
 PREPARATION_EDIT = 'preparation:edit'
 PRODUCT_VERSION = 'engineering:product:version'
 PRODUCT_VERSION_PUBLISH = 'engineering:product:version-publish'
-PRODUCT_VERSION_DISABLE = 'engineering:product:version-disable'
 PRODUCT_BOM = 'engineering:product:bom'
 PRODUCT_ASSEMBLY_BOM = 'engineering:product:assembly-bom'
 PRODUCT_FLOW_EDIT = 'engineering:product:flow-edit'
 
 REVOKE_PERMISSIONS = {
     'receipt': 'revoke:receipt', 'issue': 'revoke:issue', 'assignment': 'revoke:grinding-assignment',
-    'qc_receipt': 'revoke:qc-receipt', 'qc_assignment': 'revoke:qc-assignment', 'inspection': 'revoke:inspection',
+    'qc_receipt': 'revoke:qc-receipt', 'inspection': 'revoke:inspection',
     'rework': 'revoke:repair', 'warehouse': 'revoke:warehouse-issue', 'manual_stock': 'revoke:manual-stock',
-    'cleanup_receipt': 'revoke:transfer-receipt', 'frozen_receipt': 'revoke:transfer-receipt',
-    'outsource': 'revoke:outsource', 'outsource_return': 'revoke:outsource-return',
-    'purchase': 'revoke:purchase', 'purchase_receipt': 'revoke:purchase-receipt',
 }
 
-PLAN_STATUS_PERMISSIONS = {'confirm': PLAN_CONFIRM, 'unconfirm': PLAN_UNCONFIRM, 'complete': PLAN_COMPLETE}
 REPORT_PERMISSIONS = {
     'issues': (REPORT_VIEW, REPORT_EXPORT),
     'grinding_workers': ('grinding:report:view', 'grinding:report:export'),
     'qc_workers': ('qc:report:view', 'qc:report:export'),
-    'outsource': ('outsource:report:view', 'outsource:report:export'),
 }
 
 DEPARTMENT_NAMES = {
     'engineering': '工程部', 'business': '业务部', 'pmc': 'PMC', **PRODUCTION_DEPARTMENT_NAMES,
 }
 MANAGEMENT_ROLES = {'engineering': 'engineer', 'business': 'business', 'pmc': 'planner'}
-
 
 def require_grant(grants, *required: str) -> None:
     if not any(permission in grants for permission in required):

@@ -1,21 +1,20 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response
-
 from auth_dependencies import get_csrf_session, get_optional_current_session
 from config import get_settings
+from fastapi import APIRouter, Depends, HTTPException, Response
+from modules.identity.api import (
+    AuthenticatedSession,
+    department_login_options,
+    login_user,
+    revoke_user_session,
+)
 from schemas.user import (
     CurrentUserResponse,
     LoginDepartmentOption,
     LoginPayload,
     LoginResponse,
     MessageResponse,
-)
-from modules.identity.api import (
-    AuthenticatedSession,
-    department_login_options,
-    login_user,
-    revoke_user_session,
 )
 
 router = APIRouter(tags=["auth"])

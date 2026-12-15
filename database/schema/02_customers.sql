@@ -1,12 +1,11 @@
+-- 新版开发重建基线。跨表外键在 12_cross_table_references.sql 统一建立。
+
 CREATE TABLE customer (
-    id BIGSERIAL PRIMARY KEY,
-    customer_name TEXT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT uq_customer_name UNIQUE (customer_name)
+    code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    PRIMARY KEY (code),
+    CONSTRAINT ck_customer_btrim_1 CHECK (btrim(code) <> ''),
+    CONSTRAINT ck_customer_btrim_2 CHECK (btrim(name) <> '')
 );
 
--- 查询索引
-
-CREATE INDEX idx_customer_name_trgm
-    ON customer USING GIN (customer_name gin_trgm_ops);
+CREATE INDEX idx_customer_name_code ON customer (name, code);

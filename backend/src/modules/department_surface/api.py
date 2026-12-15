@@ -1,14 +1,7 @@
-from modules.planning.api import (
-    list_work_orders,
-    worker_piecework,
-)
+"""Read the surface department's production arrangement."""
 
-__all__ = [
-    'list_orders',
-    'worker_piecework',
-]
+from modules.planning.plan_api import list_department_arrangement
 
 
-def list_orders(page, page_size, *, department_scope, plan_no=None, product_keyword=None, date_from=None, date_to=None, table_filters=None):
-    return list_work_orders(page, page_size, department_scope=department_scope, department_code='surface',
-                            plan_no=plan_no, product_keyword=product_keyword, date_from=date_from, date_to=date_to, table_filters=table_filters)
+def list_arrangement(session, *, scope, **filters):
+    return list_department_arrangement(session, "polishing", scope=scope, **filters)

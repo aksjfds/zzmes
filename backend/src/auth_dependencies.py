@@ -1,9 +1,8 @@
 from secrets import compare_digest
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Request, status
-
 from config import get_settings
+from fastapi import Depends, HTTPException, Request, status
 from modules.identity.api import (
     AuthenticatedSession,
     ExpiredSession,
@@ -11,7 +10,6 @@ from modules.identity.api import (
     refresh_session_activity,
     resolve_session,
 )
-
 
 settings = get_settings()
 
