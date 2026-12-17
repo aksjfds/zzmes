@@ -22,7 +22,7 @@ function onWheel(event: WheelEvent) {
 </script>
 <template>
   <div class="schedule-date-input" @wheel="onWheel">
-    <ElDatePicker :model-value="modelValue" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="交料日期" :disabled="disabled" aria-label="交料日期，可滚轮加减" @update:model-value="emit('update:modelValue', $event || null)" />
+    <ElDatePicker :model-value="modelValue" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="交料日期" :disabled="disabled" aria-label="交料日期，滚轮可调" @update:model-value="emit('update:modelValue', $event || null)" />
   </div>
 </template>
 <style scoped>

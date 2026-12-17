@@ -1,106 +1,87 @@
-import { PROCESS_FLOW_SCHEMA_VERSION, type ProcessFlow } from '@/shared/process-flow/types'
-export { PROCESS_FLOW_SCHEMA_VERSION } from '@/shared/process-flow/types'
+import type { FlowPoint } from '@/shared/process-flow/types'
+import type { OutsourceProcess } from '@/shared/outsourcing/processes'
 export type { FlowNodeType, FlowPoint, FlowNode, FlowEdge, ProcessFlow } from '@/shared/process-flow/types'
 
 export type BomItem = {
-  id?: number
-  product_version?: number
+  part_code: string
   part_name: string
-  part_no: string
-  pcs: number
-  remark: string
-  sort_order?: number
+  usage_quantity: number
+  remark: string | null
 }
 
 export type AssemblyBomItem = {
-  node_id: string
-  department_name: string
-  assembly_no: string
+  assembly_code: string
   assembly_name: string
-  components: Pick<BomItem, 'part_no' | 'part_name' | 'pcs'>[]
+  components: { kind: 'part' | 'assembly'; item_code: string; usage_quantity: number }[]
 }
 
-export type AssemblyBomLabelUpdate = Pick<AssemblyBomItem, 'node_id'> & Partial<Pick<AssemblyBomItem, 'assembly_no' | 'assembly_name'>>
+export type AssemblyBomLabelUpdate = {
+  assembly_code: string
+  new_assembly_code?: string
+  assembly_name?: string
+}
 
-export type ProductFields = {
-  customer_id: number | null
-  customer_name: string
+export type ProductEditionKey = { product_code: string; version: string; edition: string }
+export type ProductEdition = ProductEditionKey & { state: 'draft' | 'published' }
+export type CustomerMapping = { customer_code: string; customer_product_code: string }
+
+export type ProductChoice = CustomerMapping & { product_code: string; product_name: string; version: string }
+
+export type ProductSummary = ProductEdition & {
   product_name: string
-  factory_code: string
-  customer_code: string
-}
-
-export type ProductSummary = ProductFields & {
-  id: number
-  version: number
-  version_value: string
-  version_status: ProductVersionStatus
   revision: number
-  bom_count: number
-  design_ready: boolean
-  design_ready_reason: string
+  customer_codes: CustomerMapping[]
   created_at: string
   updated_at: string
 }
 
-export function productVersionKey({ id, version }: Pick<ProductSummary, 'id' | 'version'>) {
-  return `${id}:${version}`
+type Display = {
+  label?: string | null
+  label_position?: FlowPoint | null
+  z_index?: number | null
 }
 
-export type EngineeringProduct = ProductFields & {
-  id: number
-  version: number
-  version_value: string
-  version_status: ProductVersionStatus
-  current_version: number
-  revision: number
-  base_info_editable: boolean
-  version_editable: boolean
-  design_ready: boolean
-  design_ready_reason: string
+export type RouteNode = FlowPoint & {
+  code: string
+  node_kind: 'part' | 'operation' | 'pending_qc'
+  part_code?: string | null
+  operation_node_code?: string | null
+  assembly_code?: string | null
+  outsource_process?: OutsourceProcess | null
+  display: Display & { rotation?: number | null }
+}
+
+export type ProductRoute = {
+  nodes: RouteNode[]
+  edges: {
+    code: string
+    source_node_code: string
+    target_node_code: string
+    display: Display & {
+      source_anchor_id?: string | null
+      target_anchor_id?: string | null
+      start_point?: FlowPoint | null
+      end_point?: FlowPoint | null
+      points?: FlowPoint[] | null
+    }
+  }[]
+}
+
+export type CreateProductPayload = ProductEditionKey & {
+  product_name: string
+  customer_codes: CustomerMapping[]
+  bom_items: BomItem[]
+}
+
+export type ProductEditionDetail = ProductSummary & {
+  draft_error?: string | null
   bom_items: BomItem[]
   assembly_bom_items: AssemblyBomItem[]
-  process_flow: ProcessFlow
-  process_flow_is_draft: boolean
-  created_at: string
-  updated_at: string
+  route: ProductRoute
 }
 
-export type ProductVersionChoice = { version: number; value: string }
-export type ProductVersionStatus = 'draft' | 'published' | 'disabled'
-export type ProductVersionAction = 'publish' | 'disable'
-export type ProductVersionPlanReference = {
-  plan_no: string
-  kind: 'order' | 'stock'
-  status: 'draft' | 'confirmed' | 'completed' | 'cancelled'
-  confirmed_at: string
-}
-export type ManagedProductVersion = ProductVersionChoice & {
-  status: ProductVersionStatus
-  source_version: number | null
-  change_note: string
-  created_at: string
-  published_at: string | null
-  disabled_at: string | null
-  locking_plans: ProductVersionPlanReference[]
-}
-export const productVersionStatusLabels = { draft: '草稿', published: '已发布', disabled: '已停用' } as const
-export type ProductEditSection = 'base' | 'bom' | 'assembly' | 'flow'
-
-export type CreateProductPayload = ProductFields & { version_value: string; bom_items: BomItem[] }
-
-export type ProductForm = ProductFields & {
-  version: number | null
-  version_value: string
-  revision: number | null
-  bom_items: BomItem[]
-  assembly_bom_items: AssemblyBomItem[]
-  process_flow: ProcessFlow
-  process_flow_is_draft: boolean
+export function productEditionKey({ product_code, version, edition }: ProductEditionKey) {
+  return JSON.stringify([product_code, version, edition])
 }
 
-export const EMPTY_FLOW = (): ProcessFlow => ({
-  schema_version: PROCESS_FLOW_SCHEMA_VERSION,
-  nodes: [],
-  edges: [],
-})
+export const productVersionStatusLabels = { draft: '草稿', published: '已发布' } as const

@@ -18,7 +18,7 @@ from modules.planning.persistence_rebuilt_execution import (
     OperationTask,
 )
 from modules.planning.persistence_rebuilt_inventory import (
-    MaterialHandoffLine,
+    MaterialMoveLine,
     MaterialRequest,
     StockInOperation,
     StockInTransit,
@@ -232,7 +232,7 @@ def _has_material_history(session: Session, kind: PlanKind, plan_no: str) -> boo
     references = (
         Assignment.task_id, Inspection.qc_task_id, StockInOperation.task_id,
         StockInTransit.source_task_id, StockInTransit.target_task_id, StockProgress.process_task_id,
-        MaterialRequest.target_task_id, MaterialHandoffLine.target_task_id,
+        MaterialRequest.target_task_id, MaterialMoveLine.target_task_id,
     )
     return bool(session.scalar(select(or_(*(
         select(column).where(column.in_(task_ids)).exists() for column in references

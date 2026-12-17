@@ -4,11 +4,85 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from schemas.rebuilt_plans import PlanContract, Quantity, RowId
+from schemas.workshop_catalog import RebuiltWorkerRecord
 
 CatalogCode = Annotated[str, Field(min_length=1, max_length=100)]
-StepNumber = Annotated[int, Field(strict=True, gt=0, le=2_147_483_647)]
 ResultQuantity = Annotated[int, Field(strict=True, ge=0, le=9_007_199_254_740_991)]
 WorkHours = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=4, allow_inf_nan=False)]
+
+
+class DispatchWorker(RebuiltWorkerRecord):
+    pending_count: int
+
+
+class DispatchWorkerList(PlanContract):
+    data: list[DispatchWorker]
+    total: int | None
+    next_cursor: str | None
+
+
+class InspectionTargetRow(PlanContract):
+    qc_task_id: int
+    inspection_type: Literal["process", "main"]
+    qc_node_code: str
+    workshop_code: str
+
+
+class DispatchMaterial(PlanContract):
+    row_key: str
+    completed_processes: list[str]
+    remaining_processes: list[str]
+    process_names: dict[str, str]
+    main_targets: list[InspectionTargetRow]
+    main_repair_results: list[str]
+    worker_name: str | None
+    id: int
+    task_id: int
+    operation_node_code: str
+    plan_no: str
+    product_code: str
+    item_code: str
+    item_name: str
+    work_status: str
+    quality_status: str
+    quantity: int
+    available_quantity: int
+    status: Literal["published", "completed"]
+    frozen: bool
+    selectable: bool
+
+
+class DispatchMaterialList(PlanContract):
+    data: list[DispatchMaterial]
+    total: int | None
+    next_cursor: str | None
+
+
+class DispatchExecution(PlanContract):
+    inspection_sent: bool
+    can_repair: bool
+    repair_mode: Literal["main", "process", "direct"] | None
+    kind: Literal["assignment", "repair"]
+    no: str
+    task_id: int
+    operation_node_code: str
+    plan_no: str
+    item_code: str
+    item_name: str
+    worker_name: str
+    process_name: str
+    pay_type: Literal["piece", "time"]
+    quantity: int
+    created_at: str
+    processing_record_no: str | None
+    inspection_no: str | None
+    inspection_result_no: str | None
+
+
+class DispatchExecutionList(PlanContract):
+    data: list[DispatchExecution]
+    total: int | None
+    next_cursor: str | None
 
 
 class SourceSelection(PlanContract):
@@ -17,9 +91,13 @@ class SourceSelection(PlanContract):
     quantity: Quantity
 
 
+class StampInput(PlanContract):
+    task_id: RowId
+    quantity: Quantity
+
+
 class CreateAssignmentInput(PlanContract):
     task_id: RowId
-    step_no: StepNumber | None = None
     process_code: CatalogCode
     worker_code: CatalogCode
     quantity: Quantity
@@ -32,18 +110,23 @@ class ExtraRepairItem(PlanContract):
 
 
 class CreateRepairInput(PlanContract):
+    process_code: CatalogCode | None = None
     worker_code: CatalogCode
     sources: list[SourceSelection] = Field(min_length=1, max_length=1000)
     extra_items: list[ExtraRepairItem] = Field(default_factory=list, max_length=1000)
 
 
+class MainInspectionInput(PlanContract):
+    task_id: RowId
+    qc_task_id: RowId
+    balance_id: RowId
+    quantity: Quantity
+
+
 class InspectionSendInput(PlanContract):
+    qc_node_code: CatalogCode | None = None
     qc_task_id: RowId | None = None
     actual_work_hours: WorkHours | None = None
-
-
-class WholeReceiptInput(PlanContract):
-    pass
 
 
 class QualityAssignmentInput(PlanContract):
@@ -85,54 +168,60 @@ class WorkshopMutationEnvelope(PlanContract):
     data: WorkshopMutationData
 
 
-class AssignmentRow(PlanContract):
+class ExecutionRow(PlanContract):
     no: str
     task_id: int
     process_code: str
-    step_no: int | None
     worker_code: str
-    output_stock_id: int
+    pay_type: Literal["piece", "time"]
     quantity: int
     created_at: str
+    processing_record_no: str | None
+    inspection_no: str | None
+    inspection_result_no: str | None
+
+
+class AssignmentRow(ExecutionRow):
+    output_stock_id: int
 
 
 class AssignmentList(PlanContract):
     data: list[AssignmentRow]
+    total: int | None = None
     next_before_no: str | None
 
 
-class RepairRow(PlanContract):
-    no: str
-    assignment_no: str
-    task_id: int
+class RepairRow(ExecutionRow):
+    assignment_no: str | None
     source_inspection_result_no: str
-    process_code: str
-    step_no: int | None
-    worker_code: str
-    quantity: int
-    created_at: str
 
 
 class RepairList(PlanContract):
     data: list[RepairRow]
+    total: int | None = None
     next_before_no: str | None
 
 
 class InspectionRow(PlanContract):
+    inspector_name: str | None
+    scrap_transferred: bool
+    item_code: str
+    item_name: str
     no: str
-    processing_record_no: str
-    assignment_no: str
+    processing_record_no: str | None
+    assignment_no: str | None
     repair_no: str | None
     qc_task_id: int
-    qc_step_no: int | None
+    inspection_type: Literal["process", "main"]
     qc_node_code: str
     inspection_workshop_code: str
-    handoff_no: str
     quantity: int
     created_at: str
     received_at: str | None
     quality_assignment_no: str | None
     inspection_result_no: str | None
+    passed_transferred: bool
+    repair_transferred: bool
     passed_quantity: int | None
     repair_quantity: int | None
     scrap_quantity: int | None
@@ -141,6 +230,7 @@ class InspectionRow(PlanContract):
 
 class InspectionList(PlanContract):
     data: list[InspectionRow]
+    total: int | None = None
     next_before_no: str | None
 
 
@@ -175,13 +265,6 @@ class SourceList(PlanContract):
     converts_components: bool = False
 
 
-class InspectionTargetRow(PlanContract):
-    qc_task_id: int
-    qc_step_no: int | None
-    qc_node_code: str
-    workshop_code: str
-
-
 class InspectionDestinationEnvelope(PlanContract):
     data: list[InspectionTargetRow]
 
@@ -196,9 +279,9 @@ class ResultOutputRow(PlanContract):
 
 class ResultDetail(PlanContract):
     no: str
-    assignment_no: str
+    assignment_no: str | None
     repair_no: str | None
-    processing_record_no: str
+    processing_record_no: str | None
     quality_assignment_no: str | None
     passed_quantity: int
     repair_quantity: int
@@ -214,11 +297,11 @@ class ResultEnvelope(PlanContract):
 
 class ResultTransferRow(PlanContract):
     no: str
-    handoff_type: str
+    move_type: str
     from_department_code: str
     to_department_code: str
     task_id: int
-    assignment_no: str
+    assignment_no: str | None
     repair_no: str | None
     inspection_result_no: str
     result_type: str
@@ -229,4 +312,5 @@ class ResultTransferRow(PlanContract):
 
 class ResultTransferList(PlanContract):
     data: list[ResultTransferRow]
+    total: int | None = None
     next_before_no: str | None

@@ -19,8 +19,8 @@ export function getApiErrorDetail(error: unknown): ApiErrorDetail | null {
     return {
       code: error.code === 'ECONNABORTED' ? 'request_timeout' : 'network_error',
       message: error.code === 'ECONNABORTED'
-        ? '请求超时，后端可能正在处理或暂时不可用'
-        : '无法连接后端服务，请检查后端是否正常运行',
+        ? '请求超时，请稍后核对结果'
+        : '无法连接服务，请检查网络或服务状态',
     }
   }
   const detail = error.response?.data?.detail

@@ -22,18 +22,10 @@ export function processDepartmentNodeConfig(department: ProductionOperation): Lo
   return {
     type: 'department', x: 0, y: 0, text: processDepartmentLabel(department), properties: {
       departmentCode: department.code,
-      ...(department.code === 'warehouse' ? { requiresWarehouseReceipt: true } : {}),
     },
   }
 }
 
 export function processDepartmentLabel(department: ProductionOperation) {
   return processFlowDisplayLabel(department.name, undefined, department.code)
-}
-
-export function departmentShortcutKey(department: ProductionOperation, index: number) {
-  if (department.code === 'qc') return 'q'
-  if (department.code === 'warehouse') return 'a'
-  if (department.code === 'finished') return 'b'
-  return String((index + 1) % 10)
 }

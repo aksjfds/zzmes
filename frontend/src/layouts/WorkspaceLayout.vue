@@ -1,15 +1,21 @@
 <script setup lang="ts">
+import { showActionError } from '@/shared/feedback/actionMessage'
 import { computed, ref } from 'vue'
-import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { ADMIN_ACCOUNTS, PRODUCT_PERMISSIONS, PLAN_PERMISSIONS, DEPARTMENT_REPORT_PERMISSIONS, DEPARTMENT_WORKSPACE_PERMISSIONS, PROGRESS_VIEW_PERMISSIONS } from '@/permission/constants'
+import {
+  ADMIN_ACCOUNTS, PRODUCT_PERMISSIONS, PLAN_PERMISSIONS, DEPARTMENT_REPORT_PERMISSIONS,
+  DEPARTMENT_WORKSPACE_PERMISSIONS, PROGRESS_VIEW_PERMISSIONS, WORKSHOP_CATALOG_PERMISSIONS,
+} from '@/permission/constants'
 import { getDefaultDashboardPath } from '@/permission/defaultRoute'
+import { useHandoffScanner } from '@/features/production-plans'
+import { DetailDialog } from '@/shared/dialog'
 import AppIcon from '@/shared/icons/AppIcon.vue'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const scanNotice = useHandoffScanner()
 const leaving = ref(false)
 const sidebarCollapsed = ref(false)
 const links = computed(() => {
@@ -19,12 +25,15 @@ const links = computed(() => {
   const department = auth.user?.department_code
   if (department) {
     return [
-      ...(auth.hasPermission(DEPARTMENT_WORKSPACE_PERMISSIONS) ? [{ path: `/departments/${encodeURIComponent(department)}/work-orders`, label: '我的工作台', icon: 'progress' as const }] : []),
+      ...(auth.hasPermission(DEPARTMENT_WORKSPACE_PERMISSIONS) ? [{ path: `/departments/${encodeURIComponent(department)}/work-orders`, label: '工作台', icon: 'progress' as const }] : []),
       ...(auth.hasPermission(DEPARTMENT_REPORT_PERMISSIONS) ? [{ path: `/departments/${encodeURIComponent(department)}/reports`, label: '报表', icon: 'plans' as const }] : []),
-      ...(auth.hasPermission('grinding:statistics') ? [{ path: '/departments/surface/work-orders?view=workers', label: '工人计件', icon: 'products' as const }] : []),
-      ...(auth.hasPermission(['grinding:workers:manage', 'grinding:processes:manage']) ? [{ path: `/departments/${encodeURIComponent(department)}/work-orders?view=catalog`, label: '工艺与工人', icon: 'products' as const }] : []),
-      ...(auth.hasPermission('qc:workers:statistics') ? [{ path: '/departments/qc/work-orders?view=workers', label: '工人工作情况', icon: 'progress' as const }] : []),
+      ...(auth.hasPermission(WORKSHOP_CATALOG_PERMISSIONS) ? [{ path: `/departments/${encodeURIComponent(department)}/catalog`, label: department === 'outsource' ? '加工商与工艺' : '工人与工艺', icon: 'products' as const }] : []),
     ]
+  }
+  if (auth.user?.role === 'business') {
+    return auth.hasPermission(['sales:view', 'order:view'])
+      ? [{ path: getDefaultDashboardPath(auth.user), label: '工作台', icon: 'progress' as const }]
+      : []
   }
   return [
     ...(auth.hasPermission('sales:view') ? [{ path: '/sales-dispatch', label: '销售出库', icon: 'plans' as const }] : []),
@@ -36,24 +45,27 @@ const links = computed(() => {
     ...(auth.hasPermission(PROGRESS_VIEW_PERMISSIONS) ? [{ path: '/department-work-orders', label: '生产进度', icon: 'progress' as const }] : []),
   ]
 })
-const current = computed(() => links.value.find(link => {
-  const path = link.path.split('?')[0]!
-  return (route.path === path || route.path.startsWith(`${path}/`)) && ((link.path.split('?view=')[1] || '') === (route.query.view || ''))
-}))
+const current = computed(() => {
+  if (auth.user?.role === 'business' && route.path === '/customer-orders') return links.value[0]
+  return links.value.find(link => route.path === link.path || route.path.startsWith(`${link.path}/`))
+})
 async function logout() {
   if (leaving.value) return
   leaving.value = true
   try {
     // Navigate first so the editor's unsaved-changes guard can cancel leaving.
     await auth.logout(async () => !await router.push('/login'))
-  } catch {
-    ElMessage.error('退出未完成，请重试')
+  } catch (cause) {
+    showActionError(cause, '退出未完成，请重试')
   } finally { leaving.value = false }
 }
 </script>
 
 <template>
   <div class="workspace" :class="{ 'is-sidebar-collapsed': sidebarCollapsed }">
+    <DetailDialog v-if="scanNotice" class="scan-notice" title="扫码提示" size="xs" @close="scanNotice = ''">
+      <span role="alert">{{ scanNotice }}</span>
+    </DetailDialog>
     <a class="skip-link" href="#workspace-content">跳转到主要内容</a>
     <aside id="workspace-sidebar" class="workspace-sidebar">
       <RouterLink :to="getDefaultDashboardPath(auth.user)" class="workspace-brand" aria-label="ZZ ERP 工作台首页">
@@ -68,7 +80,7 @@ async function logout() {
     </aside>
     <div class="workspace-body">
       <header class="workspace-topbar">
-        <div class="workspace-context"><ElButton text class="sidebar-toggle" :aria-expanded="!sidebarCollapsed" aria-controls="workspace-sidebar" :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'" :title="sidebarCollapsed ? '展开侧栏' : '收起侧栏'" @click="sidebarCollapsed = !sidebarCollapsed"><AppIcon name="arrow" :class="{ 'points-left': !sidebarCollapsed }" /></ElButton><span>工作台</span><AppIcon name="arrow" /><strong>{{ current?.label || '访问权限' }}</strong></div>
+        <div class="workspace-context"><ElButton text class="sidebar-toggle" :aria-expanded="!sidebarCollapsed" aria-controls="workspace-sidebar" :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'" :title="sidebarCollapsed ? '展开侧栏' : '收起侧栏'" @click="sidebarCollapsed = !sidebarCollapsed"><AppIcon name="arrow" :class="{ 'points-left': !sidebarCollapsed }" /></ElButton><span>{{ auth.user?.role === 'business' ? '业务部' : '工作台' }}</span><AppIcon name="arrow" /><strong>{{ current?.label || '访问权限' }}</strong></div>
         <div class="workspace-account"><span class="user-avatar" aria-hidden="true">{{ auth.user?.name?.slice(0, 1) || '用' }}</span><span class="user-name">{{ auth.user?.name || auth.user?.username }}</span><ElButton text :loading="leaving" @click="logout"><AppIcon name="logout" /><span>退出</span></ElButton></div>
       </header>
       <div id="workspace-content" class="workspace-content" tabindex="-1"><slot /></div>

@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import '@logicflow/core/es/index.css'
 import '@logicflow/extension/lib/style/index.css'
 import { getApiErrorDetail } from '@/api/request'
 import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
 import { processNodeLegend } from '@/shared/process-flow/appearance'
-import { projectQcWarehouseNodes } from '@/shared/process-flow/qcWarehouseNodes'
+import { operationPalette } from '../domain/productRoute'
 import { queryProcessNodes, type ProductionOperation } from '@/features/production-departments'
 import ProcessFlowCanvas from './ProcessFlowCanvas.vue'
 import ProcessNodePalette from './ProcessNodePalette.vue'
@@ -15,20 +15,17 @@ const props = defineProps<{ modelValue: ProcessFlow; bomItems: BomItem[]; readon
 const emit = defineEmits<{ 'update:modelValue': [value: ProcessFlow] }>()
 const canvas = ref<InstanceType<typeof ProcessFlowCanvas>>()
 const departmentNodes = ref<ProductionOperation[]>([])
-const expandQcWarehouse = ref(false)
-const combinedFlow = computed(() => projectQcWarehouseNodes(props.modelValue))
-const canvasFlow = computed(() => !props.readonly && expandQcWarehouse.value ? props.modelValue : combinedFlow.value.flow)
 const loading = ref(false)
 const error = ref('')
 let active = true
 let revision = 0
-const placedBomIds = computed(() => props.modelValue.nodes.flatMap(node => node.type === 'part' ? [node.bom_item_id] : []))
+const placedPartCodes = computed(() => props.modelValue.nodes.flatMap(node => node.type === 'part' ? [node.part_code] : []))
 async function loadDepartments() {
   const current = ++revision
   loading.value = true; error.value = ''
   try {
     const result = await queryProcessNodes()
-    if (active && current === revision) departmentNodes.value = result
+    if (active && current === revision) departmentNodes.value = operationPalette(result)
   } catch (cause) {
     if (active && current === revision) error.value = getApiErrorDetail(cause)?.message || '工序节点加载失败'
   } finally { if (active && current === revision) loading.value = false }
@@ -40,7 +37,8 @@ function reload(flow: ProcessFlow) {
   canvas.value?.renderFlow(flow); emit('update:modelValue', flow)
 }
 defineExpose({ focusElement, getGraphData: graphData, reload })
-onMounted(loadDepartments)
+onMounted(() => { if (!props.readonly) void loadDepartments() })
+watch(() => props.readonly, readonly => { if (!readonly && !departmentNodes.value.length) void loadDepartments() })
 onBeforeUnmount(() => { active = false; revision += 1 })
 </script>
 
@@ -52,21 +50,18 @@ onBeforeUnmount(() => { active = false; revision += 1 })
         <header class="flow-toolbar__header">
           <div class="flow-toolbar__info">
             <h3>流程图</h3>
-            <span>{{ canvasFlow.nodes.length }} 个节点 · {{ canvasFlow.edges.length }} 条连线</span>
+            <span>{{ modelValue.nodes.length }} 个节点 · {{ modelValue.edges.length }} 条连线</span>
             <ElTag size="small" :type="readonly ? 'info' : 'primary'">{{ readonly ? '只读查看' : '编辑模式' }}</ElTag>
           </div>
-          <div v-if="readonly ? $slots['view-actions'] : $slots.actions || combinedFlow.attachments.size || expandQcWarehouse" class="flow-toolbar__actions">
-            <ElButton v-if="!readonly && (combinedFlow.attachments.size || expandQcWarehouse)" @click="expandQcWarehouse = !expandQcWarehouse">
-              {{ expandQcWarehouse ? '合并 QC 入库' : '展开 QC 入库' }}
-            </ElButton>
+          <div v-if="readonly ? $slots['view-actions'] : $slots.actions" class="flow-toolbar__actions">
             <slot v-if="readonly" name="view-actions" />
             <slot v-else name="actions" :disabled="loading || Boolean(error)" />
           </div>
         </header>
-        <ProcessNodePalette v-if="!readonly" :bom-items="bomItems" :department-nodes="departmentNodes" :placed-bom-ids="placedBomIds" :loading="loading" @drag-part="canvas?.dragPart($event)" @add-part="canvas?.addPart($event)" @drag-department="canvas?.dragDepartment($event)" @add-department="canvas?.addDepartment($event)" />
+        <ProcessNodePalette v-if="!readonly" :bom-items="bomItems" :department-nodes="departmentNodes" :placed-part-codes="placedPartCodes" :loading="loading" @drag-part="canvas?.dragPart($event)" @add-part="canvas?.addPart($event)" @drag-department="canvas?.dragDepartment($event)" @add-department="canvas?.addDepartment($event)" />
       </div>
       <div class="canvas-stage">
-        <ProcessFlowCanvas ref="canvas" :model-value="modelValue" :bom-items="bomItems" :department-nodes="departmentNodes" :readonly="readonly" :expand-qc-warehouse="!readonly && expandQcWarehouse" @update:model-value="updateFlow" />
+        <ProcessFlowCanvas ref="canvas" :model-value="modelValue" :bom-items="bomItems" :department-nodes="departmentNodes" :readonly="readonly" @update:model-value="updateFlow" />
         <div class="canvas-legend">
           <span v-for="color in processNodeLegend" :key="color.label"><i :style="{ background: color.fill }" />{{ color.label }}</span>
         </div>

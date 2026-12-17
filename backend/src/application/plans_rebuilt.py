@@ -6,6 +6,7 @@ from domain.plan_routes import (
     derive_part_plan,
     preparation_choices,
 )
+from domain.production_operations import QC_NODES
 from modules.customer_orders.rebuilt_order_api import lock_open_order, lock_order_items
 from modules.engineering.api import lock_rebuilt_product
 from modules.engineering.node_api import planning_nodes
@@ -188,5 +189,9 @@ def preparation_options(key, part_code):
     with SessionLocal() as session:
         session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         design = read_published_design(session, key)
-        routes = preparation_choices(design, part_code, execution_catalog(planning_nodes(session)))
-        return {"data": [asdict(candidate) for candidate in routes]}
+        operations = execution_catalog(planning_nodes(session))
+        routes = preparation_choices(design, part_code, operations)
+        return {
+            "data": [asdict(candidate) for candidate in routes],
+            "qc_options": sorted(QC_NODES.intersection(operations)),
+        }

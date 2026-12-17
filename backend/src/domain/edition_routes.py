@@ -22,7 +22,13 @@ def _edge_error(code, message, edge_code):
     return DomainViolation(code, message, path='edges', element_id=edge_code)
 
 
-def _check_node(node, part_quantities, operation_nodes):
+def _check_node(node, part_quantities, operation_nodes, *, draft):
+    if node.node_kind == 'pending_qc':
+        if draft and all(value is None for value in (
+            node.part_code, node.operation_node_code, node.assembly_code, node.outsource_process,
+        )):
+            return
+        raise _node_error('route_qc_type_missing', '请双击 QC 节点选择检验类型', node.code)
     if node.node_kind == 'part':
         if node.part_code not in part_quantities:
             raise _node_error('route_part_missing', '配件起点必须引用该版本的配件 BOM', node.code)
@@ -36,7 +42,7 @@ def _check_node(node, part_quantities, operation_nodes):
     if node.operation_node_code not in operation_nodes:
         raise _node_error('route_operation_missing', '未找到该工序节点定义', node.code)
     if node.operation_node_code == 'OP-OUTSOURCE':
-        if node.outsource_process not in OUTSOURCE_PROCESS_NAMES:
+        if node.outsource_process not in OUTSOURCE_PROCESS_NAMES and not (draft and node.outsource_process is None):
             raise _node_error('route_outsource_invalid', '请选择外发加工工序', node.code)
     elif node.outsource_process is not None:
         raise _node_error('route_outsource_invalid', '只有外发节点可以配置外发加工工序', node.code)
@@ -44,33 +50,39 @@ def _check_node(node, part_quantities, operation_nodes):
         raise _node_error('route_assembly_operation_invalid', '只有焊接和装配工序可以产出装配体', node.code)
 
 
-def _index_route(nodes, edges, part_quantities, operation_nodes):
+def check_route_references(nodes, edges, part_quantities, operation_nodes, *, draft=False):
+    """Keep even an unfinished graph safe to reopen in the editor."""
     by_no = {}
     part_nodes = set()
     for node in nodes:
         if node.code in by_no:
             raise _node_error('duplicate_route_node', '节点编号不能重复', node.code)
-        _check_node(node, part_quantities, operation_nodes)
+        _check_node(node, part_quantities, operation_nodes, draft=draft)
         if node.node_kind == 'part':
             if node.part_code in part_nodes:
                 raise _node_error('duplicate_route_part', '同一配件只能有一个起点', node.code)
             part_nodes.add(node.part_code)
         by_no[node.code] = node
 
-    incoming = {key: set() for key in by_no}
-    outgoing = {key: set() for key in by_no}
     edge_nos = set()
-    endpoint_pairs = set()
     for edge in edges:
         if edge.code in edge_nos or edge.code in by_no:
             raise _edge_error('duplicate_route_edge', '连线编号不能重复或与节点编号相同', edge.code)
         edge_nos.add(edge.code)
         source, target = edge.source_node_code, edge.target_node_code
-        if (source, target) in endpoint_pairs:
-            raise _edge_error('duplicate_route_connection', '同一对节点不能重复连线', edge.code)
-        endpoint_pairs.add((source, target))
         if source not in by_no or target not in by_no:
             raise _edge_error('route_endpoint_missing', '连线的两端必须引用该路线中的节点', edge.code)
+    return by_no
+
+
+def _index_route(nodes, edges, part_quantities, operation_nodes):
+    by_no = check_route_references(nodes, edges, part_quantities, operation_nodes)
+    incoming = {key: set() for key in by_no}
+    outgoing = {key: set() for key in by_no}
+    for edge in edges:
+        source, target = edge.source_node_code, edge.target_node_code
+        if target in outgoing[source]:
+            raise _edge_error('duplicate_route_connection', '同一对节点不能重复连线', edge.code)
         if by_no[target].node_kind == 'part':
             raise _edge_error('route_part_has_input', '配件节点是路线起点，不能有输入线', edge.code)
         incoming[target].add(source)
@@ -156,7 +168,7 @@ def _validate_department_transfers(by_no, outgoing, operation_nodes):
             if operation_nodes[target.operation_node_code] != department:
                 raise _node_error(
                     'route_cross_department_without_entry',
-                    f'从 {node_code} 跨部门流转前须经过 QC 和入库',
+                    f'从 {operation} 到 {target.operation_node_code} 跨部门流转前须经过 QC 和入库',
                     target_no,
                 )
 

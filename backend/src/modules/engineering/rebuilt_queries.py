@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from domain.edition_routes import AssemblyChild
 from schemas.engineering_rebuilt import RouteGraphPayload
-from sqlalchemy import func, or_, select, tuple_
+from sqlalchemy import Select, func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from modules.engineering.persistence_rebuilt import (
@@ -100,6 +100,12 @@ def _assembly_bom(session: Session, key: VersionKey):
     ]
 
 
+def routes_with_drafts(session: Session, key: VersionKey):
+    return session.scalars(select(ProductRoute).where(
+        *version_filter(ProductRoute, key), ProductRoute.draft_graph.is_not(None),
+    ))
+
+
 def read_route_graph(session: Session, route: ProductRoute) -> RouteGraphPayload:
     nodes = session.execute(
         select(ProductRouteNode, ProductAssembly.code)
@@ -172,12 +178,14 @@ def get_rebuilt_product(session: Session, product_code: str, version: str, editi
     if published_only and selected.state != "published":
         raise DomainError("edition_not_found", "已发布的工程版号不存在", status_code=404)
     route = get_edition_route(session, key)
+    draft = route.draft_graph if selected.state == "draft" else None
     return {
         "data": {
             **_summary(product, selected, list_customer_codes(session, {version_key})[version_key]),
             "bom_items": read_bom(session, version_key),
             "assembly_bom_items": _assembly_bom(session, version_key),
-            "route": read_route_graph(session, route),
+            "route": RouteGraphPayload.model_validate(draft["graph"]) if draft else read_route_graph(session, route),
+            "draft_error": draft["message"] if draft else None,
         }
     }
 
@@ -186,15 +194,20 @@ def list_rebuilt_products(
     session: Session,
     *,
     search: str = "",
+    matching_customers: Select | None = None,
     customer_code: str | None = None,
     offset: int = 0,
     limit: int = 50,
     published_only: bool = False,
+    product_code: str | None = None,
+    ascending: bool = False,
 ):
     code = select(ProductMapping.customer_code).where(
         ProductMapping.product_code == ProductEdition.product_code, ProductMapping.version == ProductEdition.version,
     )
     query = select(Product, ProductEdition).join(ProductEdition, ProductEdition.product_code == Product.code)
+    if product_code is not None:
+        query = query.where(Product.code == product_code)
     if customer_code is not None:
         code = code.where(ProductMapping.customer_code == customer_code)
         query = query.where(code.exists())
@@ -202,13 +215,19 @@ def list_rebuilt_products(
         query = query.where(or_(
             Product.code.icontains(search, autoescape=True),
             Product.product_name.icontains(search, autoescape=True),
-            code.where(ProductMapping.customer_product_code.icontains(search, autoescape=True)).exists(),
+            ProductEdition.version.icontains(search, autoescape=True),
+            ProductEdition.edition.icontains(search, autoescape=True),
+            code.where(or_(
+                ProductMapping.customer_code.in_(matching_customers) if matching_customers is not None else False,
+                ProductMapping.customer_product_code.icontains(search, autoescape=True),
+            )).exists(),
         ))
     if published_only:
         query = query.where(ProductEdition.state == "published")
     total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
+    updated = Product.updated_at.asc() if ascending else Product.updated_at.desc()
     rows = session.execute(
-        query.order_by(Product.updated_at.desc(), Product.code, ProductEdition.version, ProductEdition.edition)
+        query.order_by(updated, Product.code, ProductEdition.version, ProductEdition.edition)
         .offset(offset).limit(limit)
     ).all()
     codes = list_customer_codes(session, {(product.code, edition.version) for product, edition in rows})

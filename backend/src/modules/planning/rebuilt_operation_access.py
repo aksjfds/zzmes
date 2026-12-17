@@ -5,17 +5,17 @@ from domain.permissions import require_grant
 from domain.production_scope import workshop_scope
 from sqlalchemy import select
 
-from modules.engineering.node_api import permitted_nodes, planning_nodes
+from modules.engineering.node_api import covered_workshop_codes, permitted_nodes, planning_nodes
 from modules.errors import DomainError
-from modules.identity.read_api import require_bound_inspector
 from modules.organization.planning_catalog import process_locations, worker_reference
 from modules.organization.read_api import workshop_choices
 from modules.planning.persistence_rebuilt_execution import (
+    Inspection,
     OperationTask,
     QualityAssignment,
 )
 from modules.planning.persistence_rebuilt_inventory import (
-    MaterialHandoffLine,
+    MaterialMoveLine,
     StockInOperation,
 )
 
@@ -23,7 +23,7 @@ from modules.planning.persistence_rebuilt_inventory import (
 def require_department_operation(actor: OperationActor, department_code, permission):
     if permission is not None:
         require_grant(actor.permissions, permission)
-    if actor.actor_role != "production" or actor.department_code != department_code or actor.position == "worker":
+    if actor.actor_role != "production" or actor.department_code != department_code:
         raise DomainError("operation_department_denied", "只能由负责部门办理此操作", status_code=403)
 
 
@@ -44,33 +44,32 @@ def require_task_access(session, actor: OperationActor, task, permission, *, wor
 
 
 def require_assignment_access(session, actor: OperationActor, task, assignment, permission):
-    if assignment.task_id != task.id:
+    if assignment is None or assignment.task_id != task.id:
         raise DomainError("operation_assignment_task_mismatch", "派工单不属于此工序任务", status_code=409)
     place = process_locations(session, {assignment.process_code}, active_only=False).get(assignment.process_code)
-    if place is None:
+    if place is None or place.department_code != task.department_code:
         raise DomainError("assignment_process_missing", "派工单实际工艺归属不存在", status_code=409)
     require_task_access(session, actor, task, permission, workshop_code=place.workshop_code)
 
 
 def require_inspection_access(session, actor: OperationActor, inspection, permission):
     require_department_operation(actor, "qc", permission)
-    nodes = planning_nodes(session)
-    allowed = permitted_nodes(session, actor.scope)
-    if not any(row.department_code == "qc" and row.workshop_code == inspection.inspection_workshop_code
-               and (allowed is None or code in allowed) for code, row in nodes.items()):
+    if inspection.inspection_workshop_code not in covered_workshop_codes(session, actor.scope):
         raise DomainError("inspection_scope_denied", "无权办理此检验车间的单据", status_code=403)
 
 
 def require_quality_result_access(session, actor: OperationActor, quality_assignment_no, permission):
-    require_grant(actor.permissions, permission)
     assignment = session.get(QualityAssignment, quality_assignment_no, with_for_update={"read": True})
     if assignment is None:
         raise DomainError("quality_assignment_missing", "派检单不存在", status_code=404)
     inspector_worker_code = assignment.inspector_worker_code
-    require_bound_inspector(session, actor.actor_id, inspector_worker_code)
+    inspection = session.get(Inspection, assignment.inspection_no)
+    require_inspection_access(session, actor, inspection, permission)
     worker = worker_reference(session, inspector_worker_code, lock=True)
-    if not worker["enabled"] or worker["pay_type"] != "piece" or worker["department_code"] != "qc":
+    if (not worker["enabled"] or worker["pay_type"] != "piece"
+            or worker["workshop_code"] != inspection.inspection_workshop_code):
         raise DomainError("inspection_actor_denied", "质检工人档案不可用", status_code=403)
+    return assignment, inspection
 
 
 def require_handoff_access(session, actor: OperationActor, handoff, side, permission, *, selected_task=None):
@@ -78,13 +77,13 @@ def require_handoff_access(session, actor: OperationActor, handoff, side, permis
         raise DomainError("operation_handoff_direction_invalid", "交接办理方向无效")
     department = handoff.from_department_code if side == "sender" else handoff.to_department_code
     require_department_operation(actor, department, permission)
-    statement = select(OperationTask).select_from(MaterialHandoffLine)
+    statement = select(OperationTask).select_from(MaterialMoveLine)
     if side == "sender":
-        statement = statement.join(StockInOperation, StockInOperation.id == MaterialHandoffLine.source_stock_in_operation_id)
+        statement = statement.join(StockInOperation, StockInOperation.id == MaterialMoveLine.source_stock_in_operation_id)
         statement = statement.join(OperationTask, OperationTask.id == StockInOperation.task_id)
     else:
-        statement = statement.join(OperationTask, OperationTask.id == MaterialHandoffLine.target_task_id)
-    tasks = list(session.scalars(statement.where(MaterialHandoffLine.handoff_no == handoff.no)))
+        statement = statement.join(OperationTask, OperationTask.id == MaterialMoveLine.target_task_id)
+    tasks = list(session.scalars(statement.where(MaterialMoveLine.move_no == handoff.no)))
     if selected_task is not None and selected_task.id not in {task.id for task in tasks}:
         raise DomainError("operation_handoff_task_mismatch", "目标任务与交接行不一致", status_code=409)
     for task in tasks:

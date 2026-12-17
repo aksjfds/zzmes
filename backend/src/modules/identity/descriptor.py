@@ -6,8 +6,6 @@ MODULE = ModuleDescriptor(
     owns=(
         "users",
         "user_sessions",
-        "user_workshop",
-        "user_operation_node",
     ),
     collaboration_apis=("modules.identity.read_api",),
     collaborates_with=("organization", "engineering"),

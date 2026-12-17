@@ -23,7 +23,7 @@ def _actor(user):
     return OperationActor(
         actor_id=user["id"], actor_role=user["role"], scope=production_scope(user),
         permissions=frozenset(user["permissions"]),
-        position=user["position"], worker_code=user["worker_code"],
+        position=user["position"],
     )
 
 

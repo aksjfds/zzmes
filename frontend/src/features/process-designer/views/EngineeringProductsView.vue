@@ -1,122 +1,148 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import ResizableTable from '@/shared/table/ResizableTable.vue'
-import { localFilter } from '@/shared/table/localFilter'
 import DataTableCard from '@/shared/layout/DataTableCard.vue'
 import { formatTimeCell } from '@/shared/format/dateTime'
 import { useCompactViewport } from '@/shared/layout/useCompactViewport'
 import PageHeader from '@/shared/layout/PageHeader.vue'
 import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
-import { productVersionKey, productVersionStatusLabels, type ProductSummary } from '../domain/types'
+import { productEditionKey, productVersionStatusLabels, type ProductSummary } from '../domain/types'
 import { useEngineeringProductsStore } from '../stores/engineeringProducts'
+import { getApiErrorDetail } from '@/api/request'
+import { queryCustomers } from '@/features/customers'
 import { PRODUCT_PERMISSIONS } from '@/permission/constants'
 
 const compact = useCompactViewport()
 const router = useRouter()
 const store = useEngineeringProductsStore()
-const { loading, products, productsError } = storeToRefs(store)
+const { loading, products, total, productsError } = storeToRefs(store)
 const keyword = ref('')
 const customers = ref<string[]>([])
 const sortOrder = ref<'ascending' | 'descending' | null>('descending')
 const page = ref(1)
-const focusedProductId = ref<number | null>(null)
+const focusedProductCode = ref<string | null>(null)
+function openEdition({ product_code, version, edition }: ProductSummary) {
+  return router.push({ name: 'engineering-product-edit', query: { product_code, version, edition } })
+}
 let pageBeforeFocus = 1
 const pageSize = 50
-const customerOptions = computed(() => {
-  const options = new Map(products.value.map(product => [String(product.customer_id), product.customer_name]))
-  return [...options].sort((a, b) => a[1].localeCompare(b[1], 'zh-CN'))
-    .map(([value, name]) => ({ text: name || '未关联客户', value }))
-})
-const filteredProducts = computed(() => {
-  const customer = customers.value[0]
-  const matches = focusedProductId.value === null
-    ? localFilter(products.value, keyword.value, [
-      'customer_name', 'customer_code', 'factory_code', 'product_name', 'version_value',
-    ], product => customer === undefined || customer === String(product.customer_id))
-    : products.value.filter(product => product.id === focusedProductId.value)
-  const order = sortOrder.value === 'ascending' ? 1 : -1
-  return matches.sort((a, b) => order * (a.updated_at.localeCompare(b.updated_at) || a.id - b.id) || b.version - a.version)
-})
-const visibleProducts = computed(() => filteredProducts.value.slice((page.value - 1) * pageSize, page.value * pageSize))
-const emptyText = computed(() => loading.value ? '正在加载产品…'
-  : keyword.value.trim() || customers.value.length ? '没有匹配的产品' : '暂无产品')
+const customerOptions = ref<{ text: string; value: string }[]>([])
+const customerLabels = computed(() => new Map(customerOptions.value.map(option => [option.value, option.text])))
+const customerError = ref('')
+const maxResults = pageSize * 100
+async function loadCustomers() {
+  customerError.value = ''
+  try {
+    const rows = await queryCustomers()
+    customerOptions.value = rows.map(customer => ({ text: customer.name, value: customer.code }))
+  } catch (error) {
+    customerError.value = getApiErrorDetail(error)?.message ?? '客户选项加载失败'
+  }
+}
+
+function load() {
+  const code = focusedProductCode.value
+  return store.loadProducts(page.value, pageSize, code ? '' : keyword.value.trim(), code ? undefined : customers.value[0], {
+    product_code: code ?? undefined, sort_order: sortOrder.value ?? 'descending',
+  })
+}
+
+const emptyText = computed(() => loading.value ? '加载产品中…'
+  : keyword.value.trim() || customers.value.length ? '无匹配产品' : '暂无产品')
 
 function filterCustomers(filters: Record<string, string[]>) {
-  customers.value = filters.customer_id ?? []
+  customers.value = filters.customer_code ?? []
 }
 
 function sortProducts({ order }: { order: typeof sortOrder.value }) {
   sortOrder.value = order
 }
 
-function toggleProduct(productId: number) {
-  if (focusedProductId.value === productId) {
-    focusedProductId.value = null
+function toggleProduct(productCode: string) {
+  if (focusedProductCode.value === productCode) {
+    focusedProductCode.value = null
     page.value = pageBeforeFocus
     return
   }
   pageBeforeFocus = page.value
-  focusedProductId.value = productId
+  focusedProductCode.value = productCode
   page.value = 1
 }
 
 watch([keyword, customers], () => {
-  focusedProductId.value = null
+  focusedProductCode.value = null
   page.value = 1
 })
 watch(sortOrder, () => { page.value = 1 })
-watch(products, rows => {
-  if (focusedProductId.value !== null && !rows.some(row => row.id === focusedProductId.value)) {
-    toggleProduct(focusedProductId.value)
-  }
-})
-watch(customerOptions, options => {
-  const available = new Set(options.map(option => option.value))
-  const selected = customers.value.filter(id => available.has(id))
-  if (selected.length !== customers.value.length) customers.value = selected
-})
-watch(() => filteredProducts.value.length, count => {
+watch(total, count => {
   page.value = Math.min(page.value, Math.max(1, Math.ceil(count / pageSize)))
 })
 
-onMounted(store.loadProducts)
+let timer: ReturnType<typeof setTimeout>
+watch([page, keyword, customers, sortOrder, focusedProductCode], (_, previous) => {
+  clearTimeout(timer)
+  if (keyword.value !== previous[1]) timer = setTimeout(load, 250)
+  else void load()
+})
+onScopeDispose(() => clearTimeout(timer))
+onMounted(() => {
+  void load()
+  void loadCustomers()
+})
 </script>
 
 <template>
   <main class="page-shell">
     <PageHeader section-name="工程管理" page-title="工程资料" />
-    <DataTableCard class="content-card" v-model:search="keyword" search-placeholder="搜索客户、客编、厂编、产品或版本">
+    <DataTableCard class="content-card" v-model:search="keyword" search-placeholder="客户、客编、厂编或品名">
       <template #title>产品目录</template>
       <template #actions>
-        <ElButton :loading="loading" @click="store.loadProducts">刷新</ElButton>
+        <ElButton :loading="loading" @click="load">刷新</ElButton>
         <ElButton v-permission="PRODUCT_PERMISSIONS.add" type="primary" @click="router.push('/products/new')">＋ 新建产品</ElButton>
       </template>
-      <LoadErrorAlert :message="productsError" :loading="loading" @retry="store.loadProducts" />
-      <ResizableTable width-key="engineering.products" v-loading="loading" :data="visibleProducts" :row-key="productVersionKey"
+      <LoadErrorAlert :message="customerError" @retry="loadCustomers" />
+      <ElAlert v-if="total > maxResults" :title="`共 ${total} 条，仅显示前 100 页，请缩小范围`" type="info" :closable="false" />
+      <LoadErrorAlert :message="productsError" :loading="loading" @retry="load" />
+      <ResizableTable width-key="engineering.products" v-loading="loading" :data="products" :row-key="productEditionKey"
         :default-sort="{ prop: 'updated_at', order: 'descending' }" :empty-text="emptyText"
         @sort-change="sortProducts" @filter-change="filterCustomers">
-        <ElTableColumn prop="customer_name" label="客户" min-width="120" column-key="customer_id"
-          :filters="customerOptions" :filtered-value="customers" :filter-multiple="false" />
-        <ElTableColumn prop="customer_code" label="客编" width="120" class-name="data-reference" />
-        <ElTableColumn prop="factory_code" label="厂编" width="112" class-name="data-reference" />
+        <ElTableColumn label="客户" min-width="200" column-key="customer_code"
+          :filters="customerOptions" :filtered-value="customers" :filter-multiple="false">
+          <template #default="{ row }">
+            <span v-if="!row.customer_codes.length">未关联客户</span>
+            <div v-for="item in row.customer_codes" :key="JSON.stringify([item.customer_code, item.customer_product_code])"
+              class="mapping-line" :title="customerLabels.get(item.customer_code)">
+              {{ customerLabels.get(item.customer_code) ?? '—' }}
+            </div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="客编" min-width="140" column-key="customer_product_code">
+          <template #default="{ row }">
+            <span v-if="!row.customer_codes.length">—</span>
+            <div v-for="item in row.customer_codes" :key="JSON.stringify([item.customer_code, item.customer_product_code])"
+              class="mapping-line" :title="item.customer_product_code">
+              {{ item.customer_product_code }}
+            </div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn prop="product_code" label="厂编" min-width="112" class-name="data-reference" />
         <ElTableColumn prop="product_name" label="产品" min-width="200" class-name="data-primary">
           <template #default="{ row }">
             <ElButton link type="primary" class="record-title product-scope"
-              :aria-pressed="focusedProductId === row.id"
-              :title="focusedProductId === row.id ? '恢复产品目录' : '筛选此产品的所有版本'"
-              @click="toggleProduct(row.id)">{{ row.product_name }}</ElButton>
+              :aria-pressed="focusedProductCode === row.product_code"
+              :title="focusedProductCode === row.product_code ? '恢复产品目录' : '查看全部版本'"
+              @click="toggleProduct(row.product_code)">{{ row.product_name }}</ElButton>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="version_value" label="版本" width="82" />
+        <ElTableColumn prop="version" label="版本" min-width="82" />
+        <ElTableColumn prop="edition" label="版号" min-width="82" />
         <ElTableColumn label="状态" width="92">
           <template #default="{ row }">
-            <ElTooltip :disabled="row.design_ready || !row.design_ready_reason" :content="row.design_ready_reason" effect="light">
-              <ElTag :type="row.version_status === 'published' ? 'success' : row.version_status === 'draft' ? 'warning' : 'info'" effect="light">
-                {{ productVersionStatusLabels[(row as ProductSummary).version_status] }}
-              </ElTag>
-            </ElTooltip>
+            <ElTag :type="row.state === 'published' ? 'success' : 'warning'" effect="light">
+              {{ productVersionStatusLabels[(row as ProductSummary).state] }}
+            </ElTag>
           </template>
         </ElTableColumn>
         <ElTableColumn sortable="custom" prop="updated_at" label="更新时间" width="156" :formatter="formatTimeCell" />
@@ -126,7 +152,7 @@ onMounted(store.loadProducts)
               <ElButton
                 v-permission="PRODUCT_PERMISSIONS.view"
                 link
-                @click="router.push({ path: `/products/${row.id}`, query: { mode: 'view', version: String(row.version) } })"
+                @click="openEdition(row)"
               >查看</ElButton>
             </div>
           </template>
@@ -137,7 +163,7 @@ onMounted(store.loadProducts)
         class="pagination"
         layout="prev, pager, next, total"
         :page-size="pageSize"
-        :total="filteredProducts.length"
+        :total="Math.min(total, maxResults)"
       />
     </DataTableCard>
   </main>
@@ -145,6 +171,7 @@ onMounted(store.loadProducts)
 
 <style scoped>
 .page-shell { padding: 32px; }
+.mapping-line { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 .product-scope { max-width: 100%; }
 .product-scope :deep(span) { display: block; overflow: hidden; text-overflow: ellipsis; }

@@ -1,149 +1,102 @@
-import { computed, reactive, ref } from 'vue'
-import { splitPartNumber } from '../domain/bomNumbers'
-import {
-  EMPTY_FLOW,
-  type AssemblyBomLabelUpdate,
-  type BomItem,
-  type EngineeringProduct,
-  type ProductFields,
-  type ProductEditSection,
-  type ProductForm,
-} from '../domain/types'
+import { computed, reactive, ref, shallowRef } from 'vue'
+import type { AssemblyBomItem, CreateProductPayload, ProcessFlow, ProductEditionDetail } from '../domain/types'
+import { PROCESS_FLOW_SCHEMA_VERSION } from '@/shared/process-flow/types'
+import { toCanvas, toProductRoute } from '../domain/productRoute'
+import { createProduct, updateProduct } from '../api/engineeringProducts'
 
-function emptyProductForm(): ProductForm {
+export type Section = 'detail' | 'customer-codes' | 'bom' | 'assembly-bom' | 'route'
+
+function newProduct(): CreateProductPayload {
   return {
-    version: null,
-    version_value: 'V1',
-    revision: null,
-    customer_id: null,
-    customer_name: '',
-    product_name: '',
-    factory_code: '',
-    customer_code: '',
-    bom_items: [{ part_name: '', part_no: '', pcs: 1, remark: '' }],
-    assembly_bom_items: [],
-    process_flow: EMPTY_FLOW(),
-    process_flow_is_draft: false,
+    product_code: '', product_name: '', version: 'A', edition: '01', customer_codes: [],
+    bom_items: [{ part_code: '', part_name: '', usage_quantity: 1, remark: null }],
   }
 }
 
 export function useProductEditorForm() {
-  const form = reactive<ProductForm>(emptyProductForm())
-  const baseSnapshot = ref('')
-  const bomSnapshot = ref('')
-  const flowSnapshot = ref('')
-  const assemblySnapshot = ref(new Map<string, { assembly_no: string; assembly_name: string }>())
-  const serializeBase = () => JSON.stringify({
-    version_value: form.version_value,
-    customer_id: form.customer_id,
-    customer_name: form.customer_name,
-    product_name: form.product_name,
-    factory_code: form.factory_code,
-    customer_code: form.customer_code,
-  })
-  const baseDirty = computed(() => baseSnapshot.value !== serializeBase())
-  const bomDirty = computed(() => bomSnapshot.value !== JSON.stringify(form.bom_items))
-  const flowDirty = computed(() => flowSnapshot.value !== JSON.stringify(form.process_flow))
-  const assemblyUpdates = computed(() => form.assembly_bom_items.flatMap(item => {
-    const saved = assemblySnapshot.value.get(item.node_id)
-    const update: AssemblyBomLabelUpdate = { node_id: item.node_id }
-    const assemblyNo = item.assembly_no.trim()
-    const assemblyName = item.assembly_name.trim()
-    if (assemblyNo !== saved?.assembly_no) update.assembly_no = assemblyNo
-    if (assemblyName !== saved?.assembly_name) update.assembly_name = assemblyName
-    return update.assembly_no !== undefined || update.assembly_name !== undefined ? [update] : []
-  }))
-  const versionDirty = computed(() => bomDirty.value || flowDirty.value || assemblyUpdates.value.length > 0)
-  const allDirty = computed(() => baseDirty.value || versionDirty.value)
+  const product = shallowRef<ProductEditionDetail>()
+  const form = reactive(newProduct())
+  const assemblies = ref<AssemblyBomItem[]>([])
+  const flow = ref<ProcessFlow>({ schema_version: PROCESS_FLOW_SCHEMA_VERSION, nodes: [], edges: [] })
+  const section = ref<Section>()
+  const snapshot = ref('')
+  const serialized = computed(() => JSON.stringify([form, assemblies.value, flow.value]))
+  const dirty = computed(() => snapshot.value !== serialized.value)
 
-  function markSaved(sections: ProductEditSection[]) {
-    if (sections.includes('base')) baseSnapshot.value = serializeBase()
-    if (sections.includes('bom')) bomSnapshot.value = JSON.stringify(form.bom_items)
-    if (sections.includes('flow')) flowSnapshot.value = JSON.stringify(form.process_flow)
-    if (sections.includes('assembly')) {
-      assemblySnapshot.value = new Map(form.assembly_bom_items.map(({ node_id, assembly_no, assembly_name }) => [node_id, { assembly_no, assembly_name }]))
-    }
+  function apply(detail?: ProductEditionDetail) {
+    const graph = detail && toCanvas(detail)
+    product.value = detail
+    section.value = undefined
+    Object.assign(form, detail ? {
+      product_code: detail.product_code, version: detail.version, edition: detail.edition, product_name: detail.product_name,
+      customer_codes: detail.customer_codes.map(item => ({ ...item })),
+      bom_items: detail.bom_items.map(item => ({ ...item })),
+    } : newProduct())
+    assemblies.value = detail?.assembly_bom_items.map(item => ({ ...item })) ?? []
+    flow.value = graph ?? { schema_version: PROCESS_FLOW_SCHEMA_VERSION, nodes: [], edges: [] }
+    snapshot.value = serialized.value
   }
 
-  function normalizedFields(): ProductFields {
-    return {
-      customer_id: form.customer_id,
-      customer_name: form.customer_name.trim(),
-      product_name: form.product_name.trim(),
-      factory_code: form.factory_code.trim(),
-      customer_code: form.customer_code.trim(),
-    }
-  }
-
-  function normalizedBom(): BomItem[] {
-    return form.bom_items.map((item) => {
-      const payload: BomItem = {
-        part_name: item.part_name.trim(),
-        part_no: item.part_no.trim(),
-        pcs: item.pcs,
-        remark: item.remark.trim(),
+  function validatedBom() {
+    if (!form.bom_items.length) throw new Error('请至少填写一个配件')
+    const codes = new Set<string>()
+    return form.bom_items.map(({ part_code, part_name, usage_quantity, remark }, index) => {
+      const code = part_code.trim()
+      if (!code || !part_name.trim() || !Number.isSafeInteger(usage_quantity) || usage_quantity < 1) {
+        throw new Error(`请检查第 ${index + 1} 行的配件厂编、名称和用量`)
       }
-      if (item.id !== undefined) payload.id = item.id
-      return payload
+      if (codes.has(code)) throw new Error(`配件厂编重复：${code}`)
+      codes.add(code)
+      return { part_code: code, part_name: part_name.trim(), usage_quantity, remark: remark?.trim() || null }
     })
   }
 
-  function validateBom(): string | null {
-    if (!form.bom_items.length) return '请至少添加一条 BOM 明细'
-    const partNumbers = new Set<string>()
-    for (const [index, item] of form.bom_items.entries()) {
-      if (
-        !item.part_name.trim()
-        || !splitPartNumber(item.part_no).suffix
-        || !Number.isInteger(item.pcs)
-        || item.pcs < 1
-      ) {
-        return `BOM 第 ${index + 1} 行的配件名称、配件编号和用量必须填写`
-      }
-      const partNo = item.part_no.trim()
-      if (partNumbers.has(partNo)) return `BOM 配件编号重复：${partNo}`
-      partNumbers.add(partNo)
-    }
-    return null
-  }
-
-  function applyProduct(product: EngineeringProduct) {
-    Object.assign(form, {
-      version: product.version,
-      version_value: product.version_value,
-      revision: product.revision,
-      customer_id: product.customer_id,
-      customer_name: product.customer_name,
-      product_name: product.product_name,
-      factory_code: product.factory_code,
-      customer_code: product.customer_code,
-      bom_items: product.bom_items.map((item) => ({ ...item })),
-      assembly_bom_items: product.assembly_bom_items,
-      process_flow: product.process_flow,
-      process_flow_is_draft: product.process_flow_is_draft,
+  function validatedMappings() {
+    return form.customer_codes.map(({ customer_code, customer_product_code }) => {
+      if (!customer_code || !customer_product_code.trim()) throw new Error('请补全客户和客编，或删除空行')
+      return { customer_code, customer_product_code: customer_product_code.trim() }
     })
   }
 
-  function resetForm() {
-    Object.assign(form, emptyProductForm())
+  function save() {
+    const current = product.value
+    if (!current) {
+      if (!form.product_code.trim() || !form.product_name.trim() || !form.version.trim() || !/^\d{2,}$/.test(form.edition)) {
+        throw new Error('请填写厂编、品名、版本和版号（至少两位数字）')
+      }
+      return createProduct({ ...form, customer_codes: validatedMappings(), bom_items: validatedBom() })
+    }
+    switch (section.value) {
+      case 'detail':
+        if (!form.product_name.trim()) throw new Error('请填写产品名称')
+        return updateProduct(current, 'detail', { product_name: form.product_name.trim() })
+      case 'customer-codes':
+        return updateProduct(current, 'customer-codes', { customer_codes: validatedMappings() })
+      case 'bom':
+        return updateProduct(current, 'bom', { bom_items: validatedBom() })
+      case 'assembly-bom': {
+        const items = assemblies.value.flatMap((item, index) => {
+          const original = current.assembly_bom_items[index]!
+          const assembly_name = item.assembly_name.trim()
+          const code = item.assembly_code.trim()
+          if (!assembly_name || !code) throw new Error('请填写装配体厂编和名称')
+          if (original.assembly_code === code && original.assembly_name === assembly_name) return []
+          return [{
+            assembly_code: original.assembly_code,
+            new_assembly_code: original.assembly_code === code ? undefined : code,
+            assembly_name: original.assembly_name === assembly_name ? undefined : assembly_name,
+          }]
+        })
+        if (!items.length) throw new Error('装配体未变更')
+        return updateProduct(current, 'assembly-bom', { items })
+      }
+      case 'route':
+        return updateProduct(current, 'route', toProductRoute(flow.value, current.route))
+      default:
+        throw new Error('请先选择编辑区域')
+    }
   }
 
-  return {
-    applyProduct,
-    assemblyUpdates,
-    baseDirty,
-    baseSnapshot,
-    bomDirty,
-    bomSnapshot,
-    flowDirty,
-    flowSnapshot,
-    form,
-    allDirty,
-    markSaved,
-    normalizedBom,
-    normalizedFields,
-    resetForm,
-    validateBom,
-    versionDirty,
-  }
+  apply()
+  return { form, product, assemblies, flow, section, dirty, apply, save }
 }

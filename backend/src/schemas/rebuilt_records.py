@@ -3,7 +3,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_validator
 
-from schemas.rebuilt_operations import OperationSummary, RecordKind
+from schemas.rebuilt_materials import MaterialDocumentKind
+from schemas.rebuilt_operations import LedgerKind, OperationSummary, RecordKind
 from schemas.rebuilt_plans import PlanContract, PlanKind
 
 TextFilter = Annotated[str, Field(min_length=1, max_length=200)]
@@ -13,12 +14,16 @@ DocumentPurpose = Literal["read", "print", "scan"]
 
 
 class OperationFeedFilters(PlanContract):
+    keyword: TextFilter | None = None
+    actor_name: TextFilter | None = None
+    move_type: MaterialDocumentKind | None = None
+    page_number: int | None = Field(None, ge=1, le=100_000_000)
     department_code: TextFilter | None = None
     task_id: int | None = Field(default=None, gt=0, le=9_223_372_036_854_775_807)
     plan_type: PlanKind | None = None
     plan_no: TextFilter | None = None
     product_code: TextFilter | None = None
-    record_kind: RecordKind | None = None
+    record_kind: LedgerKind | None = None
     record_no: TextFilter | None = None
     action_kind: TextFilter | None = None
     date_from: date | None = None
@@ -35,14 +40,30 @@ class OperationFeedFilters(PlanContract):
         return self
 
 
+class OperationMaterial(PlanContract):
+    plan_no: str | None
+    product_code: str
+    item_code: str
+    item_name: str | None
+    quantity: int | None
+
+
+class OperationListRow(OperationSummary):
+    materials: list[OperationMaterial]
+    quantity: int | None
+    move_type: str | None
+    can_reverse: bool = False
+
+
 class DepartmentOperationEnvelope(PlanContract):
-    data: list[OperationSummary]
+    data: list[OperationListRow]
+    total: int | None = None
     next_cursor: str | None
 
 
 TodoAction = Literal["submit_assignment", "submit_repair", "receive_inspection", "assign_inspection", "record_inspection_result",
-                     "issue_handoff", "receive_handoff", "receive_result_transfer", "open_requisition", "open_passed_handoff",
-                     "open_repair_transfer", "open_scrap_handoff", "create_repair", "confirm_sale", "dispatch_sale",
+                     "receive_handoff", "receive_result_transfer", "open_requisition", "open_passed_handoff",
+                     "open_repair_transfer", "open_scrap_handoff", "create_repair", "confirm_sale",
                      "review_operation_transfer"]
 
 
@@ -57,6 +78,7 @@ class WorkbenchTodo(PlanContract):
 
 class WorkbenchTodoEnvelope(PlanContract):
     data: list[WorkbenchTodo]
+    total: int | None = None
     next_cursor: str | None
 
 

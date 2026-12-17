@@ -2,23 +2,26 @@ from functools import partial
 
 from modules.engineering import api
 from modules.engineering.node_api import (
-    covered_workshop_codes,
     operation_departments,
-    planning_nodes,
+    processing_node_scopes,
 )
-from modules.engineering.rebuilt_planning_api import create_processing_route
+from modules.engineering.rebuilt_planning_api import create_process_set, list_process_sets
 from modules.errors import DomainError
-from modules.organization.planning_catalog import process_locations, require_scope
+from modules.organization.planning_catalog import (
+    add_process_names, process_locations, route_processes, route_scope_labels, staff_labels_projection,
+)
 from modules.planning.rebuilt_version_usage import has_protected_engineering_references
-from modules.sales.rebuilt_customer_api import missing_customer_codes
+from modules.sales.rebuilt_customer_api import matching_customer_codes_query, missing_customer_codes
 
 from database import SessionLocal
 
 
-def list_products(*, search, customer_code, offset, limit, published_only):
+def list_products(*, search, customer_code, offset, limit, published_only, product_code=None, ascending=False):
     with SessionLocal() as session:
         return api.list_rebuilt_products(
             session, search=search, customer_code=customer_code, offset=offset, limit=limit, published_only=published_only,
+            product_code=product_code, ascending=ascending,
+            matching_customers=matching_customer_codes_query(search) if search else None,
         )
 
 
@@ -105,38 +108,57 @@ def publish_edition(product_code, version, edition, payload):
         )
 
 
-def configure_processing_route(product_code, payload, *, scope):
+def process_set_catalog(scope, *, keyword, before_id):
+    with SessionLocal() as session:
+        session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        scopes = dict(processing_node_scopes(session, scope).values())
+        result = list_process_sets(
+            session, scope, scopes, staff_labels_projection("processes"),
+            keyword=keyword, before_id=before_id, limit=20,
+        )
+        add_process_names(session, result["data"])
+        return result
+
+
+def process_set_scopes(scope):
+    with SessionLocal() as session:
+        scopes = {key for key, _ in processing_node_scopes(session, scope).values()}
+        return [{"kind": kind, "code": code, "label": label}
+                for kind, code, label in route_scope_labels(session, scope)
+                if (kind, code) in scopes]
+
+
+def _scope_shops(session, scope, department, kind, code, *, lock=False):
+    nodes = processing_node_scopes(session, scope, department=department, lock=lock)
+    shops = dict(nodes.values()).get((kind, code))
+    if not shops:
+        raise DomainError("process_set_scope_invalid", "请选择有直属加工工序的授权部门或车间组", path="scope_code")
+    return shops
+
+
+def process_set_processes(scope, *, scope_kind, scope_code, **filters):
+    with SessionLocal() as session:
+        shops = _scope_shops(session, scope, scope, scope_kind, scope_code)
+        return route_processes(session, shops, **filters)
+
+
+def configure_process_set(product_code, payload, *, scope):
     with SessionLocal.begin() as session:
         if scope is not None and scope != payload.department_code:
-            raise DomainError("processing_route_scope_denied", "只能维护本部门内部路线", status_code=403)
+            raise DomainError("process_set_scope_denied", "只能维护本部门工艺集合", status_code=403)
         if payload.department_code in {"qc", "warehouse"}:
-            raise DomainError("processing_route_scope_invalid", "请选择生产工序所属部门", path="department_code")
+            raise DomainError("process_set_scope_invalid", "请选择生产工序所属部门", path="department_code")
         api.lock_rebuilt_product(session, product_code)
-        position = require_scope(session, payload.scope_kind, payload.scope_code, payload.department_code)
-        locations = process_locations(session, {step.process_code for step in payload.steps})
-        inspection_shops = {node.workshop_code for node in planning_nodes(session).values()
-                            if node.department_code == "qc"}
-        allowed = covered_workshop_codes(session, scope) if scope is not None else None
-        _validate_processing_steps(payload, position, locations, inspection_shops, allowed)
-        return {"data": create_processing_route(session, product_code, payload)}
-
-
-def _validate_processing_steps(payload, scope, locations, inspection_shops, allowed):
-    previous_inspection = True
-    for step in payload.steps:
-        position = locations.get(step.process_code)
-        if position is None:
-            raise DomainError("processing_route_process_missing", "请选择启用的工艺及车间", path="steps")
-        if position.department_code == "qc":
-            if previous_inspection or position.workshop_code not in inspection_shops or step.unit_price is not None:
-                raise DomainError("processing_route_inspection_invalid", "检验步骤须接在加工后，使用QC车间且不设单价", path="steps")
-            previous_inspection = True
-            continue
-        if (position.department_code != scope.department_code
-                or (scope.group_code is not None and position.group_code != scope.group_code)
-                or (scope.workshop_code is not None and position.workshop_code != scope.workshop_code)
-                or (allowed is not None and position.workshop_code not in allowed)):
-            raise DomainError("processing_route_process_outside_scope", "加工工艺超出内部路线或账户范围", path="steps")
-        if step.unit_price is None:
-            raise DomainError("processing_route_price_required", "内部路线加工步骤须填写单价", path="steps")
-        previous_inspection = False
+        allowed = _scope_shops(session, scope, payload.department_code, payload.scope_kind, payload.scope_code, lock=True)
+        codes = {member.process_code for member in payload.members}
+        if len(codes) != len(payload.members):
+            raise DomainError("process_set_duplicate", "集合内工艺不能重复", path="members")
+        locations = process_locations(session, codes)
+        if locations.keys() != codes or any(
+            place.department_code != payload.department_code or place.workshop_code not in allowed
+            for place in locations.values()
+        ):
+            raise DomainError("process_set_invalid", "请选择适用范围内启用的加工工艺", path="members")
+        data = create_process_set(session, product_code, payload)
+        add_process_names(session, [data])
+        return {"data": data}

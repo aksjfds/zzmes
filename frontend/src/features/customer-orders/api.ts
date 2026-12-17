@@ -1,20 +1,55 @@
 import type { TableQuery } from '@/shared/table/useTableTimeSort'
 import { service } from '@/api/request'
-export type OrderProduct = { id: number; order_quantity: number; product_name: string; factory_code: string; customer_code: string; appearance: string }
-export type CustomerOrder = { id: number; is_closed: boolean; closed_at: string | null; revision: number; customer_id: number; customer_name: string; order_no: string; order_date: string; delivery_date: string; note: string; created_at: string; items: OrderProduct[] }
-export type OrderInput = { customer_id: number; order_no: string; order_date: string; delivery_date: string; note: string; items: Omit<OrderProduct, 'id'>[] }
-export type OrderFilters = TableQuery & { is_closed?: boolean; order_id?: number; product_keyword?: string; order_date_from?: string; order_date_to?: string; delivery_date_from?: string; delivery_date_to?: string }
-export async function queryOrders(page = 1, keyword = '', signal?: AbortSignal, filters: OrderFilters = {}) {
-  return (await service.get<{ data: CustomerOrder[]; total: number }>('/customer-orders', { params: { ...filters, page, keyword }, signal })).data
-}
-export async function getOrder(id: number) { return (await service.get<{ data: CustomerOrder }>(`/customer-orders/${id}`)).data.data }
-export async function createOrder(input: OrderInput) { return (await service.post('/customer-orders', input)).data }
 
-export type ProductChoice = { id: number; factory_code: string; product_name: string; customer_code: string }
-export async function queryOrderProducts(customerId: number, keyword: string, signal?: AbortSignal) {
-  return (await service.get<{ data: ProductChoice[] }>('/products', { params: { customer_id: customerId, keyword, page_size: 200 }, signal })).data.data
+type OrderItemInput = { customer_product_code: string; quantity: number; note: string }
+export type OrderProduct = OrderItemInput & { id: number; delivered_quantity: number }
+export type OrderInput = {
+  customer_code: string
+  no: string
+  order_date: string
+  delivery_date: string
+  note: string
+  items: OrderItemInput[]
+}
+export const orderStatusLabels = {
+  draft: '草稿', published: '已发布', cancelled: '取消', completed: '已完成', closed: '已结单',
+} as const
+export type OrderStatus = keyof typeof orderStatusLabels
+
+export type CustomerOrder = Omit<OrderInput, 'items'> & {
+  customer_name: string
+  status: OrderStatus
+  closed_at: string | null
+  revision: number
+  created_at: string
+  items: OrderProduct[]
+}
+export type OrderFilters = TableQuery & { status?: OrderStatus; order_no?: string }
+
+export async function queryOrders(page: number, filters: OrderFilters) {
+  const response = await service.get<{ data: CustomerOrder[]; total: number | null }>('/customer-orders', {
+    params: { ...filters, page, page_size: 50, include_total: true },
+  })
+  const { data, total } = response.data
+  if (total == null) throw new Error('未返回订单总数')
+  return { data, total }
 }
 
-export async function closeOrder(order: CustomerOrder) {
-  return (await service.post<{ data: CustomerOrder }>(`/customer-orders/${order.id}/close`, { expected_revision: order.revision })).data.data
+export async function getOrder(order_no: string) {
+  return (await service.get<{ data: CustomerOrder }>('/customer-orders/detail', { params: { order_no } })).data.data
+}
+
+export async function createOrder(input: OrderInput) {
+  return (await service.post<{ data: CustomerOrder }>('/customer-orders', input)).data.data
+}
+
+export async function updateDraft(input: OrderInput, expected_revision: number) {
+  return (await service.put<{ data: CustomerOrder }>('/customer-orders', { ...input, expected_revision })).data.data
+}
+
+export type OrderAction = 'publish' | 'cancel' | 'close'
+
+export async function changeOrderStatus(order: CustomerOrder, action: OrderAction) {
+  return (await service.post<{ data: CustomerOrder }>(`/customer-orders/${action}`,
+    { expected_revision: order.revision }, { params: { order_no: order.no } })).data.data
 }

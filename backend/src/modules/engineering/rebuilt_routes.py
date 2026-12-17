@@ -6,8 +6,10 @@ from itertools import count
 from domain.edition_routes import (
     AssemblyChild,
     assign_assembly_outputs,
+    check_route_references,
     validate_edition_route,
 )
+from domain.errors import DomainViolation
 from schemas.engineering_rebuilt import (
     PublishEditionPayload,
     RouteGraphPayload,
@@ -45,6 +47,7 @@ from modules.engineering.rebuilt_queries import (
     read_assembly_bom,
     read_bom,
     read_route_graph,
+    routes_with_drafts,
     version_filter,
 )
 from modules.errors import DomainError
@@ -238,15 +241,30 @@ def save_rebuilt_route(
         allow_custom_assembly_numbers=allow_custom_assembly_numbers,
     )
     allocate = _default_assembly_allocator(product_code, original, payload, old_bom, part_names)
-    nodes = assign_assembly_outputs(
-        payload.nodes, payload.edges, part_quantities=quantities, operation_nodes=operation_nodes, allocate=allocate,
-    )
-    derived = validate_edition_route(nodes, payload.edges, part_quantities=quantities, operation_nodes=operation_nodes)
-    numbers = _assembly_numbers(nodes)
-    labels = _assembly_labels(payload, numbers)
-    requested, changed, obsolete = _assembly_plan(
-        session, route, numbers, derived, _assembly_numbers(original.nodes), assemblies, old_bom, labels, version_in_use,
-    )
+    try:
+        nodes = assign_assembly_outputs(
+            payload.nodes, payload.edges, part_quantities=quantities, operation_nodes=operation_nodes, allocate=allocate,
+        )
+        derived = validate_edition_route(nodes, payload.edges, part_quantities=quantities, operation_nodes=operation_nodes)
+        numbers = _assembly_numbers(nodes)
+        labels = _assembly_labels(payload, numbers)
+        requested, changed, obsolete = _assembly_plan(
+            session, route, numbers, derived, _assembly_numbers(original.nodes), assemblies, old_bom, labels, version_in_use,
+        )
+    except (DomainViolation, DomainError) as error:
+        if payload.assembly_labels or isinstance(error, DomainError) and error.code not in {
+            "assembly_number_ambiguous", "shared_assembly_bom_conflict", "published_version_bom", "version_bom_locked",
+        }:
+            raise
+        check_route_references(payload.nodes, payload.edges, quantities, operation_nodes, draft=True)
+        # No shared BOM or normalized node has been written at this point.
+        route.draft_graph = {
+            "graph": payload.model_dump(mode="json", include={"nodes", "edges"}, exclude_none=True),
+            "message": error.message, "element_id": error.element_id, "path": error.path, "code": error.code,
+        }
+        touch_product(session, product)
+        return get_rebuilt_product(session, *key)
+    route.draft_graph = None
     _install_assemblies(session, key[:2], assemblies, requested, changed, labels, part_names)
     session.execute(delete(ProductRouteEdge).where(ProductRouteEdge.route_id == route.id))
     session.execute(delete(ProductRouteNode).where(ProductRouteNode.route_id == route.id))
@@ -264,6 +282,9 @@ def publish_rebuilt_edition(
     key = product_code, version, edition
     record = _require_draft(session, key)
     route = get_edition_route(session, key)
+    if route.draft_graph is not None:
+        draft = route.draft_graph
+        raise DomainError(draft["code"], draft["message"], path=draft["path"], element_id=draft["element_id"])
     graph = read_route_graph(session, route)
     quantities = {row["part_code"]: row["usage_quantity"] for row in read_bom(session, key[:2])}
     derived = validate_edition_route(
@@ -326,6 +347,12 @@ def _rename_assemblies(
     ))
     for old_number, new_number in renamed.items():
         assemblies[old_number].code = new_number
+    for route in routes_with_drafts(session, key):
+        graph = RouteGraphPayload.model_validate(route.draft_graph["graph"])
+        for node in graph.nodes:
+            if node.assembly_code in renamed:
+                node.assembly_code = renamed[node.assembly_code]
+        route.draft_graph = {**route.draft_graph, "graph": graph.model_dump(mode="json", exclude_none=True)}
     session.flush()
     session.add_all(
         ProductMaterial(product_code=key[0], version=key[1], item_code=number, item_kind="assembly")

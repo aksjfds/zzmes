@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import { useConfirm } from '@/shared/dialog'
 import ResizableTable from '@/shared/table/ResizableTable.vue'
 import { materialIdentity, materialIdentityColumns } from '@/shared/format/materialIdentity'
 import { useCompactViewport } from '@/shared/layout/useCompactViewport'
 
 import { computed, watch } from 'vue'
-import { nextPartNumber, splitPartNumber } from '../domain/bomNumbers'
+import { nextPartNumber } from '../domain/bomNumbers'
 import type { BomItem } from '../domain/types'
 
+const confirmAction = useConfirm()
 const compact = useCompactViewport()
 const props = defineProps<{
   modelValue: BomItem[]
@@ -14,6 +16,7 @@ const props = defineProps<{
   productName: string
   versionValue: string
   readonly?: boolean
+  structureLocked?: boolean
   canSave?: boolean
   dirty?: boolean
   saving?: boolean
@@ -24,25 +27,13 @@ const emit = defineEmits<{
 }>()
 const factoryPrefix = computed(() => props.factoryCode.trim() ? `${props.factoryCode.trim()}-` : '')
 
-function partPrefix(partNo: string) {
-  return partNo.trim() ? splitPartNumber(partNo).prefix : factoryPrefix.value
-}
-
 function update(index: number, field: keyof BomItem, value: string | number | undefined) {
   if (props.readonly || props.saving) return
   const rows = props.modelValue.map((item) => ({ ...item }))
   const row = rows[index]
   if (!row) return
-  Object.assign(row, { [field]: field === 'pcs' ? (value ?? 1) : value })
+  Object.assign(row, { [field]: field === 'usage_quantity' ? (value ?? 1) : value })
   emit('update:modelValue', rows)
-}
-
-function updatePartSuffix(index: number, value: string) {
-  const row = props.modelValue[index]
-  if (!row) return
-  const prefix = partPrefix(row.part_no) || factoryPrefix.value
-  const suffix = value.startsWith(prefix) ? value.slice(prefix.length) : value
-  if (prefix && /^\d*$/.test(suffix)) update(index, 'part_no', prefix + suffix)
 }
 
 function addRow() {
@@ -50,44 +41,49 @@ function addRow() {
   const partNo = nextPartNumber(props.factoryCode, props.modelValue)
   emit('update:modelValue', [
     ...props.modelValue,
-    { part_name: '', part_no: partNo, pcs: 1, remark: '' },
+    { part_name: '', part_code: partNo, usage_quantity: 1, remark: '' },
   ])
 }
 
-function removeRow(index: number) {
+async function removeRow(index: number) {
+  const row = props.modelValue[index]
+  if (!row || !await confirmAction({
+    type: 'danger', title: '删除配件', message: `确定删除配件 ${row.part_name || row.part_code || '第 ' + (index + 1) + ' 行'}？`,
+    confirmText: '删除',
+  })) return
+  if (props.modelValue[index] !== row) return
   if (props.readonly || props.saving) return
   emit('update:modelValue', props.modelValue.filter((_, itemIndex) => itemIndex !== index))
 }
 
-watch(factoryPrefix, (prefix) => {
-  if (props.readonly || !prefix) return
+watch(factoryPrefix, (prefix, previous) => {
+  if (props.readonly || props.structureLocked || !prefix) return
   const rows = props.modelValue.map(item => ({ ...item }))
-  const unsaved = rows.filter(row => row.id === undefined)
-  for (const row of unsaved) {
-    const { suffix } = splitPartNumber(row.part_no)
-    if (row.part_no.trim() && /^\d*$/.test(suffix)) row.part_no = prefix + suffix
+  for (const row of rows) {
+    if (previous && row.part_code.startsWith(previous)) {
+      row.part_code = prefix + row.part_code.slice(previous.length)
+    }
   }
-  for (const row of unsaved.filter(row => !row.part_no.trim())) {
-    row.part_no = nextPartNumber(props.factoryCode, rows)
+  for (const row of rows.filter(row => !row.part_code.trim())) {
+    row.part_code = nextPartNumber(props.factoryCode, rows)
   }
-  if (rows.some((row, index) => row.part_no !== props.modelValue[index]?.part_no)) emit('update:modelValue', rows)
+  if (rows.some((row, index) => row.part_code !== props.modelValue[index]?.part_code)) emit('update:modelValue', rows)
 }, { immediate: true })
 
-function fieldError(index: number, field: 'part_name' | 'part_no' | 'pcs') {
+function fieldError(index: number, field: 'part_name' | 'part_code' | 'usage_quantity') {
   const item = props.modelValue[index]
   if (!item) return '必填'
-  if (field === 'pcs') return item.pcs > 0 ? '' : '必须大于 0'
+  if (field === 'usage_quantity') return item.usage_quantity > 0 ? '' : '必须大于 0'
   if (!item[field].trim()) return '必填'
-  if (field === 'part_no' && !splitPartNumber(item.part_no).suffix) return '请填写尾号'
   if (
-    field === 'part_no'
+    field === 'part_code'
     && props.modelValue.some((row, rowIndex) =>
-      rowIndex !== index && row.part_no.trim() === item.part_no.trim(),
+      rowIndex !== index && row.part_code.trim() === item.part_code.trim(),
     )
-  ) return '配件编号重复'
+  ) return '配件厂编重复'
   return ''
 }
-function bomIdentity(row: BomItem) { return { ...row, factory_code: props.factoryCode, product_name: props.productName, version_value: props.versionValue } }
+function bomIdentity(row: BomItem) { return { ...row, part_no: row.part_code, factory_code: props.factoryCode, product_name: props.productName, version_value: props.versionValue } }
 </script>
 
 <template>
@@ -99,7 +95,7 @@ function bomIdentity(row: BomItem) { return { ...row, factory_code: props.factor
       </div>
       <slot v-if="readonly" name="view-actions" />
       <div v-if="!readonly" class="heading-actions">
-        <ElButton plain :disabled="saving" @click="addRow">新增配件</ElButton>
+        <ElButton v-if="!structureLocked" plain :disabled="saving" @click="addRow">新增配件</ElButton>
         <ElButton
           v-if="canSave"
           type="primary"
@@ -110,7 +106,7 @@ function bomIdentity(row: BomItem) { return { ...row, factory_code: props.factor
         <slot name="edit-actions" />
       </div>
     </div>
-    <ResizableTable width-key="engineering.bom-editor" :data="modelValue" :empty-text="readonly ? '当前版本暂无配件' : '请新增至少一条配件'">
+    <ResizableTable width-key="engineering.bom-editor" :data="modelValue" :empty-text="readonly ? '暂无配件' : '请至少添加一个配件'">
       <ElTableColumn v-if="readonly" v-for="field in materialIdentityColumns" :key="field.key" :label="field.label" :width="field.width" :min-width="field.minWidth" :class-name="field.className" show-overflow-tooltip>
         <template #default="{ row: materialRow }">
           {{ materialIdentity(bomIdentity(materialRow))[field.key] }}
@@ -118,30 +114,25 @@ function bomIdentity(row: BomItem) { return { ...row, factory_code: props.factor
       </ElTableColumn>
       <ElTableColumn v-if="!readonly" label="厂编" min-width="170">
         <template #default="{ row, $index }">
-          <ElFormItem class="prefixed-field" :error="fieldError($index, 'part_no')">
+          <ElFormItem class="prefixed-field" :error="fieldError($index, 'part_code')">
             <ElInput
-              :model-value="splitPartNumber(row.part_no).suffix"
-              :disabled="saving || !factoryPrefix"
-              :placeholder="factoryPrefix ? '01' : '先填写产品厂编'"
-              inputmode="numeric"
-              :aria-label="`第 ${$index + 1} 行配件厂编尾号`"
-              @update:model-value="updatePartSuffix($index, $event)"
-            >
-              <template v-if="partPrefix(row.part_no)" #prefix>
-                <span class="input-prefix" :title="partPrefix(row.part_no)">{{ partPrefix(row.part_no) }}</span>
-              </template>
-            </ElInput>
+              :model-value="row.part_code"
+              :disabled="saving || structureLocked"
+              maxlength="200"
+              placeholder="配件厂编"
+              :aria-label="`第 ${$index + 1} 行配件厂编`"
+              @update:model-value="update($index, 'part_code', $event)"
+            />
           </ElFormItem>
         </template>
       </ElTableColumn>
       <ElTableColumn v-if="!readonly" label="配件" min-width="260">
         <template #default="{ row, $index }">
-          <span v-if="readonly" class="readonly-value">{{ row.part_name }}</span>
-          <ElFormItem v-else class="prefixed-field" :error="fieldError($index, 'part_name')">
+          <ElFormItem class="prefixed-field" :error="fieldError($index, 'part_name')">
             <ElInput
               :model-value="row.part_name"
               :disabled="saving"
-              placeholder="例如：主体"
+              placeholder="如主体"
               :aria-label="`第 ${$index + 1} 行配件名称`"
               @update:model-value="update($index, 'part_name', $event)"
             >
@@ -155,16 +146,16 @@ function bomIdentity(row: BomItem) { return { ...row, factory_code: props.factor
       <ElTableColumn v-if="!readonly" label="版本" width="90" show-overflow-tooltip><template #default>{{ versionValue || '—' }}</template></ElTableColumn>
       <ElTableColumn label="用量" width="140">
         <template #default="{ row, $index }">
-          <span v-if="readonly" class="readonly-value numeric">{{ row.pcs }}</span>
-          <ElFormItem v-else :error="fieldError($index, 'pcs')">
+          <span v-if="readonly" class="readonly-value numeric">{{ row.usage_quantity }}</span>
+          <ElFormItem v-else :error="fieldError($index, 'usage_quantity')">
             <ElInputNumber
-              :model-value="row.pcs"
-              :disabled="saving"
+              :model-value="row.usage_quantity"
+              :disabled="saving || structureLocked"
               :min="1"
               :step="1"
               :precision="0"
               :aria-label="`第 ${$index + 1} 行用量`"
-              @update:model-value="update($index, 'pcs', $event)"
+              @update:model-value="update($index, 'usage_quantity', $event)"
             />
           </ElFormItem>
         </template>
@@ -174,7 +165,7 @@ function bomIdentity(row: BomItem) { return { ...row, factory_code: props.factor
           <span v-if="readonly" class="readonly-value">{{ row.remark || '—' }}</span>
           <ElInput
             v-else
-            :model-value="row.remark"
+            :model-value="row.remark ?? ''"
             :disabled="saving"
             placeholder="可为空"
             :aria-label="`第 ${$index + 1} 行备注`"
@@ -182,11 +173,9 @@ function bomIdentity(row: BomItem) { return { ...row, factory_code: props.factor
           />
         </template>
       </ElTableColumn>
-      <ElTableColumn v-if="!readonly" label="操作" width="84" :fixed="compact ? false : 'right'">
+      <ElTableColumn v-if="!readonly && !structureLocked" label="操作" width="84" :fixed="compact ? false : 'right'">
         <template #default="{ $index }">
-          <ElPopconfirm title="确定删除这条 BOM 配件吗？" @confirm="removeRow($index)">
-            <template #reference><ElButton type="danger" link :disabled="saving">删除</ElButton></template>
-          </ElPopconfirm>
+          <ElButton type="danger" link :disabled="saving" @click="removeRow($index)">删除</ElButton>
         </template>
       </ElTableColumn>
     </ResizableTable>

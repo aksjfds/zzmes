@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import { ProductionDepartmentWorkspace, departmentWorkOrderQuery } from '@/features/production-plans'
-
-const queryOrders = departmentWorkOrderQuery('assembly')
+import { ProductionDepartmentWorkspace } from '@/features/production-plans'
 </script>
 
 <template>
-  <ProductionDepartmentWorkspace code="assembly" :query-orders="queryOrders" />
+  <ProductionDepartmentWorkspace code="assembly" />
 </template>

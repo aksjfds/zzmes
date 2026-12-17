@@ -11,6 +11,7 @@ OperationNo = Annotated[str, Field(min_length=1, max_length=50)]
 
 
 class ArrangementFilters(PlanContract):
+    page_number: int | None = Field(None, ge=1, le=100_000_000)
     kind: PlanKind | None = None
     plan_no: BusinessNo | None = None
     order_no: BusinessNo | None = None

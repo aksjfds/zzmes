@@ -361,6 +361,7 @@ class ProductRoute(Base):
     product_code: Mapped[str] = mapped_column(Text, nullable=False)
     version: Mapped[str] = mapped_column(Text, nullable=False)
     edition: Mapped[str] = mapped_column(Text, nullable=False)
+    draft_graph: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
 
 
 class ProductRouteNode(Base):
@@ -477,30 +478,30 @@ class ProductRouteEdge(Base):
     display: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::JSONB"))
 
 
-class ProcessingRoute(Base):
-    __tablename__ = "processing_route"
+class ProcessSet(Base):
+    __tablename__ = "process_set"
     __table_args__ = (
-        ForeignKeyConstraint(["product_code"], ["product.code"], name="fk_processing_route_product_code"),
+        ForeignKeyConstraint(["product_code"], ["product.code"], name="fk_process_set_product_code"),
         ForeignKeyConstraint(
             ["department_code"],
             ["department.code"],
-            name="fk_processing_route_department_code",
+            name="fk_process_set_department_code",
         ),
         CheckConstraint(
-            "scope_kind IN ('department', 'group', 'workshop')",
-            name="ck_processing_route_scope_kind_3",
+            "scope_kind IN ('department', 'group')",
+            name="ck_process_set_scope_kind_3",
         ),
         UniqueConstraint(
             "scope_kind",
             "scope_code",
             "product_code",
-            "route_version",
-            name="uq_processing_route_scope_kind_scope_code_product_code_7107828f",
+            "set_version",
+            name="uq_process_set_scope_kind_scope_code_product_code_7107828f",
         ),
-        UniqueConstraint("id", "product_code", name="uq_processing_route_id_product_code"),
-        Index("idx_processing_route_department_code_product_code_id", "department_code", "product_code", "id"),
-        Index("idx_processing_route_scope_kind_scope_code", "scope_kind", "scope_code"),
-        Index("idx_processing_route_product_code_reference", "product_code"),
+        UniqueConstraint("id", "product_code", name="uq_process_set_id_product_code"),
+        Index("idx_process_set_department_code_product_code_id", "department_code", "product_code", "id"),
+        Index("idx_process_set_scope_kind_scope_code", "scope_kind", "scope_code"),
+        Index("idx_process_set_product_code_reference", "product_code"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, nullable=False)
@@ -508,30 +509,22 @@ class ProcessingRoute(Base):
     scope_code: Mapped[str] = mapped_column(Text, nullable=False)
     department_code: Mapped[str] = mapped_column(Text, nullable=False)
     product_code: Mapped[str] = mapped_column(Text, nullable=False)
-    route_version: Mapped[str] = mapped_column(Text, nullable=False)
+    set_version: Mapped[str] = mapped_column(Text, nullable=False)
 
 
-class ProcessingRouteStep(Base):
-    __tablename__ = "processing_route_step"
+class ProcessSetMember(Base):
+    __tablename__ = "process_set_member"
     __table_args__ = (
         ForeignKeyConstraint(
-            ["processing_route_id"],
-            ["processing_route.id"],
-            name="fk_processing_route_step_processing_route_id",
+            ["process_set_id"],
+            ["process_set.id"],
+            name="fk_process_set_member_process_set_id",
         ),
-        ForeignKeyConstraint(["process_code"], ["process.code"], name="fk_processing_route_step_process_code"),
-        UniqueConstraint(
-            "processing_route_id",
-            "step_no",
-            "process_code",
-            name="uq_processing_route_step_processing_route_id_step_no_p_3acec567",
-        ),
-        CheckConstraint("step_no > 0", name="ck_processing_route_step_step_no_4"),
-        CheckConstraint("unit_price >= 0", name="ck_processing_route_step_unit_price_5"),
-        Index("idx_processing_route_step_process_code", "process_code"),
+        ForeignKeyConstraint(["process_code"], ["process.code"], name="fk_process_set_member_process_code"),
+        CheckConstraint("unit_price >= 0", name="ck_process_set_member_unit_price_5"),
+        Index("idx_process_set_member_process_code", "process_code"),
     )
 
-    processing_route_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, nullable=False)
-    step_no: Mapped[int] = mapped_column(Integer, primary_key=True, nullable=False)
-    process_code: Mapped[str] = mapped_column(Text, nullable=False)
+    process_set_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, nullable=False)
+    process_code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
     unit_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)

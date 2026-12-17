@@ -30,6 +30,9 @@ class CustomerOrder(Base):
         CheckConstraint("(closed_by IS NULL) = (closed_at IS NULL)", name="ck_customer_order_closed_by_6"),
         CheckConstraint("closed_at >= created_at", name="ck_customer_order_closed_at_7"),
         CheckConstraint("revision > 0", name="ck_customer_order_revision_8"),
+        CheckConstraint("status IN ('draft', 'published', 'cancelled', 'completed', 'closed')",
+                        name="ck_customer_order_status"),
+        CheckConstraint("(status = 'closed') = (closed_at IS NOT NULL)", name="ck_customer_order_closed_status"),
         ForeignKeyConstraint(["created_by"], ["users.id"], name="fk_customer_order_created_by"),
         Index("idx_customer_order_customer_code_order_date_no", "customer_code", "order_date", "no"),
         Index("idx_customer_order_delivery_date_no", "delivery_date", "no"),
@@ -51,6 +54,7 @@ class CustomerOrder(Base):
     closed_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'draft'"))
 
 
 class CustomerOrderItem(Base):

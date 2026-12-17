@@ -35,11 +35,11 @@ class ProgressSpec:
     entry_node_code: str | None = None
     preparation_first_node_code: str | None = None
     completed_operations: tuple[str, ...] = ()
-    completed_processes: tuple[tuple[int | None, str], ...] = ()
+    completed_processes: tuple[str, ...] = ()
 
     def canonical(self):
         operations = tuple(sorted(set(self.completed_operations)))
-        processes = tuple(sorted(set(self.completed_processes), key=lambda value: (value[0] or 0, value[1])))
+        processes = tuple(sorted(set(self.completed_processes)))
         if len(operations) != len(self.completed_operations) or len(processes) != len(self.completed_processes):
             raise DomainError("stock_progress_duplicate", "进度中的工序或工艺不能重复")
         if processes and self.process_task_id is None:
@@ -70,7 +70,7 @@ def _progress_specs(session, candidates):
         for row in session.scalars(select(StockProgressOperation).where(StockProgressOperation.progress_id.in_(ids))):
             operations[row.progress_id].append(row.node_code)
         for row in session.scalars(select(StockProgressProcess).where(StockProgressProcess.progress_id.in_(ids))):
-            processes[row.progress_id].append((row.step_no, row.process_code))
+            processes[row.progress_id].append(row.process_code)
     return {
         row.id: ProgressSpec(**{name: getattr(row, name) for name in ProgressSpec.__dataclass_fields__
                        if not name.startswith("completed_")},
@@ -114,8 +114,8 @@ def reuse_stock_progress(session, specs):
         children += [StockProgressOperation(progress_id=progress.id, route_id=spec.route_id, node_code=node)
                      for node in sorted(spec.completed_operations)]
         children += [StockProgressProcess(progress_id=progress.id, task_id=spec.process_task_id,
-                                         step_no=step, process_code=process)
-                     for step, process in spec.completed_processes]
+                                         process_code=process)
+                     for process in spec.completed_processes]
         known[content] = progress.id
     session.add_all(children)
     session.flush()

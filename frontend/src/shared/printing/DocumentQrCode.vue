@@ -21,7 +21,7 @@ const code = computed(() => {
 </script>
 
 <template>
-  <svg :viewBox="`0 0 ${code.edge} ${code.edge}`" role="img" aria-label="扫描查看单据摘要" shape-rendering="crispEdges">
+  <svg :viewBox="`0 0 ${code.edge} ${code.edge}`" role="img" aria-label="扫描打开单据" shape-rendering="crispEdges">
     <rect :width="code.edge" :height="code.edge" fill="#fff" />
     <path :d="code.path" fill="#000" />
   </svg>

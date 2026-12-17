@@ -1,27 +1,25 @@
 import { onBeforeUnmount, onMounted, type ComputedRef } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { useConfirm } from '@/shared/dialog'
 
-export function useUnsavedChangesGuard(isDirty: ComputedRef<boolean>) {
+export function useUnsavedChangesGuard(isDirty: ComputedRef<boolean>, isSaving: ComputedRef<boolean>) {
+  const confirm = useConfirm()
   function handleBeforeUnload(event: BeforeUnloadEvent) {
-    if (!isDirty.value) return
+    if (!isDirty.value && !isSaving.value) return
     event.preventDefault()
     event.returnValue = ''
   }
 
-  onBeforeRouteLeave(async () => {
+  async function confirmLeave() {
+    if (isSaving.value) return false
     if (!isDirty.value) return true
-    try {
-      await ElMessageBox.confirm('当前页面有未保存的修改，确认离开？', '未保存修改', {
-        type: 'warning',
-        confirmButtonText: '离开',
-        cancelButtonText: '继续编辑',
-      })
-      return true
-    } catch {
-      return false
-    }
-  })
+    return confirm({
+      title: '未保存修改', message: '修改未保存，确认离开？',
+      type: 'danger', confirmText: '离开', cancelText: '继续编辑',
+    })
+  }
+  onBeforeRouteLeave(confirmLeave)
+  onBeforeRouteUpdate(confirmLeave)
 
   onMounted(() => window.addEventListener('beforeunload', handleBeforeUnload))
   onBeforeUnmount(() => window.removeEventListener('beforeunload', handleBeforeUnload))

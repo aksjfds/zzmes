@@ -23,9 +23,11 @@ from modules.planning.rebuilt_plan_queries import (
     list_rebuilt_plans,
 )
 from modules.planning.rebuilt_scheduling import (
+    process_set_locked,
     read_schedule_context,
     schedule_envelope,
-    set_rebuilt_processing_route,
+    set_rebuilt_process_set,
+    update_product_schedule,
     update_rebuilt_schedule,
 )
 
@@ -42,10 +44,12 @@ __all__ = [
     "list_order_plan_links",
     "list_rebuilt_operation_tasks",
     "list_rebuilt_plans",
+    "process_set_locked",
     "read_schedule_context",
     "require_task_plan_available",
     "schedule_envelope",
     "set_rebuilt_plan_freeze",
-    "set_rebuilt_processing_route",
+    "set_rebuilt_process_set",
+    "update_product_schedule",
     "update_rebuilt_schedule",
 ]

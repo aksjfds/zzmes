@@ -17,7 +17,6 @@ class OperationKey:
     stock_id: int
     task_id: int
     department_code: str
-    current_step_no: int | None
     progress_id: int
     processing_worker_code: str | None
     inspection_worker_code: str | None
@@ -35,15 +34,13 @@ class WarehouseKey:
 
 @dataclass(frozen=True, slots=True)
 class TransitKey:
-    handoff_line_id: int
+    move_line_id: int
     stock_id: int
     source_location_type: str
     source_task_id: int | None
-    source_step_no: int | None
     source_warehouse_code: str | None
     target_location_type: str
     target_task_id: int | None
-    target_step_no: int | None
     target_warehouse_code: str | None
     progress_id: int
     quality_status: str

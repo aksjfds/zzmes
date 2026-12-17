@@ -1,9 +1,49 @@
 """Page an already authorized relational query before loading related facts."""
 
 from domain.read_cursor import decode_cursor, encode_cursor
-from sqlalchemy import select, tuple_
+from sqlalchemy import func, select, tuple_
 
 from modules.errors import DomainError
+
+
+def numbered_query(session, query, keys, page_number, limit, *, descending=True, has_cursor=False):
+    """Count authorized rows only on request. For a jump, seek from the preceding page's last key."""
+    if page_number is None:
+        return query, None
+    base = query.order_by(None)
+    total = session.scalar(select(func.count()).select_from(base.subquery()))
+    if page_number == 1 or has_cursor:
+        return query, total
+    position = (page_number - 1) * limit
+    if position >= total:
+        return query.where(False), total
+    order = [key.desc() if descending else key.asc() for key in keys]
+    labels = [f"page_key_{index}" for index in range(len(keys))]
+    ranked = base.add_columns(
+        *(key.label(label) for key, label in zip(keys, labels, strict=True)),
+        func.row_number().over(order_by=order).label("page_position"),
+    ).subquery()
+    boundary = session.execute(
+        select(*(ranked.c[label] for label in labels)).where(ranked.c.page_position == position),
+    ).one_or_none()
+    if boundary is None:
+        return query.where(False), total
+    values = tuple(boundary)
+    condition = tuple_(*keys) < values if descending else tuple_(*keys) > values
+    return query.where(condition), total
+
+
+def read_list_page(session, query, keys, *, page_number, cursor, limit, descending=False):
+    if page_number is None:
+        rows, following = read_page(session, query, keys, cursor=cursor, limit=limit, descending=descending)
+        return rows, following, None
+    facts = query.order_by(None).subquery()
+    statement, total = numbered_query(
+        session, select(facts), [facts.c[key] for key in keys], page_number, limit,
+        descending=descending, has_cursor=cursor is not None,
+    )
+    rows, following = read_page(session, statement, keys, cursor=cursor, limit=limit, descending=descending)
+    return rows, following, total
 
 
 def read_page(session, query, keys, *, cursor=None, limit=50, descending=False):

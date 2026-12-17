@@ -1,9 +1,9 @@
-"""Resolve real internal QC steps and published main-graph QC tasks."""
+"""Resolve optional process inspections and published main-graph QC tasks."""
 
-from domain.execution_rules import ExecutionStep, InspectionTarget, require_actual_route
+from domain.execution_rules import InspectionTarget
 from modules.engineering.node_api import planning_nodes
 from modules.engineering.rebuilt_planning_api import (
-    processing_routes,
+    process_sets,
     read_published_design,
 )
 from modules.errors import DomainError
@@ -30,40 +30,27 @@ def execution_configuration(session, task_id):
                    if row.department_code == "qc" and (row.node_code, row.item_code) in successors}
     actual_qc = {(row.node_code, row.item_code): row.operation_node_code for row in main_qc}
     if actual_qc != expected_qc or len(main_qc) != len(expected_qc):
-        raise DomainError("execution_qc_task_missing", "主路线要求的实际QC任务不完整，不能跳过检验")
-    raw_steps, steps = (), ()
-    if task.processing_route_id is not None:
-        selected = next((row for row in processing_routes(session, task.product_code, task.department_code)
-                         if row["id"] == task.processing_route_id), None)
-        if selected is None:
-            raise DomainError("execution_processing_route_missing", "任务选择的内部路线版本不存在")
-        raw_steps = selected["steps"]
-        if not raw_steps:
-            raise DomainError("execution_processing_route_empty", "已选内部路线必须有实际步骤")
-        places = process_locations(session, {row["process_code"] for row in raw_steps}, active_only=False)
-        if set(places) != {row["process_code"] for row in raw_steps}:
-            raise DomainError("execution_route_process_missing", "内部路线的工艺归属不完整")
-        steps = tuple(ExecutionStep(row["step_no"], row["process_code"], places[row["process_code"]].department_code,
-                                    places[row["process_code"]].workshop_code) for row in raw_steps)
-        require_actual_route(steps, task.department_code)
-        if main_qc and steps[-1].department_code == "qc":
-            raise DomainError("execution_duplicate_final_qc", "主流程已有QC，内部路线末步不能重复配置QC")
-    targets = []
-    for step in steps:
-        if step.department_code == "qc":
-            definitions = [code for code, place in nodes.items() if place.department_code == "qc"
-                           and place.workshop_code == step.workshop_code]
-            if len(definitions) != 1:
-                raise DomainError("execution_internal_qc_ambiguous", "内部QC车间须对应明确的QC工序定义")
-            targets.append(InspectionTarget(task.id, step.step_no, definitions[0], step.workshop_code))
+        raise DomainError("execution_qc_task_missing", "主流程质检任务不完整，不能跳过检验")
+    members = frozenset()
+    if task.process_set_id is not None:
+        selected = next((row for row in process_sets(session, task.product_code, task.department_code)
+                         if row["id"] == task.process_set_id), None)
+        if selected is None or not selected["members"]:
+            raise DomainError("execution_set_missing", "已选工艺集合版本不存在或为空")
+        members = frozenset(row["process_code"] for row in selected["members"])
+        places = process_locations(session, members, active_only=False)
+        if places.keys() != members or any(place.department_code != task.department_code for place in places.values()):
+            raise DomainError("execution_process_missing", "集合内的工艺归属不完整")
+    targets = [InspectionTarget(task.id, "process", code, place.workshop_code)
+               for code, place in nodes.items() if place.department_code == "qc" and place.workshop_code]
     for qc in main_qc:
         place = nodes.get(qc.operation_node_code)
         if place is None or place.workshop_code is None:
-            raise DomainError("execution_qc_workshop_missing", "独立QC任务缺少实际检验车间")
-        targets.append(InspectionTarget(qc.id, None, qc.operation_node_code, place.workshop_code))
+            raise DomainError("execution_qc_workshop_missing", "主流程质检任务未配置检验车间")
+        targets.append(InspectionTarget(qc.id, "main", qc.operation_node_code, place.workshop_code))
     node = next((node for node in design.nodes if node.code == task.node_code), None)
     components = design.assemblies.get(task.item_code, ()) if node and node.assembly_code == task.item_code else ()
     if node and node.assembly_code == task.item_code and not components:
         raise DomainError("execution_assembly_bom_missing", "组装节点缺少实际装配体BOM")
-    return ExecutionConfiguration(task, steps, tuple(components), tuple(targets), bool(main_qc),
+    return ExecutionConfiguration(task, members, tuple(components), tuple(targets), bool(main_qc),
                                   frozenset(code for code, kind in design.material_kinds.items() if kind == "part"))

@@ -74,10 +74,14 @@ def post_batch(session, batch, *, ledger_no, operated_at, record_kind, record_no
     session.flush()
     locked, source_rows, releases = prepared.locked, prepared.source_rows, prepared.releases
     owners = reservation_creation_positions(session, batch.reservations, ledger_no)
-    reserved_by_handoff_line = defaultdict(int)
+    reserved_by_move_line = defaultdict(int)
     for item in batch.reservations:
-        reserved_by_handoff_line[item.handoff_line_id] += item.quantity
-    if any(reserved_by_handoff_line[key] != owner.quantity for key, owner in owners.items()):
+        if item.inspection_no is not None:
+            if record_kind != "inspection" or item.inspection_no != record_no or item.source.local_line_no is None:
+                raise DomainError("inspection_reservation_invalid", "送检预占必须来自本次送检")
+        else:
+            reserved_by_move_line[item.move_line_id] += item.quantity
+    if any(reserved_by_move_line[key] != owner.quantity for key, owner in owners.items()):
         raise DomainError("posting_reservation_quantity_invalid", "来源预占合计必须等于对应交接行数量")
     sources = {SourceRef(ledger_line_id=key): SourceQuantity(
         balance_reference(row), row.remaining_quantity, row.reserved_quantity,
@@ -88,8 +92,10 @@ def post_batch(session, batch, *, ledger_no, operated_at, record_kind, record_no
         sources, [(row.source_ledger_line_id, row.quantity) for row in releases.values()],
     )
     for item in batch.reservations:
+        if item.inspection_no is not None:
+            continue
         ref = projection.sources[item.source].balance
-        owner = owners[item.handoff_line_id]
+        owner = owners[item.move_line_id]
         owner_ref = (BalanceRef("operation", owner.source_stock_in_operation_id)
                      if owner.source_stock_in_operation_id is not None
                      else BalanceRef("warehouse", owner.source_stock_in_warehouse_id))

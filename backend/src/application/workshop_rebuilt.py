@@ -27,6 +27,15 @@ def _lock_configuration(session, task_id, *, binding=None, cleanup=False, dispat
     return config
 
 
+def create_stamp_input(payload, *, request_id, actor):
+    def perform(session, journal):
+        references = discover_task_references(session, {payload.task_id})
+        lock_material_subjects(session, references, write_task_ids={payload.task_id})
+        return {"data": api.create_stamp_input(session, journal, actor, payload)}
+
+    return execute_operation(request_id, actor, "stamp_input", payload, WorkshopMutationEnvelope, perform)
+
+
 def create_assignment(payload, *, request_id, actor):
     def perform(session, journal):
         config = _lock_configuration(session, payload.task_id, dispatch=True)
@@ -48,6 +57,13 @@ def create_repair(result_no, payload, *, request_id, actor):
     return _command("result_no", result_no, payload, request_id, actor, "repair_create", api.create_repair)
 
 
+def send_main_inspection(payload, *, request_id, actor):
+    def perform(session, journal):
+        config = _lock_configuration(session, payload.task_id, dispatch=True)
+        return {"data": api.send_main_inspection(session, journal, actor, config, payload)}
+    return execute_operation(request_id, actor, "inspection_send", payload, WorkshopMutationEnvelope, perform)
+
+
 def send_inspection(kind, number, payload, *, request_id, actor):
     return _command(kind, number, payload, request_id, actor, "inspection_send", api.send_inspection)
 
@@ -58,7 +74,7 @@ def record_direct_result(kind, number, payload, *, request_id, actor):
 
 def receive_inspection(inspection_no, payload, *, request_id, actor):
     def command(session, journal, actor, binding, config, payload):
-        return api.receive_direct_handoff(session, journal, actor, binding, config)
+        return api.receive_inspection(session, journal, actor, binding.inspection_no, payload)
     return _command("inspection_no", inspection_no, payload, request_id, actor, "inspection_receive", command)
 
 
@@ -79,10 +95,10 @@ def open_transfer(result_no, payload, *, request_id, actor):
     return _command("result_no", result_no, payload, request_id, actor, "qc_direct_transfer_create", command)
 
 
-def receive_transfer(handoff_no, payload, *, request_id, actor):
+def receive_transfer(move_no, payload, *, request_id, actor):
     def command(session, journal, actor, binding, config, payload):
-        return api.receive_direct_handoff(session, journal, actor, binding, config)
-    return _command("handoff_no", handoff_no, payload, request_id, actor, "qc_direct_transfer_receive", command)
+        return api.receive_result_transfer(session, journal, actor, binding, payload)
+    return _command("move_no", move_no, payload, request_id, actor, "qc_direct_transfer_receive", command)
 
 
 def _read(perform):
@@ -100,17 +116,43 @@ def inspection_destinations(kind, number, *, actor):
     return _read(read)
 
 
-def assignment_list(task_id, *, actor, before_no=None, limit=50):
-    return _read(lambda session: api.list_assignments(session, actor, task_id, before_no=before_no, limit=limit))
+def assignment_list(task_id, *, actor, page_number=None, before_no=None, limit=50):
+    return _read(lambda session: api.list_assignments(session, actor, task_id, before_no=before_no, page_number=page_number, limit=limit))
 
 
-def repair_list(task_id, *, actor, before_no=None, limit=50):
-    return _read(lambda session: api.list_repairs(session, actor, task_id, before_no=before_no, limit=limit))
+def repair_list(task_id, *, actor, page_number=None, before_no=None, limit=50):
+    return _read(lambda session: api.list_repairs(session, actor, task_id, before_no=before_no, page_number=page_number, limit=limit))
 
 
-def assignment_stock_options(task_id, step_no, *, actor, after_id, limit):
+def dispatch_executions(actor, **filters):
+    return _read(lambda session: api.list_dispatch_executions(session, actor, **filters))
+
+
+def dispatch_workers(actor, **filters):
+    return _read(lambda session: api.list_dispatch_workers(session, actor, **filters))
+
+
+def dispatch_materials(actor, **filters):
+    def read(session):
+        page = api.list_dispatch_materials(session, actor, **filters)
+        destinations = {}
+        for row in page["data"]:
+            row["main_targets"] = []
+            if row.pop("ready_for_main"):
+                task_id = row["task_id"]
+                if task_id not in destinations:
+                    config = execution_configuration(session, task_id)
+                    destinations[task_id] = [asdict(target) for target in config.inspection_targets
+                                             if target.inspection_type == "main"]
+                row["main_targets"] = destinations[task_id]
+        return page
+    return _read(read)
+
+
+def assignment_stock_options(task_id, process_code, *, actor, after_id, limit, balance_id=None):
     return _read(lambda session: api.dispatch_source_options(
-        session, actor, execution_configuration(session, task_id), step_no, after_id=after_id, limit=limit,
+        session, actor, execution_configuration(session, task_id), process_code, after_id=after_id, limit=limit,
+        balance_id=balance_id,
     ))
 
 
@@ -129,12 +171,12 @@ def result_detail(result_no, *, actor):
     return _read(lambda session: api.read_result(session, actor, result_no))
 
 
-def result_transfer_list(*, actor, state, before_no=None, limit=50):
-    return _read(lambda session: api.list_result_transfers(session, actor, state=state, before_no=before_no, limit=limit))
+def result_transfer_list(*, actor, page_number=None, state, before_no=None, limit=50):
+    return _read(lambda session: api.list_result_transfers(session, actor, state=state, before_no=before_no, page_number=page_number, limit=limit))
 
 
-def inspection_list(*, actor, state, before_no=None, limit=50):
-    return _read(lambda session: api.list_inspections(session, actor, state=state, before_no=before_no, limit=limit))
+def inspection_list(*, actor, page_number=None, state, before_no=None, limit=50):
+    return _read(lambda session: api.list_inspections(session, actor, state=state, before_no=before_no, page_number=page_number, limit=limit))
 
 
 def inspection_assignments(inspection_no, *, actor, before_no=None, limit=50):

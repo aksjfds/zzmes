@@ -1,0 +1,109 @@
+<script setup lang="ts">
+import { showActionError } from '@/shared/feedback/actionMessage'
+import { ElMessage } from 'element-plus'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { getApiErrorDetail } from '@/api/request'
+import DataTableCard from '@/shared/layout/DataTableCard.vue'
+import ResizableTable from '@/shared/table/ResizableTable.vue'
+import { exportReport, queryReport, type ReportPage, type ReportRequest } from '../api/reports'
+
+const props = defineProps<{ request: ReportRequest; title: string; canPreview: boolean; canExport: boolean }>()
+const result = shallowRef<ReportPage>()
+const visibleColumns = computed(() => result.value?.columns.filter(column =>
+  !column.key.endsWith('_id') && !column.key.endsWith('node_code')))
+const loading = ref(false)
+const exporting = ref(false)
+const error = ref('')
+const current = ref(1)
+const cursors: (string | null)[] = [null]
+let preview: AbortController | undefined
+let download: AbortController | undefined
+
+function reset() {
+  preview?.abort()
+  download?.abort()
+  result.value = undefined
+  current.value = 1
+  cursors.length = 1
+  loading.value = false
+  exporting.value = false
+  error.value = ''
+}
+watch([() => props.request, () => props.canPreview, () => props.canExport], reset)
+watch([() => props.request.filters.report_type, () => props.request.department, () => props.canPreview],
+  () => { void load(1) }, { immediate: true })
+onBeforeUnmount(reset)
+
+async function load(page = current.value): Promise<void> {
+  if (!props.canPreview || loading.value) return
+  const cursor = cursors[page - 1]
+  if (cursor === undefined) return
+  const controller = new AbortController()
+  preview = controller
+  loading.value = true
+  error.value = ''
+  try {
+    const response = await queryReport(props.request, cursor, controller.signal)
+    if (controller.signal.aborted) return
+    cursors.length = page
+    if (response.next_cursor) cursors.push(response.next_cursor)
+    result.value = response
+    current.value = page
+  } catch (cause) {
+    if (!controller.signal.aborted) error.value = getApiErrorDetail(cause)?.message || '报表预览失败'
+  } finally {
+    if (preview === controller) loading.value = false
+  }
+}
+
+async function save() {
+  if (!props.canExport || exporting.value) return
+  const controller = new AbortController()
+  download = controller
+  exporting.value = true
+  error.value = ''
+  try {
+    const blob = await exportReport(props.request, controller.signal)
+    if (controller.signal.aborted) return
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = (result.value?.title || props.title) + '.xlsx'
+    document.body.append(link)
+    try {
+      link.click()
+      ElMessage.success('报表下载已开始')
+    } finally {
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    }
+  } catch (cause) {
+    if (!controller.signal.aborted) error.value = showActionError(cause, cause instanceof Error ? cause.message : '报表导出失败')
+  } finally {
+    if (download === controller) exporting.value = false
+  }
+}
+</script>
+<template>
+  <DataTableCard>
+    <template #title>{{ result?.title || title }}</template>
+    <template #actions>
+      <ElButton v-if="canPreview" :loading="loading" :disabled="exporting" @click="load(1)">刷新</ElButton>
+      <ElButton v-if="canExport" :loading="exporting" :disabled="loading" @click="save">导出XLSX</ElButton>
+    </template>
+    <slot />
+    <ElAlert v-if="error" :title="error" type="error" :closable="false" />
+    <template v-if="result && canPreview">
+      <ResizableTable :key="request.filters.report_type" :width-key="'reports.' + request.filters.report_type"
+        :data="result.data" v-loading="loading" empty-text="无匹配记录" max-height="560">
+        <ElTableColumn v-for="column in visibleColumns" :key="column.key" :prop="column.key" :label="column.label"
+          :align="column.numeric ? 'right' : 'left'" :min-width="column.numeric ? 126 : 160" show-overflow-tooltip />
+      </ResizableTable>
+      <ElPagination :current-page="current" :page-count="cursors.length" layout="prev, next"
+        :disabled="loading || exporting" @update:current-page="load" />
+    </template>
+  </DataTableCard>
+</template>
+<style scoped>
+.el-pagination { margin-top: 20px; max-width: 100%; overflow-x: auto; }
+</style>

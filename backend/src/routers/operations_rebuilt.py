@@ -1,14 +1,18 @@
 from typing import Annotated, Literal
+from uuid import UUID
 
 from application import operations_rebuilt as operations
-from authorization import CurrentUser, production_scope
+from authorization import CsrfUser, CurrentUser, production_scope
 from domain.operation_actor import OperationActor
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Header, Query
 from schemas.rebuilt_operations import (
     MaterialTraceEnvelope,
     OperationEnvelope,
     OperationTraceEnvelope,
-    RecordKind,
+    LedgerKind,
+    ReversalInput,
+    ReversalPreview,
+    ReversalResult,
 )
 
 rebuilt_router = APIRouter(tags=["operation-ledger"])
@@ -18,7 +22,18 @@ RowId = Annotated[int, Query(gt=0, le=9_223_372_036_854_775_807)]
 
 def _actor(user):
     return OperationActor(user["id"], user["role"], production_scope(user), frozenset(user["permissions"]),
-                          position=user["position"], worker_code=user["worker_code"])
+                          position=user["position"])
+
+
+@rebuilt_router.get("/operations/reversal", response_model=ReversalPreview)
+def preview(ledger_no: BusinessNo, *, user: CurrentUser):
+    return operations.preview_reversal(ledger_no, actor=_actor(user))
+
+
+@rebuilt_router.post("/operations/reversal", response_model=ReversalResult)
+def reverse(ledger_no: BusinessNo, payload: ReversalInput, *, user: CsrfUser,
+            request_id: Annotated[UUID, Header(alias="Idempotency-Key")]):
+    return operations.reverse_operation(ledger_no, payload, actor=_actor(user), request_id=request_id)
 
 
 @rebuilt_router.get("/operations/detail", response_model=OperationEnvelope)
@@ -28,7 +43,7 @@ def detail(ledger_no: BusinessNo, *, user: CurrentUser, after_line_no: int = Que
 
 
 @rebuilt_router.get("/operations/trace", response_model=OperationTraceEnvelope)
-def audit(record_kind: RecordKind, record_no: BusinessNo, *, user: CurrentUser,
+def audit(record_kind: LedgerKind, record_no: BusinessNo, *, user: CurrentUser,
           cursor: str | None = Query(None, min_length=1, max_length=4096),
           limit: int = Query(50, ge=1, le=200)):
     return operations.operation_trace(record_kind, record_no, actor=_actor(user), cursor=cursor, limit=limit)

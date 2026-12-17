@@ -12,11 +12,7 @@ export const PROCESS_FLOW_NODE_BORDER = '#999'
 export const PROCESS_FLOW_NODE_ACTIVE = '#ff7f0e'
 export const OUTSOURCE_NODE_NAME = '外发'
 
-export function processFlowDisplayLabel(label: string, partName?: unknown, departmentCode?: unknown, attachedWarehouse?: unknown) {
-  if (attachedWarehouse === 'warehouse' || attachedWarehouse === 'finished') {
-    const type = label === 'QC部' ? 'QC' : label
-    return type + (attachedWarehouse === 'finished' ? '成品入库' : '入库')
-  }
+export function processFlowDisplayLabel(label: string, partName?: unknown, departmentCode?: unknown) {
   if (departmentCode === 'warehouse') return '入库'
   if (departmentCode === 'outsource') {
     const process = outsourceProcessOf(label)
@@ -90,13 +86,13 @@ export const processNodeLegend = [
 
 export function processDepartmentColors(code: unknown) {
   switch (code) {
-    case 'nc':
-    case 'drill':
-    case 'cnc':
-    case 'grinding':
-    case 'vibration':
-    case 'assembly':
-    case 'laser':
+    case 'OP-NC':
+    case 'OP-DRILL':
+    case 'OP-CNC':
+    case 'OP-GRINDING':
+    case 'OP-VIBRATION':
+    case 'OP-ASSEMBLY':
+    case 'OP-LASER':
       return processNodeColors.processing
     case 'finished':
     case 'qc':

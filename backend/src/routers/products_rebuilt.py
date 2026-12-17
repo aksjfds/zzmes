@@ -1,12 +1,13 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 from application import engineering_rebuilt as engineering
-from authorization import CsrfUser, production_scope, require_any_permission
+from authorization import CsrfUser, CurrentUser, production_scope, require_any_permission
 from domain import permissions as p
+from domain.errors import DomainViolation
 from fastapi import APIRouter, Depends, Query, status
 from schemas.engineering_rebuilt import (
     CreateEditionPayload,
-    CreateProcessingRouteInput,
+    CreateProcessSetInput,
     CreateProductPayload,
     CreateVersionPayload,
     EditionsEnvelope,
@@ -16,11 +17,13 @@ from schemas.engineering_rebuilt import (
     PublishEditionPayload,
     ReplaceBomPayload,
     ReplaceCustomerCodesPayload,
+    RouteProcessChoices,
+    RouteScopeChoice,
     SaveRoutePayload,
     UpdateAssemblyLabelsPayload,
     UpdateProductPayload,
 )
-from schemas.rebuilt_plans import ProcessingRouteData
+from schemas.rebuilt_plans import ProcessSetCatalogEnvelope, ProcessSetData
 
 rebuilt_router = APIRouter(prefix="/products", tags=["engineering-products"])
 
@@ -35,10 +38,14 @@ OrderProductReader = Annotated[dict, Depends(require_any_permission(p.PRODUCT_VI
 def list_products(
     *, user: DesignViewer, page: int = Query(1, ge=1, le=100), page_size: int = Query(50, ge=1, le=200),
     keyword: str = Query("", max_length=200), customer_code: str | None = Query(None, min_length=1, max_length=200),
+    product_code: str | None = Query(None, min_length=1, max_length=200),
+    sort_order: Literal["ascending", "descending"] = "descending",
+    published_only: bool = False,
 ):
     return engineering.list_products(
         search=keyword.strip(), customer_code=customer_code, offset=(page - 1) * page_size, limit=page_size,
-        published_only=p.PRODUCT_VIEW not in user["permissions"],
+        product_code=product_code, ascending=sort_order == "ascending",
+        published_only=published_only or p.PRODUCT_VIEW not in user["permissions"],
     )
 
 
@@ -132,7 +139,43 @@ def publish_edition(
     return engineering.publish_edition(product_code, version, edition, payload)
 
 
-@rebuilt_router.post("/processing-routes", response_model=ProcessingRouteData, status_code=status.HTTP_201_CREATED)
-def create_processing_route(product_code: ProductNumber, payload: CreateProcessingRouteInput, *, user: CsrfUser):
+def _route_scope(user: CurrentUser):
+    p.require_grant(user["permissions"], p.GRIND_PROCESS_MANAGE, p.WORKSHOP_CATALOG_VIEW)
+    scope = production_scope(user)
+    if not scope or scope in {"qc", "warehouse"} or user["role"] != "production":
+        raise DomainViolation("process_set_scope_denied", "当前部门无权查看工艺集合", status_code=403)
+    return scope
+
+
+def _process_picker_scope(user: CurrentUser):
+    p.require_grant(user["permissions"], p.GRIND_PROCESS_MANAGE)
+    return _route_scope(user)
+
+
+@rebuilt_router.get("/process-sets", response_model=ProcessSetCatalogEnvelope)
+def process_set_catalog(
+    *, scope=Depends(_route_scope), keyword: str = Query("", max_length=200),
+    before_id: int | None = Query(None, gt=0, le=9_223_372_036_854_775_807),
+):
+    return engineering.process_set_catalog(scope, keyword=keyword.strip(), before_id=before_id)
+
+
+@rebuilt_router.get("/process-sets/scopes", response_model=list[RouteScopeChoice])
+def route_scopes(scope=Depends(_route_scope)):
+    return engineering.process_set_scopes(scope)
+
+
+@rebuilt_router.get("/process-sets/processes", response_model=RouteProcessChoices)
+def route_processes(*, scope_kind: Literal["department", "group"], scope_code: str = Query(min_length=1, max_length=100),
+                    scope=Depends(_process_picker_scope), keyword: str = Query("", max_length=100),
+                    after_code: str | None = Query(None, min_length=1, max_length=100)):
+    return engineering.process_set_processes(
+        scope, scope_kind=scope_kind, scope_code=scope_code,
+        keyword=keyword.strip(), after_code=after_code, limit=50,
+    )
+
+
+@rebuilt_router.post("/process-sets", response_model=ProcessSetData, status_code=status.HTTP_201_CREATED)
+def create_process_set(product_code: ProductNumber, payload: CreateProcessSetInput, *, user: CsrfUser):
     p.require_grant(user["permissions"], p.PRODUCT_FLOW_EDIT, p.GRIND_PROCESS_MANAGE)
-    return engineering.configure_processing_route(product_code, payload, scope=production_scope(user))["data"]
+    return engineering.configure_process_set(product_code, payload, scope=production_scope(user))["data"]

@@ -60,7 +60,7 @@ const router = createRouter({
       meta: { requiresAuth: true, permissions: [PRODUCT_PERMISSIONS.add] },
     },
     {
-      path: '/products/:productId(\\d+)',
+      path: '/products/detail',
       name: 'engineering-product-edit',
       component: () => import('@/features/process-designer/views/EngineeringProductEditorView.vue'),
       meta: { requiresAuth: true, permissions: [PRODUCT_PERMISSIONS.view] },

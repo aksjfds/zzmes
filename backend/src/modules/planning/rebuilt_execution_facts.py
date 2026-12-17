@@ -16,8 +16,8 @@ from modules.planning.persistence_rebuilt_execution import (
     Repair,
 )
 from modules.planning.persistence_rebuilt_inventory import (
-    MaterialHandoff,
-    MaterialHandoffLine,
+    MaterialMove,
+    MaterialMoveLine,
     Stock,
     StockInOperation,
     StockSourceBalance,
@@ -30,31 +30,30 @@ from modules.planning.rebuilt_stock_keys import BalanceRef, OperationKey
 @dataclass(frozen=True, slots=True)
 class ExecutionBinding:
     task_id: int
-    assignment_no: str
+    assignment_no: str | None
     repair_no: str | None
     processing_record_no: str | None
     inspection_no: str | None
     quality_assignment_no: str | None
     result_no: str | None
-    handoff_no: str | None
+    move_no: str | None
     task_ids: tuple[int, ...]
     documents: tuple[DocumentKey, ...]
 
 
 @dataclass(frozen=True, slots=True)
 class HeldSource:
-    source_ledger_line_id: int | SourceRef
+    source_ledger_line_id: int
     quantity: int
     balance: object
 
     @property
     def ref(self):
-        return BalanceRef("operation", self.balance.id) if hasattr(self.balance, "id") else self.balance
+        return BalanceRef("operation", self.balance.id)
 
     @property
     def source(self):
-        return (self.source_ledger_line_id if isinstance(self.source_ledger_line_id, SourceRef)
-                else SourceRef(ledger_line_id=self.source_ledger_line_id))
+        return SourceRef(ledger_line_id=self.source_ledger_line_id)
 
 
 def found(session, model, number):
@@ -70,24 +69,19 @@ def discover_execution(session, **reference):
     kind, number = next(iter(reference.items()))
     models = {"assignment_no": Assignment, "repair_no": Repair, "processing_record_no": ProcessingRecord,
               "inspection_no": Inspection, "quality_assignment_no": QualityAssignment,
-              "result_no": InspectionResult, "handoff_no": MaterialHandoff}
+              "result_no": InspectionResult, "move_no": MaterialMove}
     row = found(session, models[kind], number)
     assignment = repair = record = inspection = quality = result = handoff = None
-    if kind == "handoff_no":
+    if kind == "move_no":
         handoff = row
-        if row.handoff_type == "inspection":
-            inspection = session.scalar(select(Inspection).where(Inspection.handoff_no == number))
-            if inspection is None:
-                raise DomainError("execution_inspection_missing", "送检交接缺少实际送检单")
-        else:
-            if row.handoff_type not in {"passed_transfer", "repair_transfer"}:
-                raise DomainError("execution_handoff_invalid", "此入口只处理QC与生产之间的直接交接")
-            result_ids = set(session.scalars(select(MaterialHandoffLine.inspection_result_no).where(
-                MaterialHandoffLine.handoff_no == number,
-            )))
-            if len(result_ids) != 1 or None in result_ids:
-                raise DomainError("execution_handoff_invalid", "交接未关联同一次检验结果")
-            result = found(session, InspectionResult, result_ids.pop())
+        if row.move_type not in {"passed_transfer", "repair_transfer"}:
+            raise DomainError("execution_handoff_invalid", "此入口只处理QC与生产之间的直接交接")
+        result_ids = set(session.scalars(select(MaterialMoveLine.inspection_result_no).where(
+            MaterialMoveLine.move_no == number,
+        )))
+        if len(result_ids) != 1 or None in result_ids:
+            raise DomainError("execution_handoff_invalid", "交接未关联同一次检验结果")
+        result = found(session, InspectionResult, result_ids.pop())
     elif kind == "result_no":
         result = row
     elif kind == "quality_assignment_no":
@@ -101,36 +95,39 @@ def discover_execution(session, **reference):
     else:
         assignment = row
     if result is not None:
-        record = found(session, ProcessingRecord, result.processing_record_no)
+        if result.inspection_no:
+            inspection = found(session, Inspection, result.inspection_no)
+        else:
+            record = found(session, ProcessingRecord, result.processing_record_no)
     if quality is not None:
         inspection = found(session, Inspection, quality.inspection_no)
-    if inspection is not None:
+    if inspection is not None and inspection.processing_record_no:
         record = found(session, ProcessingRecord, inspection.processing_record_no)
     if record is not None:
-        assignment = found(session, Assignment, record.assignment_no)
+        assignment = found(session, Assignment, record.assignment_no) if record.assignment_no else None
         repair = found(session, Repair, record.repair_no) if record.repair_no else None
-    if repair is not None and assignment is None:
+    if repair is not None and assignment is None and repair.assignment_no:
         assignment = found(session, Assignment, repair.assignment_no)
-    if record is None:
-        statement = select(ProcessingRecord).where(ProcessingRecord.assignment_no == assignment.no)
-        statement = statement.where(ProcessingRecord.repair_no == repair.no) if repair else statement.where(
-            ProcessingRecord.repair_no.is_(None),
+    if record is None and (repair or assignment):
+        match = ProcessingRecord.repair_no == repair.no if repair else (
+            (ProcessingRecord.assignment_no == assignment.no) & ProcessingRecord.repair_no.is_(None)
         )
-        record = session.scalar(statement)
+        record = session.scalar(select(ProcessingRecord).where(match))
     if record is not None:
         inspection = inspection or session.scalar(select(Inspection).where(Inspection.processing_record_no == record.no))
         result = result or session.scalar(select(InspectionResult).where(InspectionResult.processing_record_no == record.no))
     if inspection is not None:
         quality = quality or session.scalar(select(QualityAssignment).where(QualityAssignment.inspection_no == inspection.no))
-        handoff = handoff or found(session, MaterialHandoff, inspection.handoff_no)
-    task_ids = {assignment.task_id}
+        result = result or session.scalar(select(InspectionResult).where(InspectionResult.inspection_no == inspection.no))
+    task_id = (inspection or repair or assignment).task_id
+    task_ids = {task_id}
     if inspection is not None:
         task_ids.add(inspection.qc_task_id)
     values = [("assignment", assignment), ("repair", repair), ("processing_record", record),
               ("inspection", inspection), ("quality_assignment", quality), ("inspection_result", result),
-              ("material_handoff", handoff)]
+              ("material_move", handoff)]
     return ExecutionBinding(
-        assignment.task_id, assignment.no, repair.no if repair else None, record.no if record else None,
+        task_id, assignment.no if assignment else None, repair.no if repair else None, record.no if record else None,
         inspection.no if inspection else None, quality.no if quality else None,
         result.no if result else None, handoff.no if handoff else None, tuple(sorted(task_ids)),
         tuple(DocumentKey(name, item.no) for name, item in values if item is not None),
@@ -138,9 +135,9 @@ def discover_execution(session, **reference):
 
 
 def execution_rows(session, binding):
-    assignment = found(session, Assignment, binding.assignment_no)
+    assignment = found(session, Assignment, binding.assignment_no) if binding.assignment_no else None
     repair = found(session, Repair, binding.repair_no) if binding.repair_no else None
-    task = found(session, OperationTask, assignment.task_id)
+    task = found(session, OperationTask, binding.task_id)
     return assignment, repair, task
 
 

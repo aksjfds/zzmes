@@ -1,47 +1,35 @@
 from datetime import datetime
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import BigInteger, Text, column, delete, func, select, table, update
 from sqlalchemy.orm import Session
 
-from modules.identity.persistence import (
-    User,
-    UserOperationNode,
-    UserSession,
-    UserWorkshop,
-)
+from modules.identity.persistence import User, UserSession
+
+# 数据库视图由工序归属实时展开，不能作为授权表写入。
+workshops = table("user_workshop", column("user_id", BigInteger), column("workshop_code", Text))
+nodes = table("user_operation_node", column("user_id", BigInteger), column("operation_node_code", Text))
 
 
 def workshop_codes_projection():
-    return select(func.array_agg(UserWorkshop.workshop_code)).where(
-        UserWorkshop.user_id == User.id).correlate(User).scalar_subquery()
+    return select(func.array_agg(workshops.c.workshop_code)).where(
+        workshops.c.user_id == User.id).correlate(User).scalar_subquery()
 
 
 def operation_codes_projection():
-    return select(func.array_agg(UserOperationNode.operation_node_code)).where(
-        UserOperationNode.user_id == User.id).correlate(User).scalar_subquery()
+    return select(func.array_agg(nodes.c.operation_node_code)).where(
+        nodes.c.user_id == User.id).correlate(User).scalar_subquery()
 
 
 def account_operation_codes(session: Session, user: User) -> list[str]:
     if user.position != 'clerk' or user.department_code is None:
         return []
-    return list(session.scalars(select(UserOperationNode.operation_node_code).where(UserOperationNode.user_id == user.id)))
+    return list(session.scalars(select(nodes.c.operation_node_code).where(nodes.c.user_id == user.id)))
 
-
-def replace_operation_codes(session: Session, user: User, operation_node_codes: set[str]) -> None:
-    session.execute(delete(UserOperationNode).where(UserOperationNode.user_id == user.id))
-    session.add_all(UserOperationNode(user_id=user.id, department_code=user.department_code, operation_node_code=code)
-                    for code in sorted(operation_node_codes))
 
 def account_workshop_codes(session: Session, user: User) -> list[str]:
     if user.position != 'clerk' or user.department_code is None:
         return []
-    return list(session.scalars(select(UserWorkshop.workshop_code).where(UserWorkshop.user_id == user.id)))
-
-
-def replace_workshop_codes(session: Session, user: User, workshop_codes: set[str]) -> None:
-    session.execute(delete(UserWorkshop).where(UserWorkshop.user_id == user.id))
-    session.add_all(UserWorkshop(user_id=user.id, department_code=user.department_code, workshop_code=code)
-                    for code in sorted(workshop_codes))
+    return list(session.scalars(select(workshops.c.workshop_code).where(workshops.c.user_id == user.id)))
 
 
 def find_user_for_login(session: Session, username: str) -> User | None:

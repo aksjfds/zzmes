@@ -1,0 +1,266 @@
+"""Eligibility and document effects for reversing one sealed business operation."""
+
+from domain import permissions as p
+from domain.errors import DomainViolation
+from sqlalchemy import select, update
+
+from modules.customer_orders.rebuilt_order_api import lock_order_reference, order_statuses
+from modules.errors import DomainError
+from modules.planning.persistence_rebuilt_execution import (
+    Assignment, Inspection, InspectionResult, OperationTask, ProcessingRecord, QualityAssignment, Repair,
+)
+from modules.planning.persistence_rebuilt_inventory import (
+    MaterialMove, MaterialMoveLine, MaterialRequest, SalesShipment,
+)
+from modules.planning.rebuilt_execution_facts import discover_execution, execution_rows, found
+from modules.planning.rebuilt_inbound import require_source_handoff_access
+from modules.planning.rebuilt_ledger_feed import record_tasks
+from modules.planning.rebuilt_material_facts import move_lines, require_warehouse_access, warehouse_stocks
+from modules.planning.rebuilt_operation_access import (
+    require_assignment_access, require_inspection_access, require_task_access,
+)
+from modules.planning.rebuilt_plan_queries import task_plan_statement
+from modules.planning.rebuilt_shipments import require_sales_access, shipment_lines
+from modules.planning.task_state_api import discover_task_references, lock_task_states
+
+
+_CREATIONS = {
+    "assignment_create": Assignment,
+    "repair_create": Repair,
+    "execution_complete": ProcessingRecord,
+    "inspection_send": Inspection,
+    "quality_assignment_create": QualityAssignment,
+    "direct_result_record": InspectionResult,
+    "inspection_result_record": InspectionResult,
+    "material_request_create": MaterialRequest,
+    "material_move_requisition_create": MaterialMove,
+    "material_move_internal_create": MaterialMove,
+    "material_move_inbound_create": MaterialMove,
+    "qc_direct_transfer_create": MaterialMove,
+    "sales_shipment_create": SalesShipment,
+}
+_MILESTONES = {
+    "inspection_receive": (Inspection, "received"),
+    "qc_direct_transfer_receive": (MaterialMove, "received"),
+    "material_move_receive": (MaterialMove, "received"),
+    "sales_shipment_confirm": (SalesShipment, "confirmed"),
+}
+
+
+def _blocked(message):
+    raise DomainError("reversal_blocked", message, status_code=409)
+
+
+def _deny():
+    raise DomainError("reversal_denied", "无权撤回此操作", status_code=403)
+
+
+def _require_actor(actor, ledger):
+    role = "business" if ledger.action_kind == "sales_shipment_create" else "production"
+    if actor.actor_role != role or actor.department_code != ledger.department_code:
+        _deny()
+    if actor.position not in {"clerk", "supervisor"}:
+        _deny()
+    if actor.position != "supervisor" and ledger.actor_id != actor.actor_id:
+        _deny()
+
+
+def _check_orders(session, numbers, lock):
+    if lock:
+        statuses = [lock_order_reference(session, no, exclusive=True).status for no in sorted(numbers)]
+    else:
+        statuses = order_statuses(session, numbers).values()
+    if len(statuses) != len(numbers) or "closed" in statuses:
+        _blocked("客户订单已结单或不存在，不能撤回")
+
+
+def _check_plans(session, ledger, lock):
+    links = record_tasks().c
+    ids = set(session.scalars(select(links.task_id).where(
+        links.record_kind == ledger.record_kind, links.record_no == ledger.record_no,
+    )))
+    if not ids:
+        _blocked("未找到操作关联的工序任务")
+    query = task_plan_statement(OperationTask.id).where(OperationTask.id.in_(ids))
+    plans = session.execute(query).all()
+    _check_orders(session, {row.order_no for row in plans if row.order_no}, lock)
+    if lock:
+        refs = discover_task_references(session, ids)
+        lock_task_states(session, refs, allows_cleanup=True, write_task_ids=ids)
+        plans = session.execute(query).all()
+    if len(plans) != len(ids) or any(row.status != "published" for row in plans):
+        _blocked("计划已完成或未发布，不能撤回")
+    return ids
+
+
+def _check_sales(session, actor, ledger, lock):
+    head = found(session, SalesShipment, ledger.record_no)
+    _check_orders(session, {head.order_no}, lock)
+    if lock:
+        head = session.get(SalesShipment, head.no, with_for_update=True, populate_existing=True)
+        if head is None:
+            _blocked("销售出库单已变化，请刷新")
+    if head.dispatched_ledger_no and head.dispatched_ledger_no != head.confirmed_ledger_no:
+        _blocked("销售出库单已单独登记发货，不能撤回")
+    if ledger.action_kind == "sales_shipment_create":
+        require_sales_access(actor, "sales:add")
+        if head.confirmed_at:
+            _blocked("请先撤回出库确认")
+    else:
+        ids = {line.stock_in_warehouse_id for line in shipment_lines(session, head.no)}
+        for balance, _ in warehouse_stocks(session, ids).values():
+            require_warehouse_access(session, actor, balance.warehouse_code, p.WAREHOUSE_SALE_CONFIRM)
+
+
+def _check_result(session, number):
+    handoff = session.scalar(select(MaterialMoveLine.move_no).where(
+        MaterialMoveLine.inspection_result_no == number,
+    ).limit(1))
+    if handoff:
+        _blocked(f"请先处理单据 {handoff}")
+    repair = session.scalar(select(Repair.no).where(Repair.source_inspection_result_no == number).limit(1))
+    if repair:
+        _blocked(f"请先撤回返修单 {repair}")
+
+
+def _check_execution(session, actor, ledger, lock):
+    kind = ledger.action_kind
+    key = "result_no" if ledger.record_kind == "inspection_result" else ledger.record_kind + "_no"
+    binding = discover_execution(session, **{key: ledger.record_no})
+    assignment, repair, task = execution_rows(session, binding)
+    if kind in {"quality_assignment_create", "inspection_result_record"}:
+        inspection = found(session, Inspection, binding.inspection_no)
+        permission = p.QC_ASSIGN
+        if kind == "inspection_result_record":
+            permission = p.QC_REINSPECT if repair else p.QC_INSPECT
+        require_inspection_access(session, actor, inspection, permission)
+    elif repair or assignment:
+        permission = p.GRIND_ASSIGN if kind in {"assignment_create", "repair_create"} else (
+            p.REPAIR_RETURN if repair else p.GRIND_ISSUE
+        )
+        require_assignment_access(session, actor, task, repair or assignment, permission)
+    else:
+        require_task_access(session, actor, task, p.GRIND_ISSUE)
+    if kind in {"assignment_create", "repair_create"} and binding.processing_record_no:
+        _blocked(f"请先撤回加工结算 {binding.processing_record_no}")
+    if kind == "execution_complete":
+        if binding.inspection_no:
+            _blocked(f"请先撤回送检单 {binding.inspection_no}")
+        if binding.result_no:
+            _blocked(f"请先撤回结果单 {binding.result_no}")
+    if kind == "inspection_send" and found(session, Inspection, binding.inspection_no).received_at:
+        _blocked(f"送检单 {binding.inspection_no} 已确认，请先撤回确认")
+    if kind == "quality_assignment_create" and binding.result_no:
+        _blocked(f"请先撤回质检结果 {binding.result_no}")
+    if kind in {"inspection_result_record", "direct_result_record"}:
+        _check_result(session, ledger.record_no)
+
+
+def _check_direct(session, actor, head, action):
+    binding = discover_execution(session, move_no=head.no)
+    inspection = found(session, Inspection, binding.inspection_no)
+    if action == "qc_direct_transfer_create":
+        permission = p.QC_GOOD if head.move_type == "passed_transfer" else p.QC_REPAIR_ORIGINAL
+        require_inspection_access(session, actor, inspection, permission)
+    else:
+        permission = p.REPAIR_RECEIVE if head.move_type == "repair_transfer" else p.TRANSFER_CONFIRM
+        assignment, _, task = execution_rows(session, binding)
+        if assignment:
+            require_assignment_access(session, actor, task, assignment, permission)
+        else:
+            require_task_access(session, actor, task, permission)
+
+
+def _check_handoff(session, actor, ledger):
+    head = found(session, MaterialMove, ledger.record_no)
+    action = ledger.action_kind
+    receiving = action in {"material_move_receive", "qc_direct_transfer_receive"}
+    if not receiving and head.received_at:
+        _blocked("单据已确认，无法直接撤回开单")
+    if head.move_type in {"passed_transfer", "repair_transfer"}:
+        _check_direct(session, actor, head, action)
+    elif receiving:
+        for line in move_lines(session, head.no):
+            if line.target_warehouse_code:
+                require_warehouse_access(session, actor, line.target_warehouse_code, p.HANDOFF_RECEIVE)
+            else:
+                require_task_access(session, actor, found(session, OperationTask, line.target_task_id), p.HANDOFF_RECEIVE)
+    elif head.request_no:
+        request = found(session, MaterialRequest, head.request_no)
+        require_warehouse_access(session, actor, request.warehouse_code, p.REQUEST_TICKET)
+    else:
+        permission = p.HANDOFF_CREATE
+        if actor.department_code == "qc":
+            permission = p.QC_SCRAP if head.move_type == "scrap_in" else p.QC_GOOD
+        require_source_handoff_access(session, actor, move_lines(session, head.no), permission)
+
+
+def validate_reversal(session, actor, ledger, *, lock=False):
+    kind = ledger.action_kind
+    if kind == "document_send":
+        _blocked("发出后请在物料交接中取消未接收的单据")
+    if kind == "sales_shipment_dispatch":
+        _blocked("发货登记不能撤回")
+    if kind not in _CREATIONS and kind not in _MILESTONES and kind != "stamp_input":
+        _blocked("此操作不支持撤回")
+    _require_actor(actor, ledger)
+    try:
+        if ledger.record_kind == "sales_shipment":
+            return _check_sales(session, actor, ledger, lock)
+        ids = _check_plans(session, ledger, lock)
+        if kind == "stamp_input":
+            require_task_access(session, actor, found(session, OperationTask, next(iter(ids))), p.STAMP_INPUT)
+        elif kind == "material_request_create":
+            request = found(session, MaterialRequest, ledger.record_no)
+            require_task_access(session, actor, found(session, OperationTask, request.target_task_id), p.REQUEST_CREATE)
+            handoff = session.scalar(select(MaterialMove.no).where(MaterialMove.request_no == request.no))
+            if handoff:
+                _blocked(f"请先处理单据 {handoff}")
+        elif kind == "inspection_receive":
+            binding = discover_execution(session, inspection_no=ledger.record_no)
+            inspection = found(session, Inspection, ledger.record_no)
+            require_inspection_access(session, actor, inspection, p.QC_RECEIVE)
+            if binding.quality_assignment_no:
+                _blocked(f"请先撤回派检单 {binding.quality_assignment_no}")
+        elif ledger.record_kind == "material_move":
+            _check_handoff(session, actor, ledger)
+        else:
+            _check_execution(session, actor, ledger, lock)
+    except DomainViolation as error:
+        raise DomainError(error.code, error.message, status_code=error.status_code) from error
+
+
+def mark_reversed(session, ledger, reversal_no):
+    kind = ledger.action_kind
+    if kind == "stamp_input":
+        return
+    if kind in _MILESTONES:
+        model, prefix = _MILESTONES[kind]
+        statement = update(model).where(
+            model.no == ledger.record_no, getattr(model, prefix + "_ledger_no") == ledger.no,
+        )
+        fields = {prefix + suffix: None for suffix in ("_by", "_at", "_ledger_no")}
+        if model is SalesShipment:
+            fields.update(dispatched_by=None, dispatched_at=None, dispatched_ledger_no=None)
+        if model is Inspection:
+            fields["received_quantity"] = None
+        statement = statement.values(fields)
+    else:
+        model = _CREATIONS[kind]
+        if model is MaterialMove:
+            numbers = select(MaterialMove.no).where(MaterialMove.created_ledger_no == ledger.no)
+            session.execute(update(MaterialMoveLine).where(
+                MaterialMoveLine.move_no.in_(numbers),
+            ).values(reversed_by=reversal_no).execution_options(synchronize_session=False))
+        _mark_created(session, model, ledger.no, reversal_no)
+        return
+    if session.execute(statement.execution_options(synchronize_session=False)).rowcount != 1:
+        _blocked("业务单据已变化，请刷新")
+
+
+def _mark_created(session, model, ledger_no, reversal_no):
+    result = session.execute(update(model).where(
+        model.created_ledger_no == ledger_no, model.reversed_by.is_(None),
+    ).values(reversed_by=reversal_no).execution_options(synchronize_session=False))
+    if result.rowcount != 1:
+        _blocked("原始单据已撤回或不存在")

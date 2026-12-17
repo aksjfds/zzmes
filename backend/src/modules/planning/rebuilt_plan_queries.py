@@ -1,14 +1,20 @@
 """Plans and actual tasks; page first, then batch-load related facts."""
 
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 
-from modules.engineering.node_api import permitted_nodes
-from modules.engineering.rebuilt_planning_api import material_labels_projection
+from domain.production_scope import workshop_scope
+from modules.customer_orders.rebuilt_order_api import order_statuses
+from modules.engineering.node_api import permitted_nodes, processing_node_scopes
+from modules.engineering.rebuilt_planning_api import material_labels_projection, process_set_summary_projection
 from modules.errors import DomainError
+from modules.organization.planning_catalog import staff_labels_projection
+from modules.planning.rebuilt_document_feed import move_received_quantity
+from modules.planning.rebuilt_read_paging import numbered_query
 from modules.planning.persistence_rebuilt_execution import OperationTask
 from modules.planning.persistence_rebuilt_inventory import (
-    MaterialHandoff,
-    MaterialHandoffLine,
+    MaterialMove,
+    MaterialMoveLine,
     Stock,
     StockInOperation,
     StockProgress,
@@ -21,6 +27,7 @@ from modules.planning.persistence_rebuilt_plans import (
 )
 from modules.planning.rebuilt_plan_commands import PLAN_MODELS, PlanKind
 from modules.planning.rebuilt_progress_facts import task_flow_quantities, task_metrics
+from modules.planning.rebuilt_stamp_input import stamp_input_totals
 
 
 def _completion_counts(session, kind, item_ids):
@@ -30,16 +37,16 @@ def _completion_counts(session, kind, item_ids):
 
 
 def completion_statement(kind, item_ids):
-    statement = select(OperationTask.plan_id, func.sum(MaterialHandoffLine.quantity).label("completed_quantity")).select_from(OperationTask).join(
+    statement = select(OperationTask.plan_id, func.sum(move_received_quantity()).label("completed_quantity")).select_from(OperationTask).join(
         StockInOperation, StockInOperation.task_id == OperationTask.id,
-    ).join(MaterialHandoffLine, MaterialHandoffLine.source_stock_in_operation_id == StockInOperation.id).join(
-        MaterialHandoff, MaterialHandoff.no == MaterialHandoffLine.handoff_no,
-    ).join(Stock, Stock.id == MaterialHandoffLine.target_stock_id).join(
-        StockProgress, StockProgress.id == MaterialHandoffLine.target_progress_id,
+    ).join(MaterialMoveLine, MaterialMoveLine.source_stock_in_operation_id == StockInOperation.id).join(
+        MaterialMove, MaterialMove.no == MaterialMoveLine.move_no,
+    ).join(Stock, Stock.id == MaterialMoveLine.target_stock_id).join(
+        StockProgress, StockProgress.id == MaterialMoveLine.target_progress_id,
     ).where(
         OperationTask.plan_type == kind, OperationTask.plan_id.in_(item_ids),
-        MaterialHandoff.handoff_type == "warehouse_in", MaterialHandoff.received_at.is_not(None),
-        MaterialHandoffLine.target_warehouse_code.is_not(None), MaterialHandoffLine.result_type == "passed",
+        MaterialMove.move_type == "warehouse_in", MaterialMove.received_at.is_not(None),
+        MaterialMoveLine.target_warehouse_code.is_not(None), MaterialMoveLine.result_type == "passed",
     ).group_by(OperationTask.plan_id)
     finished = Stock.item_code == Stock.product_code
     if kind == "production":
@@ -68,6 +75,7 @@ def _plan_item(item, completed_quantity):
 def _serialize_plans(session, kind, plans):
     if not plans:
         return []
+    statuses = order_statuses(session, {plan.order_no for plan in plans}) if kind == "production" else {}
     item_model = PLAN_MODELS[kind][1]
     groups = {plan.no: [] for plan in plans}
     items = list(session.scalars(select(item_model).where(
@@ -82,11 +90,11 @@ def _serialize_plans(session, kind, plans):
     )
     return [{
         "kind": kind, **{key: getattr(plan, key) for key in fields}, "items": groups[plan.no],
-        **({"order_no": plan.order_no} if kind == "production" else {}),
+        **({"order_no": plan.order_no, "order_status": statuses[plan.order_no]} if kind == "production" else {}),
     } for plan in plans]
 
 
-def list_rebuilt_plans(session, kind: PlanKind, *, order_no=None, status=None, keyword="", before_no=None, limit=50):
+def list_rebuilt_plans(session, kind: PlanKind, *, page_number=None, order_no=None, status=None, keyword="", before_no=None, limit=50):
     model, item_model, _ = PLAN_MODELS[kind]
     query = select(model)
     if order_no is not None:
@@ -102,11 +110,12 @@ def list_rebuilt_plans(session, kind: PlanKind, *, order_no=None, status=None, k
         if kind == "production":
             matches.append(ProductionPlan.order_no.icontains(term, autoescape=True))
         query = query.where(or_(*matches))
+    query, total = numbered_query(session, query, (model.no,), page_number, limit, has_cursor=before_no is not None)
     if before_no is not None:
         query = query.where(model.no < before_no)
     plans = list(session.scalars(query.order_by(model.no.desc()).limit(limit + 1)))
     return {"data": _serialize_plans(session, kind, plans[:limit]),
-            "next_before_no": plans[limit - 1].no if len(plans) > limit else None}
+            "total": total, "next_before_no": plans[limit - 1].no if len(plans) > limit else None}
 
 
 def get_rebuilt_plan(session, kind, plan_no):
@@ -119,7 +128,7 @@ def get_rebuilt_plan(session, kind, plan_no):
 def task_snapshot(task):
     return {key: getattr(task, key) for key in (
         "id", "node_code", "preparation_qc_node_code", "operation_node_code", "department_code",
-        "item_code", "item_kind", "task_quantity", "due_date", "processing_route_id",
+        "item_code", "item_kind", "task_quantity", "due_date", "process_set_id",
     )}
 
 
@@ -146,8 +155,28 @@ def task_plan_statement(*columns):
     )
 
 
+def _task_process_sets(session, set_ids, scope):
+    if not set_ids:
+        return {}
+    members = process_set_summary_projection()
+    processes = staff_labels_projection("processes")
+    query = select(
+        members.c.id, members.c.set_version, func.array_agg(aggregate_order_by(processes.c.name, processes.c.code)),
+    ).join_from(members, processes, processes.c.code == members.c.process_code).where(
+        members.c.id.in_(set_ids),
+    ).group_by(members.c.id, members.c.set_version)
+    allowed = workshop_scope(scope)
+    if allowed is not None:
+        # 与配置弹窗一致，不能将部分可见的工艺展示为完整集合。
+        query = query.having(func.bool_and(processes.c.workshop_code.in_(allowed)))
+    return {
+        key: {"set_version": version, "process_names": names}
+        for key, version, names in session.execute(query)
+    }
+
+
 def list_rebuilt_operation_tasks(
-    session, *, kind=None, plan_no=None, item_id=None, operation_node_code=None, scope=None,
+    session, *, page_number=None, kind=None, plan_no=None, item_id=None, operation_node_code=None, scope=None,
     order_no=None, keyword="", due_from=None, due_to=None, status=None, after_id=0, limit=50,
 ):
     if kind is None and (plan_no is not None or item_id is not None):
@@ -179,15 +208,25 @@ def list_rebuilt_operation_tasks(
         query = query.where(OperationTask.due_date >= due_from)
     if due_to is not None:
         query = query.where(OperationTask.due_date <= due_to)
+    query, total = numbered_query(
+        session, query, (OperationTask.id,), page_number, limit, descending=False, has_cursor=bool(after_id),
+    )
     rows = list(session.execute(query.where(OperationTask.id > after_id).order_by(OperationTask.id).limit(limit + 1)))
     page = rows[:limit]
     ids = {row[0].id for row in page}
+    set_ids = {row[0].process_set_id for row in page if row[0].process_set_id is not None}
+    process_sets = _task_process_sets(session, set_ids, scope)
     metrics, flows = task_metrics(session, ids), task_flow_quantities(session, ids)
+    routed_nodes = processing_node_scopes(session, scope) if page else {}
+    inputs = stamp_input_totals(session, {row[0].id for row in page if row[0].department_code == "stamp"})
     return {"data": [{
         **task_snapshot(task), "plan_type": task.plan_type, "plan_id": task.plan_id,
         "plan_no": number, "order_no": order, "product_code": task.product_code,
         "product_name": product_name, "item_name": item_name, "version": task.version, "edition": task.edition,
         "route_id": task.route_id, "status": state, "plan_revision": revision, "frozen": frozen,
+        "supports_process_set": task.operation_node_code in routed_nodes,
+        "process_set": process_sets.get(task.process_set_id),
+        "stamp_input_quantity": inputs.get(task.id),
         "metrics": metrics[task.id], "material_flows": flows.get(task.id, []),
     } for task, product_name, item_name, number, order, state, revision, frozen in page],
-        "next_after_id": page[-1][0].id if len(rows) > limit else None}
+        "total": total, "next_after_id": page[-1][0].id if len(rows) > limit else None}

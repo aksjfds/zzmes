@@ -24,10 +24,11 @@ from schemas.rebuilt_plans import (
     PlanStateChange,
     PlanStatus,
     PreparationOptionsEnvelope,
-    ProcessingRouteChoice,
-    ProcessingRoutesEnvelope,
+    ProcessSetChoice,
+    ProcessSetsEnvelope,
     ProductionPlanCreate,
     ProductionPlanUpdate,
+    ProductScheduleChange,
     ScheduleChange,
     ScheduleEnvelope,
     StockingPlanCreate,
@@ -49,7 +50,7 @@ STATE_PERMISSIONS = {
 def _actor(user):
     return OperationActor(
         actor_id=user["id"], actor_role=user["role"], scope=production_scope(user),
-        permissions=frozenset(user["permissions"]), position=user["position"], worker_code=user["worker_code"],
+        permissions=frozenset(user["permissions"]), position=user["position"],
     )
 
 
@@ -91,12 +92,12 @@ def _state_change(kind, plan_no, payload, user, request_id):
 @rebuilt_router.get("/production-plans", response_model=PlanListEnvelope)
 def list_production_plans(
     *, _user: PlannerReader, before_no: str | None = Query(None, min_length=1, max_length=200),
-    limit: int = Query(50, ge=1, le=200),
+    page_number: int | None = Query(None, ge=1, le=100_000_000), limit: int = Query(50, ge=1, le=200),
     order_no: str | None = Query(None, min_length=1, max_length=200), state: PlanStatus | None = None,
     keyword: str = Query("", max_length=200),
 ):
     return plans.list_plans(
-        "production", order_no=order_no, status=state, keyword=keyword.strip(), before_no=before_no, limit=limit,
+        "production", order_no=order_no, status=state, keyword=keyword.strip(), before_no=before_no, page_number=page_number, limit=limit,
     )
 
 
@@ -139,10 +140,10 @@ def freeze_plan_item(
 @rebuilt_router.get("/stocking-plans", response_model=PlanListEnvelope)
 def list_stocking_plans(
     *, _user: PlannerReader, before_no: str | None = Query(None, min_length=1, max_length=200),
-    limit: int = Query(50, ge=1, le=200),
+    page_number: int | None = Query(None, ge=1, le=100_000_000), limit: int = Query(50, ge=1, le=200),
     state: PlanStatus | None = None, keyword: str = Query("", max_length=200),
 ):
-    return plans.list_plans("stocking", status=state, keyword=keyword.strip(), before_no=before_no, limit=limit)
+    return plans.list_plans("stocking", status=state, keyword=keyword.strip(), before_no=before_no, page_number=page_number, limit=limit)
 
 
 @rebuilt_router.post("/stocking-plans", response_model=PlanEnvelope, status_code=status.HTTP_201_CREATED)
@@ -186,13 +187,13 @@ def list_operation_tasks(
     department_code: str | None = Query(None, min_length=1, max_length=50),
     order_no: str | None = Query(None, min_length=1, max_length=200), keyword: str = Query("", max_length=200),
     due_from: date | None = None, due_to: date | None = None, state: PlanStatus | None = None,
-    after_id: int = Query(0, ge=0, le=9_223_372_036_854_775_807), limit: int = Query(50, ge=1, le=200),
+    after_id: int = Query(0, ge=0, le=9_223_372_036_854_775_807), page_number: int | None = Query(None, ge=1, le=100_000_000), limit: int = Query(50, ge=1, le=200),
 ):
     return tasks.list_tasks(
         kind=kind, plan_no=plan_no, item_id=item_id, operation_node_code=operation_node_code,
         order_no=order_no, keyword=keyword.strip(),
         due_from=due_from, due_to=due_to, status=state,
-        scope=_task_scope(user, department_code), after_id=after_id, limit=limit,
+        scope=_task_scope(user, department_code), after_id=after_id, page_number=page_number, limit=limit,
     )
 
 
@@ -202,23 +203,29 @@ def schedule_context(task_id: RowId, *, _user: ScheduleReader):
     return tasks.schedule_context(task_id)
 
 
+@rebuilt_router.put("/operation-tasks/product-schedule", response_model=ScheduleEnvelope)
+def schedule_product(task_id: RowId, payload: ProductScheduleChange, *, user: CsrfUser, request_id: OperationKey):
+    p.require_grant(user["permissions"], p.PLAN_SCHEDULE)
+    return tasks.schedule_product(task_id, payload, request_id=request_id, actor=_management_actor(user))
+
+
 @rebuilt_router.put("/operation-tasks/schedule", response_model=ScheduleEnvelope)
 def schedule_task(task_id: RowId, payload: ScheduleChange, *, user: CsrfUser, request_id: OperationKey):
     p.require_grant(user["permissions"], p.PLAN_SCHEDULE)
     return tasks.schedule(task_id, payload, request_id=request_id, actor=_management_actor(user))
 
 
-@rebuilt_router.get("/operation-tasks/processing-routes", response_model=ProcessingRoutesEnvelope)
-def list_processing_routes(task_id: RowId, *, user: CurrentUser):
+@rebuilt_router.get("/operation-tasks/process-sets", response_model=ProcessSetsEnvelope)
+def list_process_sets(task_id: RowId, *, user: CurrentUser):
     scope = production_scope(user)
     p.require_grant(user["permissions"], p.GRIND_ASSIGN if scope is not None else p.PLAN_SCHEDULE)
-    return tasks.processing_route_options(task_id, scope=scope)
+    return tasks.process_set_options(task_id, scope=scope)
 
 
-@rebuilt_router.put("/operation-tasks/processing-routes", response_model=ScheduleEnvelope)
-def select_processing_route(task_id: RowId, payload: ProcessingRouteChoice, *, user: CsrfUser, request_id: OperationKey):
+@rebuilt_router.put("/operation-tasks/process-sets", response_model=ScheduleEnvelope)
+def select_process_set(task_id: RowId, payload: ProcessSetChoice, *, user: CsrfUser, request_id: OperationKey):
     p.require_grant(user["permissions"], p.GRIND_ASSIGN)
     scope = production_scope(user)
     if scope is None:
-        raise DomainViolation("permission_denied", "只有负责工序的部门可以选择内部路线", status_code=403)
-    return tasks.select_processing_route(task_id, payload, request_id=request_id, actor=_actor(user))
+        raise DomainViolation("permission_denied", "只有负责工序的部门可以选择工艺集合", status_code=403)
+    return tasks.select_process_set(task_id, payload, request_id=request_id, actor=_actor(user))

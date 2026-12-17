@@ -1,6 +1,5 @@
+import { showActionError } from '@/shared/feedback/actionMessage'
 import type { Router } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { getApiErrorDetail } from '@/api/request'
 import { useAuthStore } from '@/stores/auth'
 import { getDefaultDashboardPath } from './defaultRoute'
 
@@ -12,7 +11,7 @@ export function setupRouterGuard(router: Router) {
       try {
         await authStore.refreshUser()
       } catch (error) {
-        ElMessage.error(getApiErrorDetail(error)?.message || '登录状态校验失败')
+        showActionError(error, '登录校验失败')
         return false
       }
     }

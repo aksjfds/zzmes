@@ -64,7 +64,11 @@ class Worker(Base):
     __tablename__ = "worker"
     __table_args__ = (
         CheckConstraint("btrim(code) <> ''", name="ck_worker_btrim_1"),
-        ForeignKeyConstraint(["workshop_code"], ["workshop.code"], name="fk_worker_workshop_code"),
+        ForeignKeyConstraint(["workshop_code", "department_code"], ["workshop.code", "workshop.department_code"],
+                             name="fk_worker_workshop_department"),
+        Index("idx_worker_department_code_code", "department_code", "code"),
+        ForeignKeyConstraint(["department_code"], ["department.code"], name="fk_worker_department_code"),
+        CheckConstraint("(department_code = 'outsource') = (workshop_code IS NULL)", name="ck_worker_placement"),
         UniqueConstraint("code", "workshop_code", name="uq_worker_code_workshop_code"),
         CheckConstraint("pay_type IN ('piece', 'time')", name="ck_worker_pay_type_4"),
         Index("idx_worker_workshop_code_code", "workshop_code", "code"),
@@ -72,7 +76,8 @@ class Worker(Base):
 
     code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
-    workshop_code: Mapped[str] = mapped_column(Text, nullable=False)
+    department_code: Mapped[str] = mapped_column(Text, nullable=False)
+    workshop_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     pay_type: Mapped[str] = mapped_column(Text, nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("TRUE"))
 
@@ -86,6 +91,8 @@ class Process(Base):
             ["workshop.code","workshop.department_code"],
             name="fk_process_workshop_code_department_code",
         ),
+        ForeignKeyConstraint(["department_code"], ["department.code"], name="fk_process_department_code"),
+        CheckConstraint("(department_code = 'outsource') = (workshop_code IS NULL)", name="ck_process_placement"),
         UniqueConstraint("code", "workshop_code", name="uq_process_code_workshop_code"),
         Index("idx_process_workshop_code_code", "workshop_code", "code"),
         Index("idx_process_department_code_code", "department_code", "code"),
@@ -94,5 +101,5 @@ class Process(Base):
     code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
     department_code: Mapped[str] = mapped_column(Text, nullable=False)
-    workshop_code: Mapped[str] = mapped_column(Text, nullable=False)
+    workshop_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("TRUE"))

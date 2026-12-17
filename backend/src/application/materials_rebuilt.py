@@ -1,6 +1,8 @@
 """Coordinate route, parent-state and document locks before material commands."""
 
 from modules.errors import DomainError
+from modules.identity.read_api import usernames_by_ids
+from modules.sales.rebuilt_customer_api import customer_names_by_codes
 from modules.planning import execution_api
 from modules.planning import material_api as api
 from modules.planning.task_state_api import discover_task_references
@@ -32,23 +34,30 @@ def create_outbound(payload, *, request_id, actor):
         if api.discover_material(session, request_no=payload.request_no) != before:
             raise DomainError("material_request_changed", "申请目标已变化，请重试", status_code=409)
         return api.create_outbound_handoff(session, journal, actor, payload, MaterialPolicy(session).request)
-    return execute_operation(request_id, actor, "material_handoff_requisition_create", payload, MaterialOperationEnvelope, perform)
+    return execute_operation(request_id, actor, "material_move_requisition_create", payload, MaterialOperationEnvelope, perform)
 
 
 def _result_command(payload, request_id, actor, *, internal):
     def perform(session, journal):
-        before = execution_api.discover_execution(session, result_no=payload.result_no)
-        ids = set(before.task_ids)
+        numbers = [payload.result_no] if internal else [payload.result_no, *payload.additional_result_nos]
+
+        def discover():
+            return tuple(execution_api.discover_execution(session, result_no=no) for no in numbers)
+
+        before = discover()
+        ids = {task_id for binding in before for task_id in binding.task_ids}
+        documents = tuple(doc for binding in before for doc in binding.documents)
         if internal:
             ids.add(payload.target_task_id)
-        _lock(session, ids, documents=before.documents, cleanup=not internal)
-        if execution_api.discover_execution(session, result_no=payload.result_no) != before:
+        _lock(session, ids, documents=documents, cleanup=not internal)
+        if discover() != before:
             raise DomainError("material_result_changed", "本次检验关联已变化，请重试", status_code=409)
         policy = MaterialPolicy(session)
         if internal:
-            return api.create_internal_handoff(session, journal, actor, before, payload, policy.transfer)
-        return api.create_inbound_handoff(session, journal, actor, before, payload, policy.inbound)
-    return execute_operation(request_id, actor, "material_handoff_internal_create" if internal else "material_handoff_inbound_create",
+            return api.create_internal_handoff(session, journal, actor, before[0], payload, policy.transfer)
+        return api.create_inbound_handoff(session, journal, actor, before[0], payload, policy.inbound,
+                                          additional_bindings=before[1:])
+    return execute_operation(request_id, actor, "material_move_internal_create" if internal else "material_move_inbound_create",
                              payload, MaterialOperationEnvelope, perform)
 
 
@@ -60,24 +69,33 @@ def create_internal(payload, *, request_id, actor):
     return _result_command(payload, request_id, actor, internal=True)
 
 
-def act_handoff(handoff_no, payload, *, request_id, actor):
+def act_document(document_no, payload, *, request_id, actor):
     def perform(session, journal):
-        before = api.discover_material(session, handoff_no=handoff_no)
-        cleanup = payload.action == "receive" or before.handoff_type in {"warehouse_in", "scrap_in"}
-        completed = payload.action == "issue" and before.handoff_type in {"requisition", "operation_transfer"}
-        _lock(session, before.task_ids, documents=before.documents, cleanup=cleanup, completed=completed)
-        if api.discover_material(session, handoff_no=handoff_no) != before:
-            raise DomainError("material_handoff_changed", "交接关联已变化，请重试", status_code=409)
-        command = api.issue_handoff if payload.action == "issue" else api.receive_handoff
-        return command(session, journal, actor, handoff_no)
-    return execute_operation(request_id, actor, f"material_handoff_{payload.action}", payload,
-                             MaterialOperationEnvelope, perform, handoff_no=handoff_no)
+        if payload.action == "send":
+            task_ids = api.send_task_ids(session, actor, document_no)
+            if task_ids:
+                _lock(session, task_ids, completed=True)
+            return api.send_document(session, journal, actor, document_no)
+        if payload.action == "cancel":
+            return api.cancel_document(session, journal, actor, document_no, payload.reason or "取消单据")
+        before = api.discover_material(session, move_no=document_no)
+        ordinary = before.move_type in {"requisition", "operation_transfer"}
+        _lock(session, before.task_ids, documents=before.documents, cleanup=not ordinary, completed=ordinary)
+        if api.discover_material(session, move_no=document_no) != before:
+            raise DomainError("document_changed", "单据已变化，请重试", status_code=409)
+        return api.receive_handoff(session, journal, actor, document_no, payload)
+    action = {"send": "document_send", "cancel": "document_cancel", "confirm": "material_move_receive"}[payload.action]
+    return execute_operation(request_id, actor, action, payload, MaterialOperationEnvelope, perform, document_no=document_no)
 
 
-def _read(perform):
-    with SessionLocal() as session:
+def _read(perform, *, history=False):
+    with SessionLocal(info={"ledger_history": history}) as session:
         session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         return perform(session)
+
+
+def quality_materials(actor, **filters):
+    return _read(lambda session: api.list_quality_materials(session, actor, **filters))
 
 
 def list_bins(actor):
@@ -103,6 +121,10 @@ def source_options(balance_id, *, actor, task_id=None, **filters):
     return _read(read)
 
 
+def request_tasks(actor, **filters):
+    return _read(lambda session: api.list_request_tasks(session, actor, **filters))
+
+
 def list_requests(actor, **filters):
     return _read(lambda session: api.list_requests(session, actor, **filters))
 
@@ -111,12 +133,30 @@ def get_request(number, *, actor):
     return _read(lambda session: api.read_request(session, actor, number))
 
 
-def list_handoffs(actor, **filters):
-    return _read(lambda session: api.list_handoffs(session, actor, **filters))
+def _document_actors(session, result):
+    rows = result["data"] if isinstance(result["data"], list) else [result["data"]]
+    sales = [row for row in rows if row["document_type"] == "sales_shipment"]
+    if sales:
+        customers = customer_names_by_codes(session, {row["customer_code"] for row in sales})
+        for row in sales:
+            row["customer_name"] = customers[row["customer_code"]]
+        rows = [row for row in rows if row["document_type"] != "sales_shipment"]
+    ids = {row[key] for row in rows for key in ("issuer_id", "receiver_id") if row[key] is not None}
+    names = usernames_by_ids(session, ids)
+    for row in rows:
+        row["issuer_name"] = names.get(row.pop("issuer_id"))
+        row["receiver_name"] = names.get(row.pop("receiver_id"))
+    return result
 
 
-def get_handoff(number, *, actor):
-    return _read(lambda session: api.read_handoff(session, actor, number))
+def list_material_documents(actor, **filters):
+    return _read(lambda session: _document_actors(session, api.list_material_documents(session, actor, **filters)),
+                 history=True)
+
+
+def get_material_document(number, *, actor):
+    return _read(lambda session: _document_actors(session, api.read_material_document(session, actor, number)),
+                 history=True)
 
 
 def result_destinations(number, kind, *, actor):

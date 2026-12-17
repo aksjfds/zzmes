@@ -8,7 +8,7 @@ from sqlalchemy import and_, literal, select
 
 from modules.engineering.rebuilt_planning_api import material_labels_projection
 from modules.errors import DomainError
-from modules.identity.read_api import require_bound_inspector
+from modules.planning.rebuilt_shipment_queries import shipment_line_query
 from modules.organization.planning_catalog import staff_labels_projection
 from modules.planning.persistence_rebuilt_execution import (
     Assignment,
@@ -16,6 +16,7 @@ from modules.planning.persistence_rebuilt_execution import (
     Inspection,
     InspectionResult,
     InspectionResultOutput,
+    InspectionSource,
     OperationTask,
     ProcessingRecord,
     QualityAssignment,
@@ -24,8 +25,8 @@ from modules.planning.persistence_rebuilt_execution import (
     RepairSource,
 )
 from modules.planning.persistence_rebuilt_inventory import (
-    MaterialHandoff,
-    MaterialHandoffLine,
+    MaterialMove,
+    MaterialMoveLine,
     MaterialRequest,
     MaterialRequestItem,
     SalesShipment,
@@ -50,14 +51,15 @@ from modules.planning.rebuilt_record_scope import record_visibility
 _MODELS = {
     "assignment": Assignment, "repair": Repair, "processing_record": ProcessingRecord, "inspection": Inspection,
     "quality_assignment": QualityAssignment, "inspection_result": InspectionResult,
-    "material_handoff": MaterialHandoff, "material_request": MaterialRequest, "sales_shipment": SalesShipment,
+    "material_move": MaterialMove, "material_request": MaterialRequest, "sales_shipment": SalesShipment,
     "production_plan": ProductionPlan, "stocking_plan": StockingPlan,
 }
 _CHILDREN = {
     "assignment": ((AssignmentItem, "assignment_no", "inputs"),),
     "repair": ((RepairSource, "repair_no", "main_materials"), (RepairItem, "repair_no", "extra_items")),
+    "inspection": ((InspectionSource, "inspection_no", "sources"),),
     "inspection_result": ((InspectionResultOutput, "inspection_result_no", "outputs"),),
-    "material_handoff": ((MaterialHandoffLine, "handoff_no", "lines"),),
+    "material_move": ((MaterialMoveLine, "move_no", "lines"),),
     "material_request": ((MaterialRequestItem, "request_no", "items"),),
     "sales_shipment": ((SalesShipmentLine, "shipment_no", "lines"),),
     "production_plan": ((ProductionPlanItem, "plan_no", "items"),),
@@ -123,11 +125,29 @@ def _context(session, kind, number, header, children):
     return context
 
 
+def _document_lines(child, reference, number):
+    order = child.source_ledger_line_id if child is InspectionSource else child.id
+    query = select(*child.__table__.c).where(getattr(child, reference) == number).order_by(order)
+    if child is MaterialRequestItem:
+        query = query.join(StockInWarehouse, StockInWarehouse.id == child.stock_in_warehouse_id)
+        query = query.add_columns(StockInWarehouse.warehouse_code)
+        stock_id = StockInWarehouse.stock_id
+    elif child is InspectionSource:
+        query = query.join(StockInOperation, StockInOperation.id == child.stock_in_operation_id)
+        stock_id = StockInOperation.stock_id
+    elif child in (AssignmentItem, RepairSource):
+        query = query.join(StockInOperation, StockInOperation.id == child.source_stock_in_operation_id)
+        stock_id = StockInOperation.stock_id
+    elif child in (MaterialMoveLine, RepairItem):
+        stock_id = child.stock_id
+    else:
+        return query
+    return query.join(Stock, Stock.id == stock_id).add_columns(Stock.item_code)
+
+
 def read_business_document(session, actor, kind, number, *, print_requested=False):
     if kind not in _MODELS:
         raise DomainError("document_kind_invalid", "单据类型无效", status_code=422)
-    if actor.position == "worker":
-        require_bound_inspector(session, actor.actor_id, actor.worker_code)
     if print_requested:
         p.require_grant(actor.permissions, p.DOCUMENT_PRINT)
     else:
@@ -143,7 +163,11 @@ def read_business_document(session, actor, kind, number, *, print_requested=Fals
         raise DomainError("business_document_missing", "单据不存在或无权查看", status_code=404)
     children = {}
     for child, reference, label in _CHILDREN.get(kind, ()):
-        query = select(*child.__table__.c).where(getattr(child, reference) == number).order_by(child.id)
+        if child is SalesShipmentLine:
+            query = shipment_line_query([row["order_no"]]).where(SalesShipmentLine.shipment_no == number)
+            query = query.join(Stock, Stock.id == StockInWarehouse.stock_id).add_columns(Stock.item_code)
+        else:
+            query = _document_lines(child, reference, number)
         children[label] = [{key: _wire(value) for key, value in item.items()}
                            for item in session.execute(query).mappings()]
     numbers = {value for key, value in row.items() if key.endswith("_ledger_no") and value is not None}

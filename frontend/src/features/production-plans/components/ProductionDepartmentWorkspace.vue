@@ -1,116 +1,86 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { queryProductionDepartments, type ProductionDepartment } from '@/features/production-departments'
-import { getApiErrorDetail } from '@/api/request'
-import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
-import PageHeader from '@/shared/layout/PageHeader.vue'
-import DepartmentWorkOrdersPanel from './DepartmentWorkOrdersPanel.vue'
-import DepartmentLedgerPanel from './DepartmentLedgerPanel.vue'
-import HandoffTicketsPanel from './HandoffTicketsPanel.vue'
-import DepartmentMaterialsPanel from './DepartmentMaterialsPanel.vue'
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import DepartmentTodoPanel from './DepartmentTodoPanel.vue'
-import DepartmentStockPanel from './DepartmentStockPanel.vue'
-import type { queryDepartmentWorkOrders } from '../api/plans'
+import { HANDOFF_LIST_PERMISSIONS } from '@/permission/constants'
+import { departmentNames as names } from '@/features/production-departments'
+import PageHeader from '@/shared/layout/PageHeader.vue'
+import TasksPanel from '../execution/TasksPanel.vue'
+import QualityPanel from '../execution/QualityPanel.vue'
+import DispatchPanel from '../execution/DispatchPanel.vue'
+import PlanProgressBoard from './PlanProgressBoard.vue'
+import ProductionBoard from './ProductionBoard.vue'
+import MaterialRequestsPanel from './MaterialRequestsPanel.vue'
+import MaterialDocumentsPanel from './MaterialDocumentsPanel.vue'
+import QualityMaterialsCard from './QualityMaterialsCard.vue'
+import DepartmentMaterialsPanel from './DepartmentMaterialsPanel.vue'
+import DepartmentLedgerPanel from './DepartmentLedgerPanel.vue'
+import ProductionReportDialog from './ProductionReportDialog.vue'
 
-const props = defineProps<{
-  code: string
-  queryOrders: typeof queryDepartmentWorkOrders
-  pageTitle?: string
-  standalone?: boolean
-  separateHandoffs?: boolean
-}>()
+const props = defineProps<{ code: string }>()
 const auth = useAuthStore()
-const stock = ref<InstanceType<typeof DepartmentStockPanel>>()
-const department = ref<ProductionDepartment>()
-const orders = ref<InstanceType<typeof DepartmentWorkOrdersPanel>>()
-const handoffs = ref<InstanceType<typeof HandoffTicketsPanel>>()
-const materials = ref<InstanceType<typeof DepartmentMaterialsPanel>>()
-const splitMaterials = computed(() => !['stamp', 'purchase'].includes(props.code))
-const separate = computed(() => splitMaterials.value || props.separateHandoffs)
-const loading = ref(false)
-const error = ref('')
-const tabPermissions: Record<string, string | string[]> = {
-  orders: "department:work-order:view",
-  handoffs: ["handoff:view","handoff:history"],
-  materials: "material:view",
-  todos: ["todo:view","material-request:view"],
-  stock: "stock:view",
-  ledger: "ledger:view",
+const route = useRoute()
+const router = useRouter()
+const tab = ref('')
+const includeSales = computed(() => props.code === 'warehouse' && auth.hasPermission('warehouse:sales-confirm'))
+const canViewQuality = computed(() => props.code === 'qc'
+  && auth.hasPermission(['qc:history', 'qc:receive', 'qc:assign', 'qc:inspect', 'qc:reinspect']))
+const canReadQcTransfers = computed(() => Boolean(props.code) && auth.user?.role === 'production'
+  && auth.hasPermission([
+    'handoff:view', 'qc:receive', 'grinding:assignment-issue', 'repair:return', 'transfer:confirm', 'repair:receive', 'qc:history', 'qc:good-issue', 'qc:repair-original',
+  ]))
+const tabs = computed(() => [
+  { name: 'progress', label: '生产计划', show: !props.code && auth.hasPermission('plan:progress') },
+  { name: 'stocking', label: '备料计划', show: !props.code && auth.hasPermission('plan:progress') },
+  { name: 'orders', label: '订单汇总', show: !props.code && auth.hasPermission('plan:progress') },
+  { name: 'schedule', label: props.code ? '工序任务' : '任务与排产',
+    show: props.code ? props.code !== 'warehouse' && auth.hasPermission('department:work-order:view')
+      : auth.hasPermission(['plan:view', 'plan:progress']) },
+  { name: 'dispatch', label: '派工', show: canViewQuality.value || Boolean(props.code) && !['qc', 'warehouse'].includes(props.code)
+    && auth.user?.role === 'production' && auth.hasPermission('grinding:assign') },
+  { name: 'materials', label: props.code === 'warehouse' ? '库存' : ['qc', 'machining'].includes(props.code) ? '物料' : '物料与库存',
+    show: props.code === 'qc' ? auth.hasPermission(['material:view', 'qc:good-issue', 'qc:scrap-issue'])
+      : props.code === 'warehouse' ? auth.hasPermission('stock:view')
+        : auth.hasPermission(['material:view', 'stock:view', 'handoff:view']) },
+  { name: 'requests', label: props.code === 'warehouse' ? '领料处理' : '领料申请',
+    show: !['qc', 'stamp'].includes(props.code)
+      && auth.hasPermission(['material-request:view', 'material-request:ticket']) },
+  { name: 'handoffs', label: '物料交接', show: includeSales.value || canReadQcTransfers.value
+    || auth.hasPermission(HANDOFF_LIST_PERMISSIONS) },
+  { name: 'ledger', label: '操作流水', show: auth.hasPermission('ledger:view') },
+  { name: 'reports', label: '计划报表', show: auth.hasPermission('plan:report-export') },
+].filter(item => item.show))
+watch([tabs, () => route.query.view, () => route.query.kind], () => {
+  const view = route.query.view === 'progress' && route.query.kind === 'stocking' ? 'stocking' : route.query.view
+  tab.value = tabs.value.find(item => item.name === view)?.name ?? tabs.value[0]?.name ?? ''
+}, { immediate: true })
+function change(name: string | number) {
+  if (name === route.query.view && !(name === 'progress' && route.query.kind === 'stocking')) return
+  void router.replace({ query: { ...route.query, view: String(name), kind: undefined, plan_no: undefined,
+    planItemId: undefined, order_no: undefined, schedule: undefined } })
 }
-function canView(name: string) {
-  const required = tabPermissions[name]
-  return !!required && auth.hasPermission(required)
-}
-const tab = ref(Object.keys(tabPermissions).find(name => canView(name) && (name !== 'materials' || splitMaterials.value) && (name !== 'handoffs' || separate.value)) ?? '')
-const title = computed(() => props.pageTitle || (department.value ? department.value.name + '工作台' : '部门工作台'))
-let active = true
-let revision = 0
-
-async function load() {
-  const current = ++revision
-  loading.value = true
-  error.value = ''
-  try {
-    const result = await queryProductionDepartments()
-    if (active && current === revision) department.value = result.find(item => item.code === props.code)
-  } catch (cause) {
-    if (active && current === revision) error.value = getApiErrorDetail(cause)?.message || '部门加载失败'
-  } finally {
-    if (active && current === revision) loading.value = false
-  }
-}
-function refreshOrders() { void orders.value?.refresh() }
-function navigateTodo(name: string) { if (canView(name)) tab.value = name }
-function refreshSelectedTab(name: string | number) {
-  if (name === 'stock') void stock.value?.refresh()
-  if (name === 'handoffs') void handoffs.value?.refresh()
-  else if (name === 'materials') void materials.value?.refresh()
-  else if (name === 'orders') void orders.value?.refresh()
-}
-watch(tab, refreshSelectedTab)
-onMounted(load)
-onBeforeUnmount(() => { active = false; revision += 1 })
 </script>
-
 <template>
-  <main class="department-page">
-    <PageHeader section-name="生产执行" :page-title="title" />
-    <LoadErrorAlert :message="error" :loading="loading" @retry="load" />
-    <ElAlert v-if="!department && !loading && !error" type="error" title="生产部门不存在" :closable="false" show-icon />
-    <template v-if="department">
-      <slot v-if="standalone" />
-      <section v-else class="department-execution" v-loading="loading">
-        <ElTabs v-model="tab" class="workspace-tabs">
-          <ElTabPane v-if="canView('orders')" :label="separate ? '生产安排' : '工序任务与交接'" name="orders" lazy>
-            <DepartmentWorkOrdersPanel ref="orders" :department-code="code"
-              :requires-inspection="department.requires_inspection" :query-orders="queryOrders" :hide-handoffs="separate" :readonly-operations="splitMaterials" />
-          </ElTabPane>
-          <ElTabPane v-if="separate && canView('handoffs')" label="物料交接" name="handoffs" lazy>
-            <HandoffTicketsPanel ref="handoffs" :department-code="code" />
-            <slot name="handoffs" :refresh-orders="refreshOrders" />
-          </ElTabPane>
-          <ElTabPane v-if="splitMaterials && canView('materials')" label="在部物料" name="materials" lazy>
-            <DepartmentMaterialsPanel ref="materials" :department-code="code" />
-          </ElTabPane>
-          <ElTabPane v-if="canView('todos')" label="待办处理" name="todos" lazy>
-            <DepartmentTodoPanel :visible="tab === 'todos'" @navigate="navigateTodo" />
-          </ElTabPane>
-          <ElTabPane v-if="canView('stock')" label="库存" name="stock" lazy><DepartmentStockPanel ref="stock" /></ElTabPane>
-          <slot name="tabs" :tab="tab" :refresh-orders="refreshOrders" />
-          <ElTabPane v-if="canView('ledger')" label="部门流水" name="ledger" lazy :disabled="loading || !!error">
-            <DepartmentLedgerPanel :department-code="code" :active="tab === 'ledger'" />
-          </ElTabPane>
-        </ElTabs>
-      </section>
-    </template>
+  <main class="workspace">
+    <PageHeader :section-name="code ? names[code] ?? code : '生产协同'" :page-title="code ? '工作台' : '生产进度'" />
+    <ElTabs v-model="tab" class="workspace-tabs" @tab-change="change">
+      <ElTabPane v-for="item in tabs" :key="item.name" :name="item.name" :label="item.label" />
+    </ElTabs>
+    <PlanProgressBoard v-if="tab === 'progress'" />
+    <TasksPanel v-else-if="tab === 'schedule'" :department-code="code" />
+    <QualityPanel v-else-if="tab === 'dispatch' && canViewQuality" />
+    <DispatchPanel v-else-if="tab === 'dispatch'" :key="code" />
+    <ProductionBoard v-else-if="tab === 'stocking' || tab === 'orders'" :key="tab" :view="tab" />
+    <QualityMaterialsCard v-else-if="tab === 'materials' && code === 'qc'" />
+    <DepartmentMaterialsPanel v-else-if="tab === 'materials'" :key="code" :department-code="code" />
+    <MaterialRequestsPanel v-else-if="tab === 'requests'" :key="code" :processing="code === 'warehouse'" />
+    <MaterialDocumentsPanel v-else-if="tab === 'handoffs'" :key="code" :include-qc="canReadQcTransfers" :include-sales="includeSales" />
+    <DepartmentLedgerPanel v-else-if="tab === 'ledger'" />
+    <ProductionReportDialog v-else-if="tab === 'reports'" />
+    <ElEmpty v-else description="暂无工作台权限" />
   </main>
 </template>
-
 <style scoped>
-.department-page { min-width: 0; max-width: 100%; padding: 32px; box-sizing: border-box; }
-.workspace-tabs :deep(.el-tabs__item) { height: 56px; }
-.department-execution :deep(.el-tabs__header) { padding: 0 16px; border: 1px solid var(--erp-border); border-radius: 12px; background: var(--erp-surface); }
-.department-execution :deep(.el-tabs__nav-wrap::after) { display: none; }
-@media (max-width: 760px) { .department-page { padding: 24px 16px; } }
+.workspace { min-width: 0; max-width: 100%; padding: 32px; box-sizing: border-box; }
+@media (max-width: 760px) { .workspace { padding: 24px 16px; } }
 </style>

@@ -1,4 +1,4 @@
-"""Production step, whole-execution and quality-progress rules without persistence."""
+"""Process set, whole-execution and quality-progress rules without persistence."""
 
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -9,53 +9,22 @@ from domain.material_posting import MAX_QUANTITY, require_quantity
 
 
 @dataclass(frozen=True, slots=True)
-class ExecutionStep:
-    step_no: int
-    process_code: str
-    department_code: str
-    workshop_code: str
-
-
-@dataclass(frozen=True, slots=True)
 class InspectionTarget:
     qc_task_id: int
-    qc_step_no: int | None
+    inspection_type: str
     qc_node_code: str
     workshop_code: str
 
 
-def require_actual_route(steps, department_code):
-    if [step.step_no for step in steps] != list(range(1, len(steps) + 1)):
-        raise DomainError("execution_route_steps_invalid", "内部路线实际步骤不连续")
-    previous_inspection = True
-    for step in steps:
-        inspection = step.department_code == "qc"
-        if (inspection and previous_inspection) or (not inspection and step.department_code != department_code):
-            raise DomainError("execution_route_scope_invalid", "内部路线实际工艺归属或QC顺序已变化")
-        previous_inspection = inspection
+def require_member(members, process_code, completed=()):
+    if members and process_code not in members:
+        raise DomainError("assignment_process_invalid", "请选择集合内的加工工艺")
+    if process_code in completed or (not members and completed):
+        raise DomainError("assignment_process_completed", "该份物料已完成加工，请勿重复派工", status_code=409)
 
 
-def require_processing_step(steps, step_no, process_code):
-    if not steps:
-        if step_no is not None:
-            raise DomainError("assignment_step_invalid", "未选内部路线时步骤号必须为空")
-        return
-    step = next((row for row in steps if row.step_no == step_no), None)
-    if step is None or step.process_code != process_code or step.department_code == "qc":
-        raise DomainError("assignment_step_invalid", "请选择内部路线中的实际加工步骤")
-
-
-def require_prior_processes(steps, step_no, completed):
-    required = {(step.step_no, step.process_code) for step in steps
-                if step.step_no < step_no and step.department_code != "qc"} if step_no is not None else set()
-    if not required <= set(completed):
-        raise DomainError("assignment_progress_incomplete", "该份物料尚未完成前置工艺", status_code=409)
-    if step_no is not None and any(number == step_no for number, _ in completed):
-        raise DomainError("assignment_process_completed", "该份物料已合格完成本步骤，请按返修流程办理", status_code=409)
-
-
-def next_step(steps, step_no):
-    return next((step for step in steps if step.step_no == step_no + 1), None) if step_no is not None else None
+def processing_complete(members, completed):
+    return bool(completed) and set(members) <= set(completed)
 
 
 def require_work_hours(pay_type, hours):
@@ -103,20 +72,20 @@ def allocate_results(sources, counts, selections):
     return result
 
 
-def passed_progress(spec, *, task_id, node_code, process_code, step_no, steps, independent_qc=False,
+def passed_progress(spec, *, task_id, node_code, process_code, members, independent_qc=False,
                     qc_node_code=None, requires_main_qc=False):
     processes = set(spec.completed_processes)
-    processes.add((step_no, process_code))
-    required = {(step.step_no, step.process_code) for step in steps if step.department_code != "qc"}
-    complete = not required or required <= processes
+    if not independent_qc:
+        processes.add(process_code)
+    complete = processing_complete(members, processes)
     operations = set(spec.completed_operations)
     if node_code is not None and (independent_qc or (complete and not requires_main_qc)):
         operations.add(node_code)
     if independent_qc and qc_node_code is not None:
         operations.add(qc_node_code)
-    return replace(spec, process_task_id=None if independent_qc else task_id,
+    return replace(spec, process_task_id=task_id,
                    completed_operations=tuple(sorted(operations)),
-                   completed_processes=() if independent_qc else tuple(sorted(processes, key=lambda x: (x[0] or 0, x[1]))))
+                   completed_processes=tuple(sorted(processes)))
 
 
 def expected_inputs(quantity, item_code, components):

@@ -29,9 +29,10 @@ class MaterialLine:
 
 @dataclass(frozen=True, slots=True)
 class ReservationCreate:
-    handoff_line_id: int
+    move_line_id: int | None
     source: SourceRef
     quantity: int
+    inspection_no: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +41,7 @@ class PostingBatch:
     reservations: tuple[ReservationCreate, ...] = ()
     release_reservation_ids: tuple[int, ...] = ()
     deliveries: tuple[tuple[int, int], ...] = ()
+    receipt_losses: tuple[tuple[int, int], ...] = ()
 
 
 def require_quantity(value, *, signed=False, zero=False):
@@ -93,11 +95,14 @@ def validate_batch(batch: PostingBatch):
     for reservation in batch.reservations:
         validate_source(reservation.source)
         require_quantity(reservation.quantity)
-        require_identifier(reservation.handoff_line_id)
+        if (reservation.move_line_id is None) == (reservation.inspection_no is None):
+            raise DomainError("reservation_owner_invalid", "预占必须且只能关联一种单据")
+        if reservation.move_line_id is not None:
+            require_identifier(reservation.move_line_id)
         local = reservation.source.local_line_no
         if local is not None and (local > len(batch.materials) or batch.materials[local - 1].quantity_delta <= 0):
             raise DomainError("posting_reservation_source_invalid", "预占必须保护真实正向来源")
-    reservation_keys = [(item.handoff_line_id, item.source) for item in batch.reservations]
+    reservation_keys = [(item.move_line_id, item.inspection_no, item.source) for item in batch.reservations]
     if len(set(reservation_keys)) != len(reservation_keys):
         raise DomainError("posting_reservation_duplicate", "同一交接行及来源的预占必须先合计")
     ids = [item_id for item_id, _ in batch.deliveries]

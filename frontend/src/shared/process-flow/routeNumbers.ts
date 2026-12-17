@@ -9,7 +9,7 @@ export function processRouteNumbers(flow: ProcessFlow): ReadonlyMap<string, numb
 
   const queue: string[] = []
   for (const node of flow.nodes) {
-    if (node.type === 'part' || node.department_code === 'assembly' || node.department_code === 'laser') {
+    if (node.type === 'part' || node.department_code === 'OP-ASSEMBLY' || node.department_code === 'OP-LASER') {
       numbers.set(node.id, 0)
       queue.push(node.id)
     }

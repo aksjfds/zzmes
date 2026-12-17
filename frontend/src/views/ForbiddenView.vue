@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import { showActionError } from '@/shared/feedback/actionMessage'
 import { computed } from 'vue'
-import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { getDefaultDashboardPath } from '@/permission/defaultRoute'
@@ -10,14 +10,14 @@ const home = computed(() => getDefaultDashboardPath(auth.user))
 async function switchAccount() {
   try {
     await auth.logout(async () => !await router.push('/login'))
-  } catch {
-    ElMessage.error('退出未完成，请重试')
+  } catch (cause) {
+    showActionError(cause, '退出未完成，请重试')
   }
 }
 </script>
 <template>
   <main class="forbidden-page">
-    <section class="permission-card card-motion"><span class="permission-code">403 / 访问权限</span><div class="permission-symbol" aria-hidden="true">↗</div><h1>此页面暂不可访问</h1><div class="permission-actions"><RouterLink v-if="home !== '/forbidden'" :to="home" class="return-link">返回工作台</RouterLink><ElButton @click="switchAccount">切换账号</ElButton></div></section>
+    <section class="permission-card card-motion"><span class="permission-code">403 / 访问权限</span><div class="permission-symbol" aria-hidden="true">↗</div><h1>页面暂不可用</h1><div class="permission-actions"><RouterLink v-if="home !== '/forbidden'" :to="home" class="return-link">返回工作台</RouterLink><ElButton @click="switchAccount">切换账号</ElButton></div></section>
   </main>
 </template>
 <style scoped>

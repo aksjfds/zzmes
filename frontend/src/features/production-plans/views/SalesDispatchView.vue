@@ -1,37 +1,52 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { CustomerOrdersCard } from '@/features/customer-orders'
+import { CustomerOrdersCard, type CustomerOrder } from '@/features/customer-orders'
 import { useAuthStore } from '@/stores/auth'
 import PageHeader from '@/shared/layout/PageHeader.vue'
 import FinishedStocksCard from '../components/FinishedStocksCard.vue'
 import SalesDispatchRecordsCard from '../components/SalesDispatchRecordsCard.vue'
+import CreateShipmentDialog from '../components/CreateShipmentDialog.vue'
+import DepartmentLedgerPanel from '../components/DepartmentLedgerPanel.vue'
 
 const auth = useAuthStore()
-const tab = ref('stocks')
+const tab = ref(auth.hasPermission('warehouse:sales-confirm') ? 'records' : 'stocks')
+const selected = ref<CustomerOrder>()
+const revision = ref(0)
+const ordersRevision = ref(0)
+
+function saved() {
+  selected.value = undefined
+  revision.value++
+  tab.value = 'records'
+}
 </script>
 <template>
   <main class="sales-page">
-    <PageHeader section-name="业务部" page-title="销售出库" />
-    <ElTabs v-model="tab" class="sales-tabs">
-      <ElTabPane label="库存" name="stocks"><FinishedStocksCard :refresh-version="0" /></ElTabPane>
+    <PageHeader :section-name="auth.user?.department_code === 'warehouse' ? '仓库部' : '业务部'"
+      :page-title="auth.user?.role === 'business' ? '工作台' : '销售出库'" />
+    <ElTabs v-model="tab" class="workspace-tabs">
+      <ElTabPane v-if="auth.hasPermission(['sales:view', 'sales:add', 'stock:view'])" label="成品库存" name="stocks" lazy>
+        <FinishedStocksCard :refresh-version="revision" />
+      </ElTabPane>
       <ElTabPane v-if="auth.hasPermission('order:view')" label="客户订单" name="orders" lazy>
-        <CustomerOrdersCard>
-          <template v-if="auth.hasPermission('sales:add')" #feedback>
-            <ElAlert title="销售出库暂未接入新版订单明细" type="info" :closable="false" />
-          </template>
-          <template v-if="auth.hasPermission('sales:add')" #order-actions>
-            <ElButton link type="primary" disabled title="销售出库暂未接入新版订单明细">销售出库</ElButton>
+        <CustomerOrdersCard :refresh-version="revision" @changed="ordersRevision++">
+          <template #product-plans="{ lineNo }">第 {{ lineNo }} 行</template>
+          <template v-if="auth.hasPermission('sales:add')" #order-actions="{ order }">
+            <ElButton link type="primary" :disabled="order.status !== 'published' || !order.items.some((item: CustomerOrder['items'][number]) => item.delivered_quantity < item.quantity)" @click="selected = order">销售出库</ElButton>
           </template>
         </CustomerOrdersCard>
-        <SalesDispatchRecordsCard :refresh-version="0" />
+      </ElTabPane>
+      <ElTabPane label="出库记录" name="records" lazy>
+        <SalesDispatchRecordsCard :refresh-version="revision + ordersRevision" @changed="saved" />
+      </ElTabPane>
+      <ElTabPane v-if="auth.hasPermission(['sales:add', 'ledger:view'])" label="操作流水" name="ledger" lazy>
+        <DepartmentLedgerPanel v-if="tab === 'ledger'" @reversed="revision++" />
       </ElTabPane>
     </ElTabs>
+    <CreateShipmentDialog v-if="selected" :order="selected" @close="selected = undefined" @saved="saved" />
   </main>
 </template>
 <style scoped>
 .sales-page { padding: 32px; background: var(--erp-bg); min-width: 0; }
-.sales-tabs :deep(.el-tabs__header) { margin: 0 0 24px; padding: 0 16px; border: 1px solid var(--erp-border); border-radius: 12px; background: var(--erp-surface); }
-.sales-tabs :deep(.el-tabs__item) { height: 56px; }
-.sales-tabs :deep(.el-tabs__nav-wrap::after) { display: none; }
 @media (max-width: 760px) { .sales-page { padding: 24px 16px; } }
 </style>

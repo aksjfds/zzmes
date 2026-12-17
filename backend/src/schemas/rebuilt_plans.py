@@ -4,10 +4,12 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from schemas.customer_orders import OrderStatus
 from schemas.engineering_rebuilt import (
     Edition,
     ElementCode,
     ProductCode,
+    RouteScopeChoice,
     Version,
 )
 
@@ -92,8 +94,17 @@ class ScheduleChange(RevisionInput):
     due_date: date | None
 
 
-class ProcessingRouteChoice(RevisionInput):
-    processing_route_id: RowId | None
+class TaskDate(PlanContract):
+    task_id: RowId
+    due_date: date | None
+
+
+class ProductScheduleChange(RevisionInput):
+    dates: list[TaskDate] = Field(min_length=1)
+
+
+class ProcessSetChoice(RevisionInput):
+    process_set_id: RowId
 
 
 class PlanItemData(PlanItemInput):
@@ -132,6 +143,7 @@ class PlanData(PlanContract):
 
 
 class ProductionPlanData(PlanData):
+    order_status: OrderStatus
     kind: Literal["production"]
     order_no: str
     items: list[ProductionItemData]
@@ -151,6 +163,7 @@ class PlanEnvelope(PlanContract):
 
 class PlanListEnvelope(PlanContract):
     data: list[PlanRecord]
+    total: int | None = None
     next_before_no: str | None
 
 
@@ -191,7 +204,15 @@ class TaskMetrics(PlanContract):
     completed_quantity: int
 
 
+class TaskProcessSet(PlanContract):
+    set_version: str
+    process_names: list[str]
+
+
 class OperationTaskData(EditionSelection):
+    supports_process_set: bool
+    process_set: TaskProcessSet | None
+    stamp_input_quantity: int | None
     id: int
     plan_type: PlanKind
     plan_id: int
@@ -208,7 +229,7 @@ class OperationTaskData(EditionSelection):
     item_name: str
     task_quantity: int
     due_date: date | None
-    processing_route_id: int | None
+    process_set_id: int | None
     plan_revision: int
     status: PlanStatus
     frozen: bool
@@ -218,6 +239,7 @@ class OperationTaskData(EditionSelection):
 
 class OperationTaskListEnvelope(PlanContract):
     data: list[OperationTaskData]
+    total: int | None = None
     next_after_id: int | None
 
 
@@ -231,7 +253,7 @@ class ScheduledTaskData(PlanContract):
     item_code: str
     task_quantity: int
     due_date: date | None
-    processing_route_id: int | None
+    process_set_id: int | None
 
 
 class ScheduleData(PlanContract):
@@ -261,23 +283,37 @@ class PreparationOptionData(PlanContract):
 
 class PreparationOptionsEnvelope(PlanContract):
     data: list[PreparationOptionData]
+    qc_options: list[str]
 
 
-class ProcessingStepData(PlanContract):
-    step_no: int
+class ProcessSetMemberData(PlanContract):
     process_code: str
-    unit_price: Decimal | None
+    process_name: str
+    unit_price: Decimal
 
 
-class ProcessingRouteData(PlanContract):
+class ProcessSetData(PlanContract):
     id: int
-    route_version: str
-    scope_kind: Literal["department", "group", "workshop"]
+    set_version: str
+    scope_kind: Literal["department", "group"]
     scope_code: str
-    steps: list[ProcessingStepData]
+    members: list[ProcessSetMemberData]
 
 
-class ProcessingRoutesEnvelope(PlanContract):
-    data: list[ProcessingRouteData]
-    processing_route_id: int | None
+class ProcessSetCatalogItem(ProcessSetData):
+    product_code: str
+    product_name: str
+
+
+class ProcessSetCatalogEnvelope(PlanContract):
+    data: list[ProcessSetCatalogItem]
+    next_before_id: int | None
+
+
+class ProcessSetsEnvelope(PlanContract):
+    data: list[ProcessSetData]
+    requires_process_set: bool
+    process_set_scope: RouteScopeChoice | None
+    process_set_locked: bool
+    process_set_id: int | None
     plan_revision: int

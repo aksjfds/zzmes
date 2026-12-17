@@ -42,7 +42,7 @@ class TaskSnapshot:
     item_kind: str
     task_quantity: int
     due_date: date | None
-    processing_route_id: int | None
+    process_set_id: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,8 +177,34 @@ def update_rebuilt_schedule(
     )
 
 
-def set_rebuilt_processing_route(
-    session: Session, task_id: int, *, expected_revision: int, processing_route_id: int | None,
+def update_product_schedule(
+    session: Session, task_id: int, *, expected_revision: int, dates: list[tuple[int, date | None]], actor_role: str,
+) -> dict:
+    if actor_role != "planner":
+        raise DomainError("schedule_access_denied", "仅 PMC 可以修改产品排产", status_code=403)
+    plan, tasks, context = _read_context(session, task_id, lock=True, scope=None)
+    check_plan_revision(plan, expected_revision)
+    require_task_plan_available(plan, frozen=context.frozen)
+    values = dict(dates)
+    if context.plan_type != "production" or len(values) != len(dates) or values.keys() != {row.id for row in tasks}:
+        raise DomainError("schedule_tasks_changed", "请提交同一生产计划明细的全部任务，且不得重复", status_code=409)
+    if any(row.due_date != values[row.id] for row in tasks):
+        for row in tasks:
+            row.due_date = values[row.id]
+        plan.revision += 1
+        session.flush()
+    return schedule_envelope(
+        context, (TaskSnapshot(**task_snapshot(row)) for row in tasks), revision=plan.revision,
+    )
+
+
+def process_set_locked(session: Session, task_id: int) -> bool:
+    assignments = select(Assignment.no).where(Assignment.task_id == task_id)
+    return bool(session.scalar(select(assignments.exists())))
+
+
+def set_rebuilt_process_set(
+    session: Session, task_id: int, *, expected_revision: int, process_set_id: int,
     validate_choice: Callable[[ScheduleContext], None], actor_role: str, scope: str | None,
 ) -> dict:
     if actor_role == "production" and scope is None:
@@ -187,13 +213,11 @@ def set_rebuilt_processing_route(
     check_plan_revision(plan, expected_revision)
     require_task_plan_available(plan, frozen=context.frozen)
     task = next(row for row in tasks if row.id == task_id)
-    if task.processing_route_id != processing_route_id:
-        assignments = select(Assignment.no).where(Assignment.task_id == task_id)
-        if session.scalar(select(assignments.exists())):
-            raise DomainError("processing_route_locked", "已有派工记录，内部加工路线已锁定", status_code=409)
-        if processing_route_id is not None:
-            validate_choice(context)
-        task.processing_route_id = processing_route_id
+    if task.process_set_id != process_set_id:
+        if process_set_locked(session, task_id):
+            raise DomainError("process_set_locked", "已有派工记录，工艺集合已锁定", status_code=409)
+        validate_choice(context)
+        task.process_set_id = process_set_id
         plan.revision += 1
         session.flush()
     return schedule_envelope(context, (TaskSnapshot(**task_snapshot(task)),), revision=plan.revision)

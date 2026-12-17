@@ -7,3 +7,7 @@ export async function queryCustomers(keyword?: string) {
   })
   return response.data.data
 }
+
+export async function createCustomer(customer: Pick<Customer, 'name'>) {
+  return (await service.post<{ data: Customer }>('/customers', customer)).data.data
+}

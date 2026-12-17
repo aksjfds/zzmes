@@ -3,7 +3,6 @@
 from domain import permissions as p
 from domain.execution_rules import (
     allocate_results,
-    next_step,
     passed_progress,
     result_quantities,
 )
@@ -20,7 +19,6 @@ from modules.planning.persistence_rebuilt_execution import (
     ProcessingRecord,
     QualityAssignment,
 )
-from modules.planning.persistence_rebuilt_inventory import MaterialHandoff
 from modules.planning.rebuilt_assignments import outcome
 from modules.planning.rebuilt_execution_facts import (
     execution_quantity,
@@ -36,7 +34,7 @@ from modules.planning.rebuilt_operation_access import (
     require_inspection_access,
     require_quality_result_access,
 )
-from modules.planning.rebuilt_processing import inspection_targets, prepare_processing
+from modules.planning.rebuilt_processing import inspection_targets, submission_sources
 from modules.planning.rebuilt_stock_progress import (
     read_stock_progress,
     reuse_stock_progress,
@@ -47,18 +45,16 @@ def assign_inspection(session, journal, actor, binding, payload):
     inspection = found(session, Inspection, binding.inspection_no)
     require_inspection_access(session, actor, inspection, p.QC_ASSIGN)
     if binding.quality_assignment_no is not None or binding.result_no is not None:
-        raise DomainError("quality_assignment_exists", "本张送检单已经整单派检", status_code=409)
-    handoff = found(session, MaterialHandoff, inspection.handoff_no)
-    if handoff.received_at is None:
-        raise DomainError("inspection_receipt_required", "QC必须先全数确认接收")
+        raise DomainError("quality_assignment_exists", "该送检单已派检", status_code=409)
+    if inspection.received_at is None:
+        raise DomainError("inspection_receipt_required", "品质部必须先确认接收")
     worker = worker_reference(session, payload.inspector_worker_code, lock=True)
     require_inspection_worker(session, worker)
     if worker["workshop_code"] != inspection.inspection_workshop_code:
         raise DomainError("inspection_worker_workshop_invalid", "请选择本次检验车间的计件质检工人")
-    assignment, repair, _ = execution_rows(session, binding)
-    quantity = execution_quantity(assignment, repair)
-    sources = live_sources(session, handoff.received_ledger_no, task_id=inspection.qc_task_id,
-                           stock_id=assignment.output_stock_id)
+    quantity = inspection.received_quantity
+    sources = live_sources(session, inspection.received_ledger_no, task_id=inspection.qc_task_id,
+                           stock_id=inspection.stock_id)
     require_full_sources(sources, quantity)
     if any(source.balance.department_code != "qc" or source.balance.work_status != "pending_inspection"
            or source.balance.inspection_worker_code is not None for source in sources):
@@ -88,36 +84,34 @@ def _result_targets(session, sources, allocations, assignment, task, config, ins
             if not allocations[source.source_ledger_line_id][kind]:
                 continue
             spec = passed_progress(
-                original, task_id=task.id, node_code=task.node_code, process_code=assignment.process_code,
-                step_no=assignment.step_no, steps=config.steps, independent_qc=independent,
+                original, task_id=task.id, node_code=task.node_code, process_code=None if independent else assignment.process_code,
+                members=config.members, independent_qc=independent,
                 qc_node_code=qc_task.node_code if qc_task else None, requires_main_qc=config.main_qc_required,
             ) if kind == "passed" else original
             target_specs[source.source_ledger_line_id, kind] = spec
     ids = reuse_stock_progress(session, target_specs.values())
-    following = next_step(config.steps, inspection.qc_step_no if inspection and inspection.qc_step_no else assignment.step_no)
     for (source_id, kind), spec in target_specs.items():
         source = by_source[source_id]
-        step_no = (following.step_no if following else assignment.step_no) if kind == "passed" else assignment.step_no
-        if independent:
-            step_no = None
         positions[source_id, kind] = operation_key(
-            source.balance, current_step_no=step_no, progress_id=ids[spec], processing_worker_code=None,
+            source.balance, progress_id=ids[spec], processing_worker_code=None,
             inspection_worker_code=None, quality_status=kind,
             work_status={"passed": "idle", "repair": "pending_repair", "scrap": "pending_scrap"}[kind],
         )
     return positions
 
 
-def _write_result(session, journal, actor, binding, config, payload, record, sources, initial_lines, inspection, quality):
+def _write_result(session, journal, actor, binding, config, payload, record, sources, inspection, quality):
     assignment, repair, task = execution_rows(session, binding)
-    quantity = execution_quantity(assignment, repair)
+    quantity = inspection.received_quantity if inspection else execution_quantity(assignment, repair)
     counts = result_quantities(payload, quantity)
     allocations = allocate_results({source.source_ledger_line_id: source.quantity for source in sources},
                                    counts, payload.allocations)
     targets = _result_targets(session, sources, allocations, assignment, task, config, inspection)
-    lines, outputs = result_movements(sources, allocations, targets, initial_lines=initial_lines)
+    lines, outputs = result_movements(sources, allocations, targets)
     number = f"Z-{journal.no}"
-    result = InspectionResult(no=number, **fact_values(journal, actor), processing_record_no=record.no,
+    result = InspectionResult(no=number, **fact_values(journal, actor), processing_record_no=record.no if record else None,
+                              task_id=task.id, stock_id=inspection.stock_id if inspection else assignment.output_stock_id,
+                              inspection_no=inspection.no if inspection else None,
                               quality_assignment_no=quality.no if quality else None,
                               **{f"{kind}_quantity": value for kind, value in counts.items()})
     session.add(result)
@@ -131,27 +125,31 @@ def _write_result(session, journal, actor, binding, config, payload, record, sou
 
 
 def record_direct_result(session, journal, actor, binding, config, payload):
-    if inspection_targets(session, binding, config):
+    if binding.repair_no and inspection_targets(session, binding, config):
         raise DomainError("inspection_required", "本次加工必须实际经过QC，不能由生产文员直接登记")
-    record, sources, initial = prepare_processing(session, journal, actor, binding, config,
-                                                  payload.actual_work_hours, for_inspection=False, result_payload=payload)
-    return _write_result(session, journal, actor, binding, config, payload, record, sources, initial, None, None)
+    record, sources, source_ids = submission_sources(session, actor, binding, config, payload)
+    if source_ids and payload.allocations:
+        allocations = []
+        for row in payload.allocations:
+            if row.source_ledger_line_id not in source_ids:
+                raise DomainError("inspection_source_invalid", "结果来源不属于本张执行单")
+            allocations.append(row.model_copy(update={"source_ledger_line_id": source_ids[row.source_ledger_line_id]}))
+        payload = payload.model_copy(update={"allocations": allocations})
+    return _write_result(session, journal, actor, binding, config, payload, record, sources, None, None)
 
 
 def record_quality_result(session, journal, actor, binding, config, payload):
     if binding.result_no is not None:
-        raise DomainError("inspection_result_exists", "本张执行单已经整单登记结果", status_code=409)
+        raise DomainError("inspection_result_exists", "本单已录入结果", status_code=409)
     assignment, repair, _ = execution_rows(session, binding)
     permission = p.QC_REINSPECT if repair else p.QC_INSPECT
-    if actor.position != "worker" or actor.department_code != "qc" or actor.actor_role != "production":
-        raise DomainError("inspection_worker_actor_required", "须由实际派检工人登录录入结果", status_code=403)
-    require_quality_result_access(session, actor, binding.quality_assignment_no, permission)
-    quality = found(session, QualityAssignment, binding.quality_assignment_no)
-    inspection = found(session, Inspection, quality.inspection_no)
-    record = found(session, ProcessingRecord, inspection.processing_record_no)
+    if actor.position not in {"supervisor", "clerk"}:
+        raise DomainError("inspection_actor_denied", "须由品质部主管或授权文员录入结果", status_code=403)
+    quality, inspection = require_quality_result_access(session, actor, binding.quality_assignment_no, permission)
+    record = found(session, ProcessingRecord, inspection.processing_record_no) if inspection.processing_record_no else None
     sources = live_sources(session, quality.created_ledger_no, task_id=inspection.qc_task_id,
-                           stock_id=assignment.output_stock_id, inspector_code=quality.inspector_worker_code)
-    require_full_sources(sources, execution_quantity(assignment, repair))
+                           stock_id=inspection.stock_id, inspector_code=quality.inspector_worker_code)
+    require_full_sources(sources, inspection.received_quantity)
     if any(source.balance.work_status != "inspecting" for source in sources):
         raise DomainError("inspection_material_changed", "本张派检单的物料状态已变化", status_code=409)
-    return _write_result(session, journal, actor, binding, config, payload, record, sources, (), inspection, quality)
+    return _write_result(session, journal, actor, binding, config, payload, record, sources, inspection, quality)

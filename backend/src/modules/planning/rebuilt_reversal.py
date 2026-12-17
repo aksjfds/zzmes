@@ -1,0 +1,156 @@
+"""One compensating transaction per original operation. Never cascade."""
+
+from sqlalchemy import and_, func, select
+from sqlalchemy.orm import defer
+
+from modules.engineering.rebuilt_planning_api import material_labels_projection
+from modules.errors import DomainError
+from modules.organization.planning_catalog import staff_labels_projection
+from modules.planning.persistence_rebuilt_execution import Inspection, OperationTask
+from modules.planning.persistence_rebuilt_inventory import (
+    MaterialMoveLine, MaterialRequestItem, SalesShipmentLine, Stock, StockInWarehouse,
+)
+from modules.planning.rebuilt_document_send import document_quantity, lock_pending_document
+from modules.planning.rebuilt_handoff_queries import document_actions, receiver_numbers
+from modules.planning.rebuilt_stamp_input import stamp_input_lines
+from modules.planning.persistence_rebuilt_ledger import OperationLedger, OperationReversal
+from modules.planning.rebuilt_ledger_feed import ledger_query
+from modules.planning.rebuilt_progress_facts import dispatch_facts
+from modules.planning.rebuilt_reversal_rules import mark_reversed, validate_reversal
+from modules.planning.rebuilt_reverse_posting import validate_reverse_posting
+
+
+def _original(session, actor, number, *, lock):
+    visible = ledger_query(session, actor).where(OperationLedger.no == number)
+    if not session.execute(visible).first():
+        raise DomainError("operation_not_found", "流水不存在、已撤回或无权查看", status_code=404)
+    ledger = session.scalar(select(OperationLedger).options(defer(OperationLedger.result_payload))
+                            .where(OperationLedger.no == number))
+    if ledger.action_kind == "operation_reverse" or session.get(OperationReversal, number):
+        raise DomainError("already_reversed", "已撤回或属于撤回流水，不能再次撤回", status_code=409)
+    validate_reversal(session, actor, ledger, lock=lock)
+    return ledger
+
+
+def _document_summary(session, ledger):
+    if ledger.record_kind == "stamp_input":
+        lines = stamp_input_lines()
+        task = OperationTask
+        labels = material_labels_projection()
+        query = select(labels.c.item_name, lines.c.quantity_delta.label("quantity")).join_from(
+            task, lines, lines.c.task_id == task.id,
+        ).join(labels, and_(
+            labels.c.product_code == task.product_code, labels.c.version == task.version, labels.c.item_code == task.item_code,
+        )).where(lines.c.ledger_no == ledger.no)
+        return dict(session.execute(query).mappings().one())
+    if ledger.record_kind == "material_move":
+        line = MaterialMoveLine
+        query = select(line.stock_id, line.quantity).where(line.move_no == ledger.record_no)
+    else:
+        line, number = {
+            "material_request": (MaterialRequestItem, MaterialRequestItem.request_no),
+            "sales_shipment": (SalesShipmentLine, SalesShipmentLine.shipment_no),
+        }[ledger.record_kind]
+        query = select(StockInWarehouse.stock_id, line.quantity).join_from(
+            line, StockInWarehouse, line.stock_in_warehouse_id == StockInWarehouse.id,
+        ).where(number == ledger.record_no)
+    items = query.subquery()
+    labels = material_labels_projection()
+    totals = select(
+        func.count(func.distinct(items.c.stock_id)), func.min(func.coalesce(labels.c.item_name, Stock.item_code)),
+        func.sum(items.c.quantity),
+    ).select_from(items).join(Stock, Stock.id == items.c.stock_id).outerjoin(labels, and_(
+        labels.c.product_code == Stock.product_code, labels.c.version == Stock.version, labels.c.item_code == Stock.item_code,
+    ))
+    count, name, quantity = session.execute(totals).one()
+    return {"item_name": name if count == 1 else f"{count} 种物料", "quantity": quantity}
+
+
+def _execution_summary(session, ledger):
+    jobs = dispatch_facts()
+    fields = {
+        "assignment": jobs.c.record_no, "repair": jobs.c.record_no, "processing_record": jobs.c.processing_record_no,
+        "inspection": jobs.c.inspection_no, "inspection_result": jobs.c.inspection_result_no,
+        "quality_assignment": jobs.c.quality_assignment_no,
+    }
+    if ledger.record_kind not in fields:
+        return _document_summary(session, ledger)
+    labels = material_labels_projection()
+    workers = staff_labels_projection("workers")
+    processes = staff_labels_projection("processes")
+    task = OperationTask
+    quantity = jobs.c.quantity
+    if ledger.action_kind in {"inspection_receive", "quality_assignment_create", "inspection_result_record"}:
+        quantity = jobs.c.inspection_received_quantity
+    query = select(
+        labels.c.item_name, quantity.label("quantity"), workers.c.name.label("worker_name"), processes.c.name.label("process_name"),
+    ).select_from(task).join(jobs, jobs.c.task_id == task.id).join(labels, and_(
+        labels.c.product_code == task.product_code, labels.c.version == task.version, labels.c.item_code == task.item_code,
+    )).outerjoin(workers, workers.c.code == jobs.c.worker_code).outerjoin(
+        processes, processes.c.code == jobs.c.process_code,
+    ).where(fields[ledger.record_kind] == ledger.record_no)
+    return dict(session.execute(query).mappings().first() or {})
+
+
+def reversible_operations(session, actor, rows):
+    if actor.actor_role not in {"business", "production"}:
+        return set()
+    candidates = {row["no"] for row in rows if not row.get("reversal_ledger_no")
+                  and not row.get("reversal_blocked_reason")
+                  and not row["action_kind"].startswith("plan_")
+                  and (actor.position == "supervisor" or row["actor_id"] == actor.actor_id)}
+    if not candidates:
+        return set()
+    allowed = set()
+    query = select(OperationLedger).options(defer(OperationLedger.result_payload)).where(
+        OperationLedger.no.in_(candidates),
+    )
+    for ledger in session.scalars(query):
+        try:
+            validate_reversal(session, actor, ledger)
+            validate_reverse_posting(session, ledger.no)
+        except DomainError:
+            continue
+        allowed.add(ledger.no)
+    return allowed
+
+
+def preview_reversal(session, actor, original_no):
+    try:
+        ledger = _original(session, actor, original_no, lock=False)
+        validate_reverse_posting(session, original_no)
+    except DomainError as error:
+        return {"blocked_reason": error.message}
+    return {"blocked_reason": None, **_execution_summary(session, ledger)}
+
+
+def reverse_operation(session, journal, actor, original_no, reason):
+    ledger = _original(session, actor, original_no, lock=True)
+    return _compensate(session, journal, actor, ledger, reason)
+
+
+def cancel_document(session, journal, actor, number, reason):
+    head, document = lock_pending_document(session, actor, number)
+    receivers = receiver_numbers(session, actor, [head])
+    _, _, allowed = document_actions(actor, head, receiver_scope=head.no in receivers)
+    if not allowed:
+        raise DomainError("document_cancel_denied", "无权取消该单据", status_code=403)
+    ledger = session.get(OperationLedger, head.created_ledger_no)
+    if ledger.record_no != number or ledger.record_kind != ("inspection" if isinstance(document, Inspection) else "material_move"):
+        raise DomainError("document_source_invalid", "单据与开单流水不一致", status_code=409)
+    quantity = document_quantity(session, document)
+    _compensate(session, journal, actor, ledger, reason)
+    return {"data": {"record_kind": ledger.record_kind, "record_no": number, "quantity": int(quantity), "state": "cancelled"}}
+
+
+def _compensate(session, journal, actor, ledger, reason):
+    original_no = ledger.no
+    journal.record(ledger.record_kind, ledger.record_no)
+    session.add(OperationReversal(
+        original_ledger_no=original_no, reversal_ledger_no=journal.no, operator_id=actor.actor_id,
+        reversed_at=journal.operated_at, reason=reason,
+    ))
+    session.flush()
+    journal.reverse(original_no)
+    mark_reversed(session, ledger, journal.no)
+    return {"original_ledger_no": original_no, "reversal_ledger_no": journal.no}

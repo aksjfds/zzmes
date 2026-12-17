@@ -1,8 +1,6 @@
 """Explicit per-source movements shared by production and quality commands."""
 
-from domain.material_posting import MaterialLine, SourceRef, SourceTake
-
-from modules.planning.rebuilt_execution_facts import HeldSource
+from domain.material_posting import MaterialLine, SourceTake
 
 
 def move_sources(sources, targets):
@@ -19,11 +17,11 @@ def convert_components(sources, target, quantity):
     output_no = len(sources) + 1
     lines = tuple(MaterialLine(source.ref, -source.quantity,
                                (SourceTake(source.source, source.quantity, output_no),)) for source in sources)
-    return (*lines, MaterialLine(target, quantity)), HeldSource(SourceRef(local_line_no=output_no), quantity, target)
+    return (*lines, MaterialLine(target, quantity))
 
 
-def result_movements(sources, allocations, targets, *, initial_lines=()):
-    lines, outputs = list(initial_lines), []
+def result_movements(sources, allocations, targets):
+    lines, outputs = [], []
     for source in sources:
         counts = allocations[source.source_ledger_line_id]
         credit_no = len(lines) + 2

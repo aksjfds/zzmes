@@ -3,6 +3,12 @@
 from sqlalchemy import func, or_, select
 
 from modules.errors import DomainError
+from modules.organization.planning_catalog import staff_labels_projection
+from modules.planning.persistence_rebuilt_execution import (
+    Assignment, Inspection, InspectionResult, OperationTask, ProcessingRecord, QualityAssignment, Repair,
+)
+from modules.planning.persistence_rebuilt_inventory import MaterialMove, MaterialRequest
+from modules.planning.rebuilt_handoff_queries import material_document_lines
 from modules.planning.persistence_rebuilt_ledger import (
     MaterialStockConsumption,
     OperationLedger,
@@ -17,6 +23,54 @@ def require_visible_operation(session, actor, number):
     if row is None:
         raise DomainError("operation_not_found", "流水不存在或无权查看", status_code=404)
     return dict(row)
+
+
+def _staff_name(session, catalog, code):
+    labels = staff_labels_projection(catalog)
+    return session.scalar(select(labels.c.name).where(labels.c.code == code))
+
+
+def _operation_context(session, header):
+    kind, number = header["record_kind"], header["record_no"]
+    info = {}
+    if kind == "material_move":
+        move = session.get(MaterialMove, number)
+        info.update(source=move.from_department_code, destination=move.to_department_code, request_no=move.request_no)
+        fields = ("item_code", "source_operation", "target_operation", "source_bin", "target_bin", "quantity")
+        info["flows"] = [{key: row[key] for key in fields}
+                         for row in material_document_lines(session, [number])[number]]
+        return info
+    if kind == "material_request":
+        request = session.get(MaterialRequest, number)
+        return {"source_bin": request.warehouse_code,
+                "target_operation": session.get(OperationTask, request.target_task_id).operation_node_code}
+
+    result = session.get(InspectionResult, number) if kind == "inspection_result" else None
+    if result:
+        info.update(passed=result.passed_quantity, repair=result.repair_quantity,
+                    scrap=result.scrap_quantity, lost=result.lost_quantity)
+    quality_no = number if kind == "quality_assignment" else result.quality_assignment_no if result else None
+    quality = session.get(QualityAssignment, quality_no) if quality_no else None
+    if quality:
+        info["inspector"] = _staff_name(session, "workers", quality.inspector_worker_code)
+        info["inspection_no"] = quality.inspection_no
+    inspection = session.get(Inspection, number) if kind == "inspection" else None
+    if inspection:
+        info.update(source_operation=session.get(OperationTask, inspection.task_id).operation_node_code,
+                    target_operation=inspection.qc_node_code)
+    record_no = number if kind == "processing_record" else None
+    if inspection or result:
+        record_no = (inspection or result).processing_record_no
+    if record_no:
+        record = session.get(ProcessingRecord, record_no)
+        if header["action_kind"] in {"inspection_send", "direct_result_record"}:
+            info.update(settlement_no=record.created_ledger_no, processing_no=record.no)
+        kind, number = ("repair", record.repair_no) if record.repair_no else ("assignment", record.assignment_no)
+    if kind in {"assignment", "repair"}:
+        job = session.get(Assignment if kind == "assignment" else Repair, number)
+        info.update(worker=_staff_name(session, "workers", job.worker_code),
+                    process=_staff_name(session, "processes", job.process_code))
+    return info
 
 
 def read_operation_detail(session, actor, number, *, after_line_no=0, limit=100):
@@ -34,7 +88,10 @@ def read_operation_detail(session, actor, number, *, after_line_no=0, limit=100)
         counts[label] = dict(session.execute(select(field, func.count()).where(field.in_(ids)).group_by(field)).all())
     for row in page:
         row.update({key: values.get(row["id"], 0) for key, values in counts.items()})
-    return {"data": {**header, "lines": page, "next_line_no": page[-1]["line_no"] if len(rows) > limit else None}}
+    return {"data": {
+        **header, "context": _operation_context(session, header), "lines": page,
+        "next_line_no": page[-1]["line_no"] if len(rows) > limit else None,
+    }}
 
 
 def read_material_trace(session, actor, line_id, *, direction, after_edge_id=0, limit=100):

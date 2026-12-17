@@ -1,28 +1,6 @@
 {
   "version": 1,
   "functions": {
-    "assert_task_step": {
-      "file": "schema/13_reference_integrity.sql",
-      "purpose": "Validate a local step reference against the task's actual route.",
-      "signature": "p_task_id BIGINT, p_step_no INTEGER, p_process_code TEXT DEFAULT NULL, p_require_step BOOLEAN DEFAULT FALSE",
-      "returns": "VOID",
-      "body_sha256": "452f91bd69bf3b0479a3e34366f1e3801c24dcecf6b9b6daad4f091cb586c6ee",
-      "lookup_paths": [
-        {
-          "table": "operation_task",
-          "columns": [
-            "id"
-          ]
-        },
-        {
-          "table": "processing_route_step",
-          "columns": [
-            "processing_route_id",
-            "step_no"
-          ]
-        }
-      ]
-    },
     "check_task_plan_reference": {
       "file": "schema/13_reference_integrity.sql",
       "purpose": "Protect the polymorphic plan-item reference and manual-QC identity.",
@@ -65,37 +43,25 @@
       "purpose": "Protect the polymorphic organization scope without interpreting a route.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "40e85b0cc161510f4be38fcfd69b04bec7a99cfa85cb254aba5440d7a8ee8882",
+      "body_sha256": "5b6f8b7c2962281047980c7507fb3c95356cc719b2afb2f220f8c09bc11ee327",
       "lookup_paths": [
         {
-          "table": "department",
+          "table": "product_operation_node",
           "columns": [
-            "code"
-          ]
-        },
-        {
-          "table": "group",
-          "columns": [
-            "code"
-          ]
-        },
-        {
-          "table": "workshop",
-          "columns": [
-            "code"
+            "department_code"
           ]
         }
       ]
     },
     "protect_processing_scope_parent": {
       "file": "schema/13_reference_integrity.sql",
-      "purpose": "Reverse protection of processing-route department/group/workshop references.",
+      "purpose": "Reverse protection of process set department/group references.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "05ce97ff7b479c7ff64ce785d72806b53397d43e241211c517f7cdbb444f4402",
+      "body_sha256": "ccd9c9f323a0e4444edcb5510225aaef4eba99c59faa016e0840acba4f17e355",
       "lookup_paths": [
         {
-          "table": "processing_route",
+          "table": "process_set",
           "columns": [
             "scope_kind",
             "scope_code"
@@ -105,38 +71,11 @@
     },
     "check_worker_inspection_pay": {
       "file": "schema/13_reference_integrity.sql",
-      "purpose": "Keep QC worker pay and account binding valid when workers change.",
+      "purpose": "Keep QC worker pay valid when workers change.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "d4309d7cbcb07de2062bb98b0c58fe991fcd0516f9a5bc3d28b33e72bd7d2534",
+      "body_sha256": "fbb99537611b203b2e9f4bdecd4f8886342f0476a6a97aab1f307c13eb14376b",
       "lookup_paths": [
-        {
-          "table": "workshop",
-          "columns": [
-            "code"
-          ]
-        },
-        {
-          "table": "users",
-          "columns": [
-            "worker_code"
-          ]
-        }
-      ]
-    },
-    "check_account_worker_binding": {
-      "file": "schema/13_reference_integrity.sql",
-      "purpose": "Validate the real QC-account-to-worker relation.",
-      "signature": "",
-      "returns": "TRIGGER",
-      "body_sha256": "c9d4a012a9475ccdbf937eaa1632809fb1406d2e6a0d8a2b5596725fc592775f",
-      "lookup_paths": [
-        {
-          "table": "worker",
-          "columns": [
-            "code"
-          ]
-        },
         {
           "table": "workshop",
           "columns": [
@@ -147,21 +86,15 @@
     },
     "protect_workshop_inspection_binding": {
       "file": "schema/13_reference_integrity.sql",
-      "purpose": "Reverse account/pay protection when a workshop department changes.",
+      "purpose": "Reverse pay protection when a workshop department changes.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "5f7ab3cb5a6ab871cf563a8dfc7e2d347e68f3d46b56b2165127fd6dfd817596",
+      "body_sha256": "c710e10fc3746300cdb65f7baff331e7929189712e8b72d1633bd79a8013b2be",
       "lookup_paths": [
         {
           "table": "worker",
           "columns": [
             "workshop_code"
-          ]
-        },
-        {
-          "table": "users",
-          "columns": [
-            "worker_code"
           ]
         }
       ]
@@ -198,7 +131,7 @@
       "purpose": "Validate balance references while allowing internal QC and assembly inputs.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "8fc14599d45af59f502aa97c0fc89840467a7ebf8a7b6b527aeff7c61b1a6416",
+      "body_sha256": "2ebf3164568cb5b8c369aee894c954e81d6737498bc463341137ee8036ac3f42",
       "lookup_paths": [
         {
           "table": "stock",
@@ -228,10 +161,10 @@
     },
     "check_assignment_reference": {
       "file": "schema/13_reference_integrity.sql",
-      "purpose": "Protect assignment task/route/step/process/worker/output references.",
+      "purpose": "Protect assignment task/set/process/worker/output references.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "03e3627e7844108d460a552ab3839ed8b5aa9c89f4c916a1145f0ea5fb1cc871",
+      "body_sha256": "2b5d55f4827d38e228e07578f13abbd86dfb72a03575188da56b773bc32d46a5",
       "lookup_paths": [
         {
           "table": "operation_task",
@@ -261,15 +194,21 @@
     },
     "check_repair_reference": {
       "file": "schema/13_reference_integrity.sql",
-      "purpose": "Protect repair root assignment and unchanged process scope.",
+      "purpose": "Bind repairs to the rejected material and cap the sum of split repairs.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "97de7c07b9abe1deab0de38f7f2e49cb2357410e9c644fe14c7e870b0e2a4969",
+      "body_sha256": "894588a2deb2b27b165ed0056e8f9c625cb77bb9bdb42d50d72b2a6d5d36991d",
       "lookup_paths": [
         {
           "table": "inspection_result",
           "columns": [
             "no"
+          ]
+        },
+        {
+          "table": "repair",
+          "columns": [
+            "source_inspection_result_no"
           ]
         },
         {
@@ -295,6 +234,12 @@
           "columns": [
             "code"
           ]
+        },
+        {
+          "table": "operation_task",
+          "columns": [
+            "id"
+          ]
         }
       ]
     },
@@ -303,10 +248,16 @@
       "purpose": "Protect optional common prior-progress identity without merging source histories.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "8611d61b6748b9a2491abb7d0916b6e52cb92087a5629d19c095be0a7bdce310",
+      "body_sha256": "51e4b83328bffd335f0f2d8863c580153ce2e246656dca871fcb3ac132164f8b",
       "lookup_paths": [
         {
           "table": "assignment",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "repair",
           "columns": [
             "no"
           ]
@@ -319,20 +270,34 @@
         }
       ]
     },
-    "check_progress_process_step": {
+    "check_progress_process_member": {
       "file": "schema/13_reference_integrity.sql",
-      "purpose": "Validate a completed process against its actual task and optional route.",
+      "purpose": "Validate a completed process against the selected set, if any.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "c6228a45c4d3d0c5c4ab0bc76e6963bbc9ccb210fd5c3ccf5497eb05284ffed1",
-      "lookup_paths": []
+      "body_sha256": "1bc7d0d30c324b0afff40fd3bc3350f32b5e94ff6869ab58fdc199fa6942991d",
+      "lookup_paths": [
+        {
+          "table": "operation_task",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "process_set_member",
+          "columns": [
+            "process_set_id",
+            "process_code"
+          ]
+        }
+      ]
     },
     "check_inspection_reference": {
       "file": "schema/13_reference_integrity.sql",
-      "purpose": "Validate internal or independent QC references, including manual stocking QC.",
+      "purpose": "Process inspections and main rechecks consume one complete execution.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "59b7786dbd7bed054255c32aab5af06dd11e430015e88ff2d70d65909c4ab09e",
+      "body_sha256": "39c5b99b64839bab8a3845d340bc4483897927214784830180736a7148c1172e",
       "lookup_paths": [
         {
           "table": "processing_record",
@@ -347,7 +312,25 @@
           ]
         },
         {
+          "table": "repair",
+          "columns": [
+            "no"
+          ]
+        },
+        {
           "table": "assignment",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "inspection_result",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "inspection",
           "columns": [
             "no"
           ]
@@ -356,19 +339,6 @@
           "table": "operation_task",
           "columns": [
             "id"
-          ]
-        },
-        {
-          "table": "processing_route_step",
-          "columns": [
-            "processing_route_id",
-            "step_no"
-          ]
-        },
-        {
-          "table": "process",
-          "columns": [
-            "code"
           ]
         }
       ]
@@ -399,10 +369,28 @@
       "purpose": "Protect result/inspection/account references without duplicating permission logic.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "b593639b874bc2bd13206614c861a02f684015db4dd15c227a0ea579dfa2a2b4",
+      "body_sha256": "b6d6cfb067b1c940f7b4c46188c30f826877e81df12411b3a718060b87ef32f7",
       "lookup_paths": [
         {
           "table": "processing_record",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "repair",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "assignment",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "inspection_result",
           "columns": [
             "no"
           ]
@@ -420,6 +408,12 @@
           ]
         },
         {
+          "table": "inspection",
+          "columns": [
+            "no"
+          ]
+        },
+        {
           "table": "users",
           "columns": [
             "id"
@@ -432,7 +426,7 @@
       "purpose": "Protect ordinary-dispatch and repair main-material source scope.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "b126014b1b2605ca8d673d421da574391d7616f23a1d996d12691b42ced5810c",
+      "body_sha256": "3ef8102242deed3185801818b2e320d7b6240e184886824fa1d20abf2e2ecd4b",
       "lookup_paths": [
         {
           "table": "assignment",
@@ -454,15 +448,15 @@
         }
       ]
     },
-    "check_handoff_line_reference": {
+    "check_move_line_reference": {
       "file": "schema/13_reference_integrity.sql",
       "purpose": "Protect handoff sender, receiver, target edition and per-request-line references.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "ac4103c7d108ddbe25a730dfbf286e50b0cbc877ee1a4c22e492f9a8c8ae5b04",
+      "body_sha256": "2007a75432cbdb0276c70252b14e186eb39d9dd264002f880abbf94ef68a6ae1",
       "lookup_paths": [
         {
-          "table": "material_handoff",
+          "table": "material_move",
           "columns": [
             "no"
           ]
@@ -542,36 +536,11 @@
     },
     "check_transit_reference": {
       "file": "schema/13_reference_integrity.sql",
-      "purpose": "Validate transit snapshot references, retaining the dispatched source progress.",
+      "purpose": "Reject obsolete transit postings.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "7cd3e68e54ecc161871f02a7b4bcf1f66a8890c5e6ee628d1d5e4e5a6d591d90",
-      "lookup_paths": [
-        {
-          "table": "material_handoff_line",
-          "columns": [
-            "id"
-          ]
-        },
-        {
-          "table": "material_handoff",
-          "columns": [
-            "no"
-          ]
-        },
-        {
-          "table": "stock_in_operation",
-          "columns": [
-            "id"
-          ]
-        },
-        {
-          "table": "stock_in_warehouse",
-          "columns": [
-            "id"
-          ]
-        }
-      ]
+      "body_sha256": "8e578ff7a7c4bfe51b28c2591596f756566d20b5735d5174e562cd7e14b51f71",
+      "lookup_paths": []
     },
     "check_sales_stock_reference": {
       "file": "schema/13_reference_integrity.sql",
@@ -622,7 +591,7 @@
       "purpose": "Protect reservation-to-credit-to-handoff position references.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "65c15decc408c98b0cad0a382eb42d30364cae23123e32134fcd9353afd7546f",
+      "body_sha256": "8dc1a5248b88b3fb2e0685fd30d3ccb25cc4c72f37e12b4b3c4f078ab5376504",
       "lookup_paths": [
         {
           "table": "operation_ledger_line",
@@ -631,7 +600,19 @@
           ]
         },
         {
-          "table": "material_handoff_line",
+          "table": "material_move_line",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "inspection",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "stock_in_operation",
           "columns": [
             "id"
           ]
@@ -664,7 +645,7 @@
       "purpose": "Validate only final positive result outputs after same-operation conversion completes.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "934424513213a3400a4b499ffe945facd569a779b0c2d74db2f418d896aae2f8",
+      "body_sha256": "f34ad9099b9194df14ff4a8553c9ecc4660d3634f6f4c3798d230a36672f6fc0",
       "lookup_paths": [
         {
           "table": "operation_ledger_line",
@@ -679,33 +660,15 @@
           ]
         },
         {
-          "table": "stock_in_operation",
-          "columns": [
-            "id"
-          ]
-        },
-        {
-          "table": "processing_record",
-          "columns": [
-            "no"
-          ]
-        },
-        {
-          "table": "assignment",
-          "columns": [
-            "no"
-          ]
-        },
-        {
-          "table": "quality_assignment",
-          "columns": [
-            "no"
-          ]
-        },
-        {
           "table": "inspection",
           "columns": [
             "no"
+          ]
+        },
+        {
+          "table": "stock_in_operation",
+          "columns": [
+            "id"
           ]
         },
         {
@@ -716,35 +679,35 @@
         }
       ]
     },
-    "check_inspection_handoff_reference": {
+    "check_inspection_source_reference": {
       "file": "schema/13_reference_integrity.sql",
-      "purpose": "Validate inspection and its fully created handoff without choosing a QC node.",
+      "purpose": "Require complete original sources and inspection-owned reservations.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "80b11ec7c6abde76d514205beb1346e3d5608a5eca7856f6e3d931ab1ae06471",
+      "body_sha256": "c53e2e3a7e047e29eb6ff9ae5e89f347233eb1131d036b76fd8328c265da61f9",
       "lookup_paths": [
         {
-          "table": "material_handoff",
+          "table": "inspection_source",
           "columns": [
-            "no"
+            "inspection_no"
           ]
         },
         {
-          "table": "processing_record",
+          "table": "operation_ledger_line",
           "columns": [
-            "no"
+            "id"
           ]
         },
         {
-          "table": "assignment",
+          "table": "stock_in_operation",
           "columns": [
-            "no"
+            "id"
           ]
         },
         {
-          "table": "material_handoff_line",
+          "table": "stock_reservation",
           "columns": [
-            "handoff_no"
+            "inspection_no"
           ]
         }
       ]
@@ -754,7 +717,7 @@
       "purpose": "Claim one result category for one whole handoff while allowing multiple source lines.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "c21fff87ad5b15bf792a2b811180a64014c2df25c33785ee2f137b94ee0d419d",
+      "body_sha256": "f3610d52afa2e52bae9b14cc7dc3fb28a7bcbd122372d2a9b580a8821e9569de",
       "lookup_paths": [
         {
           "table": "inspection_result",
@@ -763,7 +726,7 @@
           ]
         },
         {
-          "table": "material_handoff_line",
+          "table": "material_move_line",
           "columns": [
             "inspection_result_no",
             "result_type"
@@ -771,15 +734,15 @@
         }
       ]
     },
-    "protect_processing_route_steps": {
+    "protect_process_set_members": {
       "file": "schema/14_immutable_facts.sql",
-      "purpose": "Lock the configuration parent before protecting all steps of a used route version.",
+      "purpose": "Lock the configuration parent before protecting all members of a used set version.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "0d236d97ce132c0cdadec7543a7c112f7f2b86930742938d14b6dc3d7bbad420",
+      "body_sha256": "878aec5a3676646f16b46d64d42b2975a9eae73e52bd78f69401fb930dcb1524",
       "lookup_paths": [
         {
-          "table": "processing_route",
+          "table": "process_set",
           "columns": [
             "id"
           ]
@@ -787,22 +750,22 @@
         {
           "table": "assignment",
           "columns": [
-            "processing_route_id"
+            "process_set_id"
           ]
         }
       ]
     },
-    "protect_processing_route_version": {
+    "protect_process_set_version": {
       "file": "schema/14_immutable_facts.sql",
-      "purpose": "Protect a used processing-route identity, keeping revision changes in new rows.",
+      "purpose": "Protect a used process set identity, keeping revision changes in new rows.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "fcee5e85b163a1396e08f1b528c9f84dfff46568f3b4fe4f88cf0aeac9325b90",
+      "body_sha256": "d9f58a33dd7642c68102529036f53b8aadbef4af6276913b7da2865bcb5a2064",
       "lookup_paths": [
         {
           "table": "assignment",
           "columns": [
-            "processing_route_id"
+            "process_set_id"
           ]
         }
       ]
@@ -812,7 +775,7 @@
       "purpose": "Protect append-only business facts and immutable progress content.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "7f3f4d640d83d7b824c322989b33492f29e4eb6306687b201bb4888714e67d35",
+      "body_sha256": "2cb13358a957a3b3dad4821542ae00b2a0026ba51eefb98aba96cfef5587f69a",
       "lookup_paths": []
     },
     "protect_quantity_dimensions": {
@@ -828,7 +791,7 @@
       "purpose": "Freeze progress child collections before they can change historical meaning.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "30dc891d2cdf85cbd505642bbfc3ef0cb40406803ceceb34db0e285b8f155307",
+      "body_sha256": "cc54a117cb46f491c45ef11a9e157c551fa88f59f44fde31e039ffa515dcc411",
       "lookup_paths": [
         {
           "table": "stock_progress",
@@ -861,7 +824,7 @@
           ]
         },
         {
-          "table": "material_handoff_line",
+          "table": "material_move_line",
           "columns": [
             "target_progress_id"
           ]
@@ -873,7 +836,7 @@
       "purpose": "Preserve reservation identity and record release only once.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "8c084a005ef5fdfd0fa3672fed9a7308c6b1577dfcc36a4fbc5277e0eb7c4b95",
+      "body_sha256": "9a3ec39d18fadd319e674d2c072d24dc8e6b75bc71d595d94562497c939d2462",
       "lookup_paths": []
     },
     "assert_operation_open": {
@@ -896,23 +859,23 @@
       "purpose": "Reject late facts without legacy compatibility or extra posting-state columns.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "3f2edd855a4374da5fac47c61d6a4badf0464a1107105ab3cd894a325440f19e",
+      "body_sha256": "544271e79f80f2e8a15b2c41560fb3a660a80b6d6083e4f867225adf155a54db",
       "lookup_paths": []
     },
-    "protect_handoff_milestones": {
+    "protect_document_confirmation": {
       "file": "schema/14_immutable_facts.sql",
-      "purpose": "Keep handoff identity and each actual send/receive milestone immutable.",
+      "purpose": "Protect original document confirmation and reversal.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "390ae8e497021a0d402c7a017a4efc4d71c3fdb7580857ff2a8dca09cc79bdc2",
+      "body_sha256": "82d1b3474da38342bee53b0c4b170832a01a32bad110feae327dc8371178afb7",
       "lookup_paths": []
     },
     "protect_shipment_milestones": {
       "file": "schema/14_immutable_facts.sql",
-      "purpose": "Keep sales confirmation separate from the immutable physical-departure fact.",
+      "purpose": "Protect shipment confirmation and dispatch, allowing joint reversal of a single posting.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "0c7d87fb052d3a29479f311075031c9145184e132b52c36e5f8d4e98ea973b70",
+      "body_sha256": "7dafd5599d691a7d6165e0a5a969021ef710bf9baf8914fc82c904a8169157af",
       "lookup_paths": []
     },
     "check_consumption_references": {
@@ -941,16 +904,22 @@
       "purpose": "Allow reservation facts only as part of the original handoff creation.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "f2b59912d24bdf260f8607d5a606a83aeba49b271bd56941485f4b3ed05a7e26",
+      "body_sha256": "0a2eba46b2dbb81fc4ac1198be7f876142c22a9be64f05ee350087c87cf05480",
       "lookup_paths": [
         {
-          "table": "material_handoff_line",
+          "table": "material_move_line",
           "columns": [
             "id"
           ]
         },
         {
-          "table": "material_handoff",
+          "table": "material_move",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "inspection",
           "columns": [
             "no"
           ]
@@ -962,15 +931,22 @@
       "purpose": "Keep actual task, plan, node and material identity stable during scheduling.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "0d2aff9d3a5c5ebeffbc8e94a4f13d85fec36f839162fd0f3b10ff21ae5f40ee",
-      "lookup_paths": []
+      "body_sha256": "ebf2aff51a4d7c2eecc7b30db0e6266b60940ef0de1a9711ac1ac4f587c535c4",
+      "lookup_paths": [
+        {
+          "table": "assignment",
+          "columns": [
+            "task_id"
+          ]
+        }
+      ]
     },
     "protect_route_identity": {
       "file": "schema/14_immutable_facts.sql",
       "purpose": "Keep an actual route ID permanently tied to the same product edition.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "d96f249aff824079670aa9d423638e61167391a28e7210d07f69d261ec56ed34",
+      "body_sha256": "9ae3059a02adc137b3bfa58106ecf839abbaa4f9b3b785d433ba5239d4359ff4",
       "lookup_paths": []
     },
     "protect_warehouse_custody": {
@@ -978,7 +954,7 @@
       "purpose": "Protect historical and pending warehouse-custody references.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "5c2fc03105b42d8cd38136a2225cfbde187665b31ac4d25fe786ec0b474cf650",
+      "body_sha256": "90b80345ec17ec4a073ad039373a9bc1870432c0e4b213225e496694f5e518c9",
       "lookup_paths": [
         {
           "table": "stock_in_warehouse",
@@ -987,9 +963,24 @@
           ]
         },
         {
-          "table": "material_handoff_line",
+          "table": "material_move_line",
           "columns": [
             "target_warehouse_code"
+          ]
+        }
+      ]
+    },
+    "assert_reversal_open": {
+      "file": "schema/14_immutable_facts.sql",
+      "purpose": "Restrict reversal changes to the matching unsealed reversal.",
+      "signature": "p_original TEXT, p_reversal TEXT",
+      "returns": "VOID",
+      "body_sha256": "ff8d155554524c2188c80b7465144e09dca36ace433f89ece0da6ccf2bdc10b5",
+      "lookup_paths": [
+        {
+          "table": "operation_reversal",
+          "columns": [
+            "original_ledger_no"
           ]
         }
       ]
@@ -1025,7 +1016,7 @@
       "deferred": false
     },
     "processing_scope_reference": {
-      "table": "processing_route",
+      "table": "process_set",
       "function": "check_processing_scope",
       "timing": "BEFORE",
       "events": "INSERT OR UPDATE OF scope_kind, scope_code, department_code",
@@ -1052,29 +1043,11 @@
       ],
       "deferred": false
     },
-    "scope_parent_workshop": {
-      "table": "workshop",
-      "function": "protect_processing_scope_parent",
-      "timing": "BEFORE",
-      "events": "UPDATE OR DELETE",
-      "arguments": [
-        "workshop"
-      ],
-      "deferred": false
-    },
     "worker_inspection_pay": {
       "table": "worker",
       "function": "check_worker_inspection_pay",
       "timing": "BEFORE",
       "events": "INSERT OR UPDATE OF workshop_code, pay_type",
-      "arguments": [],
-      "deferred": false
-    },
-    "account_worker_reference": {
-      "table": "users",
-      "function": "check_account_worker_binding",
-      "timing": "BEFORE",
-      "events": "INSERT OR UPDATE OF worker_code, department_code, position",
       "arguments": [],
       "deferred": false
     },
@@ -1126,9 +1099,9 @@
       "arguments": [],
       "deferred": false
     },
-    "progress_process_step": {
+    "progress_process_member": {
       "table": "stock_progress_process",
-      "function": "check_progress_process_step",
+      "function": "check_progress_process_member",
       "timing": "BEFORE",
       "events": "INSERT",
       "arguments": [],
@@ -1174,9 +1147,9 @@
       "arguments": [],
       "deferred": false
     },
-    "handoff_line_reference": {
-      "table": "material_handoff_line",
-      "function": "check_handoff_line_reference",
+    "move_line_reference": {
+      "table": "material_move_line",
+      "function": "check_move_line_reference",
       "timing": "BEFORE",
       "events": "INSERT",
       "arguments": [],
@@ -1238,33 +1211,33 @@
       "arguments": [],
       "deferred": true
     },
-    "inspection_handoff_reference": {
+    "inspection_source_reference": {
       "table": "inspection",
-      "function": "check_inspection_handoff_reference",
+      "function": "check_inspection_source_reference",
       "timing": "AFTER",
       "events": "INSERT",
       "arguments": [],
       "deferred": true
     },
     "result_transfer_reference": {
-      "table": "material_handoff_line",
+      "table": "material_move_line",
       "function": "protect_result_transfer_reference",
       "timing": "BEFORE",
       "events": "INSERT",
       "arguments": [],
       "deferred": false
     },
-    "processing_route_steps_immutable": {
-      "table": "processing_route_step",
-      "function": "protect_processing_route_steps",
+    "process_set_members_immutable": {
+      "table": "process_set_member",
+      "function": "protect_process_set_members",
       "timing": "BEFORE",
       "events": "INSERT OR UPDATE OR DELETE",
       "arguments": [],
       "deferred": false
     },
-    "processing_route_version_immutable": {
-      "table": "processing_route",
-      "function": "protect_processing_route_version",
+    "process_set_version_immutable": {
+      "table": "process_set",
+      "function": "protect_process_set_version",
       "timing": "BEFORE",
       "events": "UPDATE",
       "arguments": [],
@@ -1318,9 +1291,9 @@
       "arguments": [],
       "deferred": false
     },
-    "immutable_inspection": {
+    "inspection_confirmation": {
       "table": "inspection",
-      "function": "reject_fact_change",
+      "function": "protect_document_confirmation",
       "timing": "BEFORE",
       "events": "UPDATE OR DELETE",
       "arguments": [],
@@ -1366,8 +1339,8 @@
       "arguments": [],
       "deferred": false
     },
-    "immutable_material_handoff_line": {
-      "table": "material_handoff_line",
+    "immutable_material_move_line": {
+      "table": "material_move_line",
       "function": "reject_fact_change",
       "timing": "BEFORE",
       "events": "UPDATE OR DELETE",
@@ -1605,8 +1578,8 @@
       ],
       "deferred": false
     },
-    "open_operation_material_handoff": {
-      "table": "material_handoff",
+    "open_operation_material_move": {
+      "table": "material_move",
       "function": "require_open_operation",
       "timing": "BEFORE",
       "events": "INSERT",
@@ -1680,14 +1653,14 @@
       ],
       "deferred": false
     },
-    "open_operation_material_handoff_line": {
-      "table": "material_handoff_line",
+    "open_operation_material_move_line": {
+      "table": "material_move_line",
       "function": "require_open_operation",
       "timing": "BEFORE",
       "events": "INSERT",
       "arguments": [
-        "material_handoff",
-        "handoff_no"
+        "material_move",
+        "move_no"
       ],
       "deferred": false
     },
@@ -1713,9 +1686,9 @@
       ],
       "deferred": false
     },
-    "handoff_milestones": {
-      "table": "material_handoff",
-      "function": "protect_handoff_milestones",
+    "document_confirmation": {
+      "table": "material_move",
+      "function": "protect_document_confirmation",
       "timing": "BEFORE",
       "events": "UPDATE OR DELETE",
       "arguments": [],
@@ -1775,6 +1748,43 @@
       "timing": "BEFORE",
       "events": "UPDATE OF department_code",
       "arguments": [],
+      "deferred": false
+    },
+    "immutable_inspection_source": {
+      "table": "inspection_source",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "open_operation_inspection_source": {
+      "table": "inspection_source",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "inspection",
+        "inspection_no"
+      ],
+      "deferred": false
+    },
+    "immutable_operation_reversal": {
+      "table": "operation_reversal",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "open_operation_reversal": {
+      "table": "operation_reversal",
+      "function": "require_open_operation",
+      "timing": "BEFORE",
+      "events": "INSERT",
+      "arguments": [
+        "reversal_ledger_no"
+      ],
       "deferred": false
     }
   }

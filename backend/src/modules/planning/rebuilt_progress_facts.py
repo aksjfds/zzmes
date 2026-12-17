@@ -5,6 +5,7 @@ from collections import defaultdict
 from sqlalchemy import and_, func, literal, or_, select, union_all
 from sqlalchemy.orm import aliased
 
+from modules.planning.rebuilt_document_feed import document_headers, document_lines, move_received_quantity
 from modules.planning.persistence_rebuilt_execution import (
     Assignment,
     Inspection,
@@ -16,8 +17,8 @@ from modules.planning.persistence_rebuilt_execution import (
     Repair,
 )
 from modules.planning.persistence_rebuilt_inventory import (
-    MaterialHandoff,
-    MaterialHandoffLine,
+    MaterialMove,
+    MaterialMoveLine,
     Stock,
     StockInOperation,
     StockProgress,
@@ -33,52 +34,56 @@ METRICS = (
 
 
 def dispatch_facts():
-    def statement(repair):
-        root = Repair if repair else Assignment
-        quantity = Repair.quantity if repair else Assignment.quantity
+    def statement(root):
+        # Initial main inspections can combine outputs and have no execution of their own.
+        main = root is Inspection
         result = select(
-            literal("repair" if repair else "assignment").label("record_kind"), root.no.label("record_no"),
-            Assignment.no.label("assignment_no"), Assignment.task_id, Assignment.output_stock_id,
-            Assignment.process_code, Assignment.step_no,
-            root.worker_code, quantity.label("quantity"), root.created_at,
-            ProcessingRecord.no.label("processing_record_no"), ProcessingRecord.actual_work_hours,
-            Inspection.no.label("inspection_no"), Inspection.qc_task_id, Inspection.qc_step_no, Inspection.qc_node_code,
+            literal(root.__tablename__).label("record_kind"), root.no.label("record_no"),
+            (root.no if root is Assignment else getattr(root, "assignment_no", literal(None))).label("assignment_no"),
+            root.task_id, (root.stock_id if main else root.output_stock_id).label("output_stock_id"),
+            getattr(root, "process_code", literal(None)).label("process_code"),
+            getattr(root, "worker_code", literal(None)).label("worker_code"), root.quantity, root.created_at,
+            (literal(None) if main else ProcessingRecord.no).label("processing_record_no"),
+            (literal(None) if main else ProcessingRecord.actual_work_hours).label("actual_work_hours"),
+            Inspection.no.label("inspection_no"), Inspection.qc_task_id, Inspection.inspection_type, Inspection.qc_node_code,
             Inspection.inspection_workshop_code,
             Inspection.created_at.label("inspection_created_at"),
             QualityAssignment.no.label("quality_assignment_no"), QualityAssignment.inspector_worker_code,
             QualityAssignment.created_at.label("quality_assigned_at"),
             InspectionResult.no.label("inspection_result_no"), InspectionResult.created_at.label("result_at"),
             InspectionResult.created_ledger_no.label("result_ledger_no"),
-            MaterialHandoff.received_at.label("inspection_received_at"),
+            Inspection.received_at.label("inspection_received_at"),
+            Inspection.received_quantity.label("inspection_received_quantity"),
             *(func.coalesce(getattr(InspectionResult, f"{kind}_quantity"), 0).label(f"{kind}_quantity")
               for kind in ("passed", "repair", "scrap", "lost")),
         ).select_from(root)
-        if repair:
-            result = result.join(Assignment, Assignment.no == Repair.assignment_no)
-            match = ProcessingRecord.repair_no == Repair.no
+        if main:
+            result = result.where(Inspection.inspection_type == "main", Inspection.processing_record_no.is_(None))
+            result_link = InspectionResult.inspection_no == Inspection.no
         else:
-            match = and_(ProcessingRecord.assignment_no == Assignment.no, ProcessingRecord.repair_no.is_(None))
-        return result.outerjoin(ProcessingRecord, match).outerjoin(
-            Inspection, Inspection.processing_record_no == ProcessingRecord.no,
-        ).outerjoin(MaterialHandoff, MaterialHandoff.no == Inspection.handoff_no).outerjoin(
+            match = (ProcessingRecord.repair_no == Repair.no if root is Repair else
+                     and_(ProcessingRecord.assignment_no == Assignment.no, ProcessingRecord.repair_no.is_(None)))
+            result = result.outerjoin(ProcessingRecord, match).outerjoin(
+                Inspection, Inspection.processing_record_no == ProcessingRecord.no,
+            )
+            result_link = ProcessingRecord.no == InspectionResult.processing_record_no
+        return result.outerjoin(
             QualityAssignment, QualityAssignment.inspection_no == Inspection.no,
-        ).outerjoin(InspectionResult, InspectionResult.processing_record_no == ProcessingRecord.no)
-    return union_all(statement(False), statement(True)).subquery()
+        ).outerjoin(InspectionResult, result_link)
+    return union_all(statement(Assignment), statement(Repair), statement(Inspection)).subquery()
 
 
 def _completed_nodes(session, task_ids, *, quality):
     task = aliased(OperationTask)
     query = select(task.id, func.sum(OperationLedgerLine.quantity_delta)).select_from(InspectionResultOutput).join(
         InspectionResult, InspectionResult.no == InspectionResultOutput.inspection_result_no,
-    ).join(ProcessingRecord, ProcessingRecord.no == InspectionResult.processing_record_no).join(
-        Assignment, Assignment.no == ProcessingRecord.assignment_no,
     )
     if quality:
-        query = query.join(Inspection, Inspection.processing_record_no == ProcessingRecord.no).join(
+        query = query.join(Inspection, Inspection.no == InspectionResult.inspection_no).join(
             task, task.id == Inspection.qc_task_id,
-        ).where(Inspection.qc_task_id != Assignment.task_id)
+        ).where(Inspection.inspection_type == "main")
     else:
-        query = query.join(task, task.id == Assignment.task_id)
+        query = query.join(task, task.id == InspectionResult.task_id)
     query = query.join(OperationLedgerLine, OperationLedgerLine.id == InspectionResultOutput.ledger_line_id).join(
         StockInOperation, StockInOperation.id == OperationLedgerLine.stock_in_operation_id,
     ).outerjoin(StockProgressOperation, and_(
@@ -87,7 +92,7 @@ def _completed_nodes(session, task_ids, *, quality):
     )).where(
         task.id.in_(task_ids), InspectionResultOutput.result_type == "passed",
         or_(task.node_code.is_(None), StockProgressOperation.node_code.is_not(None)),
-        StockInOperation.stock_id == Assignment.output_stock_id,
+        StockInOperation.stock_id == InspectionResult.stock_id,
     ).group_by(task.id)
     return dict(session.execute(query).all())
 
@@ -98,14 +103,15 @@ def task_metrics(session, task_ids):
         return {}
     facts = dispatch_facts()
     result = {task_id: dict.fromkeys(METRICS, 0) for task_id in ids}
+    actual = func.coalesce(facts.c.inspection_received_quantity, facts.c.quantity)
     columns = (
         func.sum(facts.c.quantity).filter(facts.c.record_kind == "assignment"),
         func.sum(facts.c.quantity).filter(facts.c.record_kind == "repair"),
         func.sum(facts.c.quantity).filter(facts.c.processing_record_no.is_not(None)),
         func.sum(facts.c.quantity).filter(facts.c.inspection_no.is_not(None)),
-        func.sum(facts.c.quantity).filter(facts.c.inspection_received_at.is_not(None)),
-        func.sum(facts.c.quantity).filter(facts.c.inspection_result_no.is_not(None)),
-        func.sum(facts.c.quantity).filter(and_(facts.c.record_kind == "repair", facts.c.inspection_result_no.is_not(None))),
+        func.sum(facts.c.inspection_received_quantity),
+        func.sum(actual).filter(facts.c.inspection_result_no.is_not(None)),
+        func.sum(actual).filter(and_(facts.c.record_kind == "repair", facts.c.inspection_result_no.is_not(None))),
         *(func.sum(getattr(facts.c, f"{kind}_quantity")) for kind in ("passed", "repair", "scrap", "lost")),
     )
     for task_id, *values in session.execute(select(facts.c.task_id, *columns).where(
@@ -129,9 +135,10 @@ def task_flow_quantities(session, task_ids):
     result = defaultdict(lambda: defaultdict(lambda: {"received_quantity": 0, "issued_quantity": 0, "accepted_output_quantity": 0}))
     if not ids:
         return {}
-    line, head = MaterialHandoffLine, MaterialHandoff
-    incoming = select(line.target_task_id, Stock.item_code, func.sum(line.quantity)).select_from(line).join(
-        head, head.no == line.handoff_no,
+    headers, lines = document_headers(), document_lines()
+    line, head = lines.c, headers.c
+    incoming = select(line.target_task_id, Stock.item_code, func.sum(line.received_quantity)).select_from(lines).join(
+        headers, head.no == line.move_no,
     ).join(Stock, Stock.id == line.target_stock_id).outerjoin(
         StockInOperation, StockInOperation.id == line.source_stock_in_operation_id,
     ).where(line.target_task_id.in_(ids), head.received_at.is_not(None),
@@ -140,12 +147,12 @@ def task_flow_quantities(session, task_ids):
     for task_id, item, quantity in session.execute(incoming):
         result[task_id][item]["received_quantity"] = int(quantity)
     outgoing = select(StockInOperation.task_id, Stock.item_code, func.sum(line.quantity),
-                      func.sum(line.quantity).filter(head.received_at.is_not(None))).select_from(line).join(
-        head, head.no == line.handoff_no,
+                      func.sum(line.received_quantity)).select_from(lines).join(
+        headers, head.no == line.move_no,
     ).join(StockInOperation, StockInOperation.id == line.source_stock_in_operation_id).join(
         Stock, Stock.id == line.stock_id,
     ).where(StockInOperation.task_id.in_(ids),
-            or_(head.confirmed_at.is_not(None), and_(head.transfer_mode == "direct", head.received_at.is_not(None))),
+            head.received_at.is_not(None),
             or_(line.target_task_id.is_(None), line.target_task_id != StockInOperation.task_id)
     ).group_by(StockInOperation.task_id, Stock.item_code)
     for task_id, item, issued, received in session.execute(outgoing):
@@ -160,24 +167,22 @@ def warehouse_receipts(session, task_ids):
         return []
     target = aliased(Stock)
     query = select(
-        Assignment.task_id.label("source_task_id"), StockInOperation.task_id.label("qc_task_id"),
-        StockProgress.entry_point_code, MaterialHandoffLine.target_warehouse_code.label("warehouse_code"),
+        InspectionResult.task_id.label("source_task_id"), StockInOperation.task_id.label("qc_task_id"),
+        StockProgress.entry_point_code, MaterialMoveLine.target_warehouse_code.label("warehouse_code"),
         Stock.item_code.label("source_item_code"), target.item_code.label("target_item_code"),
-        func.sum(MaterialHandoffLine.quantity).label("quantity"),
-    ).select_from(MaterialHandoffLine).join(MaterialHandoff, MaterialHandoff.no == MaterialHandoffLine.handoff_no).join(
-        InspectionResult, InspectionResult.no == MaterialHandoffLine.inspection_result_no,
-    ).join(ProcessingRecord, ProcessingRecord.no == InspectionResult.processing_record_no).join(
-        Assignment, Assignment.no == ProcessingRecord.assignment_no,
-    ).join(StockInOperation, StockInOperation.id == MaterialHandoffLine.source_stock_in_operation_id).join(
-        Stock, Stock.id == MaterialHandoffLine.stock_id,
-    ).join(target, target.id == MaterialHandoffLine.target_stock_id).join(
-        StockProgress, StockProgress.id == MaterialHandoffLine.target_progress_id,
+        func.sum(move_received_quantity()).label("quantity"),
+    ).select_from(MaterialMoveLine).join(MaterialMove, MaterialMove.no == MaterialMoveLine.move_no).join(
+        InspectionResult, InspectionResult.no == MaterialMoveLine.inspection_result_no,
+    ).join(StockInOperation, StockInOperation.id == MaterialMoveLine.source_stock_in_operation_id).join(
+        Stock, Stock.id == MaterialMoveLine.stock_id,
+    ).join(target, target.id == MaterialMoveLine.target_stock_id).join(
+        StockProgress, StockProgress.id == MaterialMoveLine.target_progress_id,
     ).where(
-        MaterialHandoff.handoff_type == "warehouse_in", MaterialHandoff.received_at.is_not(None),
-        MaterialHandoffLine.result_type == "passed",
-        or_(Assignment.task_id.in_(ids), StockInOperation.task_id.in_(ids)),
+        MaterialMove.move_type == "warehouse_in", MaterialMove.received_at.is_not(None),
+        MaterialMoveLine.result_type == "passed",
+        or_(InspectionResult.task_id.in_(ids), StockInOperation.task_id.in_(ids)),
     )
     return [dict(row) for row in session.execute(query.group_by(
-        Assignment.task_id, StockInOperation.task_id, StockProgress.entry_point_code,
-        MaterialHandoffLine.target_warehouse_code, Stock.item_code, target.item_code,
+        InspectionResult.task_id, StockInOperation.task_id, StockProgress.entry_point_code,
+        MaterialMoveLine.target_warehouse_code, Stock.item_code, target.item_code,
     )).mappings()]

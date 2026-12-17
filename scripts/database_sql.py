@@ -20,11 +20,12 @@ SCHEMA_FILES = _files("schema", (
     "07_operation_tasks_and_assignments.sql",
     "08_quality_inspections.sql",
     "09_warehouse_and_department_stock.sql",
-    "10_material_handoffs_and_sales.sql",
+    "10_material_moves_and_sales.sql",
     "11_operation_ledger.sql",
     "12_cross_table_references.sql",
     "13_reference_integrity.sql",
     "14_immutable_facts.sql",
+    "15_active_business_views.sql",
 ))
 
 BASE_DATA_FILES = _files("seed/base", (
@@ -37,4 +38,6 @@ DEMO_DATA_FILES = _files("seed/demo", (
     "01_grinding_and_qc_catalogs.sql",
     "02_sample_customers.sql",
     "03_engineering_products.sql",
+    "04_customer_orders.sql",
+    "05_production_plans.sql",
 ))

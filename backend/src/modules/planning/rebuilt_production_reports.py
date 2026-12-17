@@ -28,9 +28,9 @@ from modules.planning.rebuilt_report_data import (
 )
 from modules.sales.rebuilt_customer_api import customer_names_by_codes
 
-IDENTITY = (Column("plan_type", "计划类型"), Column("plan_no", "计划号"), Column("order_no", "订单号"),
+IDENTITY = (Column("plan_type", "计划类型"), Column("plan_no", "计划号"), Column("order_no", "客户单号"),
             Column("product_code", "厂编"), Column("version", "版本"), Column("edition", "版号"),
-            Column("item_code", "物料"), Column("item_name", "物料名称"))
+            Column("item_code", "物料编码"), Column("item_name", "物料名称"))
 METRIC_LABELS = ("普通派工目标数", "返修目标数", "加工提交目标数", "送检目标数", "QC实收数", "结果登记目标数",
                  "复检目标数", "累计合格判定数", "累计返修判定数", "累计报废判定数", "遗失数", "本工序合格完成数")
 
@@ -102,7 +102,7 @@ def _department(filters):
         totals = task_metrics(session, {row["task_id"] for row in rows})
         for row in rows:
             row.update(totals[row["task_id"]])
-    columns = (*IDENTITY, Column("node_code", "实际节点"), Column("operation_node_code", "工序定义"),
+    columns = (*IDENTITY, Column("node_code", "节点编码"), Column("operation_node_code", "工序编码"),
                Column("customer_name", "客户"), Column("delivery_date", "订单交期"), Column("due_date", "工序交料日期"),
                number("task_quantity", "工序计划数"), *(number(key, title) for key, title in zip(METRICS, METRIC_LABELS, strict=True)))
     return ReportData(f"{DEPARTMENT_NAMES[filters.department_code]}生产进度", columns, query, ("id",), enrich)

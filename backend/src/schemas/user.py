@@ -1,4 +1,4 @@
-from typing import Annotated, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -33,9 +33,8 @@ class UserResponse(UserModel):
     workshop_codes: list[str] | None
     operation_node_codes: list[str] | None
     account_department: str | None
-    position: Literal['administrator', 'supervisor', 'clerk', 'worker']
+    position: Literal['administrator', 'supervisor', 'clerk']
     permissions: list[str]
-    worker_code: str | None
 
 
 class LoginResponse(UserModel):
@@ -53,16 +52,15 @@ class MessageResponse(UserModel):
 
 
 class DepartmentAccountCreate(UserModel):
-    worker_code: str | None = Field(default=None, min_length=1, max_length=100)
+    scope_node_code: str | None = Field(default=None, min_length=1, max_length=100)
     username: str = Field(min_length=1, max_length=50, pattern=r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
     name: str = Field(min_length=1, max_length=100)
     department: str = Field(min_length=1, max_length=50)
-    position: Literal['supervisor', 'clerk', 'worker']
+    position: Literal['supervisor', 'clerk']
     password: str = Field(min_length=8, max_length=100)
 
 
 class DepartmentAccountUpdate(UserModel):
-    worker_code: str | None = Field(default=None, min_length=1, max_length=100)
     name: str = Field(min_length=1, max_length=100)
     password: str | None = Field(default=None, min_length=8, max_length=100)
     revision: int = Field(ge=1)
@@ -75,8 +73,7 @@ class AccountStateUpdate(UserModel):
 
 class AccountPermissionsUpdate(UserModel):
     permissions: list[str] | None = Field(max_length=150)
-    workshop_codes: list[Annotated[str, Field(min_length=1, max_length=50)]] | None = Field(default=None, max_length=150)
-    operation_node_codes: list[Annotated[str, Field(min_length=1, max_length=50)]] | None = Field(default=None, max_length=150)
+    scope_node_code: str | None = Field(default=None, min_length=1, max_length=100)
     revision: int = Field(ge=1)
 
 
@@ -120,19 +117,10 @@ class AccountDepartment(UserModel):
     basic_permission_groups: list[BasicPermissionGroup]
     supervisor: list[str]
     clerk: list[str]
-    worker: list[str]
-    worker_permissions: list[OperationPermission]
     workshops: list[AccountWorkshop]
     operation_nodes: list[AccountOperationNode]
-
-
-class InspectionWorkerChoice(UserModel):
-    code: str
-    name: str
-    workshop_code: str
 
 
 class AccountDirectory(UserModel):
     accounts: list[ManagedAccount]
     departments: list[AccountDepartment]
-    inspection_workers: list[InspectionWorkerChoice]

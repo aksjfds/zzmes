@@ -1,6 +1,6 @@
 from domain.time import business_iso, utc_now
 from query_filters import time_ordering
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -43,7 +43,7 @@ def _serialize(session, orders):
         'created_at': business_iso(order.created_at),
         'closed_by': order.closed_by,
         'closed_at': business_iso(order.closed_at),
-        'is_closed': order.closed_at is not None,
+        'status': order.status,
         'revision': order.revision,
         'items': grouped.get(order.no, []),
     } for order in orders]
@@ -69,10 +69,8 @@ def list_orders(session, filters, customer_numbers: set[str]):
         statement = statement.where(_matching_customer_code(filters.customer_product_code.strip()))
     if filters.order_no is not None:
         statement = statement.where(CustomerOrder.no == filters.order_no.strip())
-    if filters.is_closed is not None:
-        statement = statement.where(
-            CustomerOrder.closed_at.is_not(None) if filters.is_closed else CustomerOrder.closed_at.is_(None)
-        )
+    if filters.status is not None:
+        statement = statement.where(CustomerOrder.status == filters.status)
     ranges = (
         (CustomerOrder.order_date, filters.order_date_from, filters.order_date_to),
         (CustomerOrder.delivery_date, filters.delivery_date_from, filters.delivery_date_to),
@@ -117,19 +115,51 @@ def create_order(session, payload, *, actor_user_id):
     order = session.scalar(statement)
     if order is None:
         raise DomainError('order_no_exists', '客户单号已存在', status_code=409, path='order_no')
-    session.add_all(CustomerOrderItem(order_no=order.no, **item.model_dump()) for item in payload.items)
+    return _save_items(session, order, payload.items)
+
+
+def _save_items(session, order, items):
+    session.add_all(CustomerOrderItem(order_no=order.no, **item.model_dump()) for item in items)
     session.flush()
     return _serialize(session, [order])[0]
 
 
-def close_order(session, order_no, *, expected_revision, actor_user_id):
-    order = require_order(session, order_no, lock=True)
-    if order.closed_at is not None:
-        return _serialize(session, [order])[0]
+def _lock_current(session, number, expected_revision):
+    order = require_order(session, number, lock=True)
     if order.revision != expected_revision:
         raise DomainError('customer_order_changed', '订单已变化，请刷新后重试', status_code=409)
-    order.closed_at = utc_now()
-    order.closed_by = actor_user_id
+    return order
+
+
+def update_draft(session, payload):
+    order = _lock_current(session, payload.no, payload.expected_revision)
+    if order.status != 'draft':
+        raise DomainError('customer_order_not_draft', '只有草稿订单可以编辑', status_code=409)
+    order.customer_code = payload.customer_code
+    order.order_date = payload.order_date
+    order.delivery_date = payload.delivery_date
+    order.note = payload.note
+    order.revision += 1
+    session.execute(delete(CustomerOrderItem).where(CustomerOrderItem.order_no == order.no))
+    return _save_items(session, order, payload.items)
+
+
+_TRANSITIONS = {
+    'publish': ({'draft'}, 'published'),
+    'cancel': ({'draft', 'published'}, 'cancelled'),
+    'close': ({'published', 'completed'}, 'closed'),
+}
+
+
+def change_order_status(session, order_no, action, *, expected_revision, actor_user_id):
+    order = _lock_current(session, order_no, expected_revision)
+    allowed, target = _TRANSITIONS[action]
+    if order.status not in allowed:
+        raise DomainError('customer_order_transition_invalid', '当前订单状态不允许该操作', status_code=409)
+    order.status = target
+    if target == 'closed':
+        order.closed_at = utc_now()
+        order.closed_by = actor_user_id
     order.revision += 1
     session.flush()
     return _serialize(session, [order])[0]

@@ -4,10 +4,11 @@ import {
   PROCESS_FLOW_LABEL_WEIGHT, PROCESS_FLOW_NODE_HEIGHT, processDepartmentColors, processNodeColors,
 } from '@/shared/process-flow/appearance'
 import type { ProductionOperation } from '@/features/production-departments'
-import { departmentShortcutKey, processDepartmentLabel } from '../composables/processDepartmentNodes'
+import { processDepartmentLabel } from '../composables/processDepartmentNodes'
+import { departmentShortcutKey } from '../domain/productRoute'
 import type { BomItem } from '../domain/types'
 
-defineProps<{ bomItems: BomItem[]; departmentNodes: ProductionOperation[]; placedBomIds: number[]; loading?: boolean }>()
+defineProps<{ bomItems: BomItem[]; departmentNodes: ProductionOperation[]; placedPartCodes: string[]; loading?: boolean }>()
 const nodeMetrics = {
   '--node-font-family': PROCESS_FLOW_FONT_FAMILY,
   '--node-font-size': `${PROCESS_FLOW_FONT_SIZE}px`,
@@ -21,6 +22,10 @@ const emit = defineEmits<{
   dragDepartment: [department: ProductionOperation]; addDepartment: [department: ProductionOperation]
 }>()
 let pointerType = 'mouse'
+function shortcutTitle(department: ProductionOperation) {
+  const key = departmentShortcutKey(department)
+  return key ? `选中节点后按 ${key} 接续${processDepartmentLabel(department)}` : undefined
+}
 function startPointer(event: PointerEvent, drag: () => void) {
   pointerType = event.pointerType
   if (pointerType === 'mouse') drag()
@@ -35,7 +40,7 @@ function addOnTap(event: MouseEvent, add: () => void) {
     <section class="palette-group">
       <h4>配件 <span>{{ bomItems.length }}</span></h4>
       <div class="palette-nodes">
-        <button v-for="(part, index) in bomItems" :key="part.id ?? part.part_no" type="button" class="palette-node" :style="{ backgroundColor: processNodeColors.part.fill }" :disabled="!part.id || placedBomIds.includes(part.id)" @pointerdown="startPointer($event, () => emit('dragPart', part))" @click="addOnTap($event, () => emit('addPart', part))">
+        <button v-for="(part, index) in bomItems" :key="part.part_code" type="button" class="palette-node" :style="{ backgroundColor: processNodeColors.part.fill }" :disabled="!part.part_code || placedPartCodes.includes(part.part_code)" @pointerdown="startPointer($event, () => emit('dragPart', part))" @click="addOnTap($event, () => emit('addPart', part))">
           <span class="palette-node-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><text x="12" y="12" text-anchor="middle" dominant-baseline="central">{{ index + 1 }}</text></svg>
           </span>
@@ -47,10 +52,10 @@ function addOnTap(event: MouseEvent, add: () => void) {
     <section class="palette-group">
       <h4>工序 <span>{{ departmentNodes.length }}</span></h4>
       <div class="palette-nodes">
-        <p v-if="loading">正在加载工序…</p>
-        <button v-for="(department, index) in departmentNodes" :key="department.code" type="button" class="palette-node" :title="`选中画布节点后按 ${departmentShortcutKey(department, index).toUpperCase()} 接续${processDepartmentLabel(department)}`" :style="{ backgroundColor: processDepartmentColors(department.code).fill }" @pointerdown="startPointer($event, () => emit('dragDepartment', department))" @click="addOnTap($event, () => emit('addDepartment', department))">
+        <p v-if="loading">加载工序中…</p>
+        <button v-for="department in departmentNodes" :key="department.code" type="button" class="palette-node" :title="shortcutTitle(department)" :style="{ backgroundColor: processDepartmentColors(department.code).fill }" @pointerdown="startPointer($event, () => emit('dragDepartment', department))" @click="addOnTap($event, () => emit('addDepartment', department))">
           <span class="palette-node-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><text x="12" y="12" text-anchor="middle" dominant-baseline="central">{{ departmentShortcutKey(department, index).toUpperCase() }}</text></svg>
+            <svg viewBox="0 0 24 24"><text x="12" y="12" text-anchor="middle" dominant-baseline="central">{{ departmentShortcutKey(department) }}</text></svg>
           </span>
           <span class="palette-node-label">{{ processDepartmentLabel(department) }}</span>
         </button>

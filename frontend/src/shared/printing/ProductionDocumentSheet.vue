@@ -2,7 +2,7 @@
 import { formatBusinessDateTime } from '@/shared/format/dateTime'
 import { computed, ref } from 'vue'
 import DocumentQrCode from './DocumentQrCode.vue'
-import { documentScanText, type DocumentScanField } from './documentScanText'
+import { documentScanText } from './documentScanText'
 const element = ref<HTMLElement>()
 defineExpose({ element })
 const props = defineProps<{
@@ -11,20 +11,14 @@ const props = defineProps<{
   fields: [string, string | null, string?][]
   time?: string
   quality?: boolean
-  scanFields?: DocumentScanField[]
-  scanDetails?: string[]
 }>()
 const displayedNumber = computed(() => props.number || '未出料')
-const scanText = computed(() => documentScanText(props.title, displayedNumber.value, [
-  ...(props.scanFields ?? props.fields),
-  ...(props.time ? [['时间', formatBusinessDateTime(props.time)] as const] : []),
-], props.scanDetails))
 </script>
 <template>
   <article ref="element" class="production-document-sheet">
     <header>
       <div class="document-heading"><h1>{{ title }}</h1><p>单据编号：{{ displayedNumber }}</p></div>
-      <DocumentQrCode class="document-qr" :text="scanText" />
+      <DocumentQrCode v-if="number" class="document-qr" :text="documentScanText(number)" />
     </header>
     <table><tbody><tr v-for="[label, value, slotName] in fields" :key="label"><th>{{ label }}</th><td><slot :name="slotName || 'field'">{{ value || '—' }}</slot></td></tr></tbody></table>
     <slot name="details" />

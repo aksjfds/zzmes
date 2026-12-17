@@ -127,11 +127,10 @@
 :root .el-pagination button:disabled { background: transparent; }
 
 :root .el-dialog {
-  --erp-dialog-gap: clamp(16px, 5vh, 40px);
   display: flex;
   flex-direction: column;
   max-width: calc(100vw - 32px);
-  max-height: calc(100dvh - var(--erp-dialog-gap) * 2);
+  max-height: 85dvh;
   margin: auto;
   padding: 0;
   overflow: hidden;
@@ -140,18 +139,14 @@
   background: var(--erp-surface);
   box-shadow: var(--erp-shadow-md);
 }
-:root .el-dialog.handoff-document-dialog {
-  width: min(760px, 96vw);
-  height: min(720px, calc(100dvh - var(--erp-dialog-gap) * 2));
-}
-:root .handoff-document-dialog > .el-dialog__body { flex: 1; }
 :root .el-dialog__header { flex-shrink: 0; padding: 20px 24px 16px; border-bottom: 1px solid var(--erp-border); }
 :root .el-dialog__header.show-close { padding-right: 60px; }
 :root .el-dialog__title { color: var(--erp-text); font-size: 20px; font-weight: 600; line-height: 1.5; }
 :root .el-dialog__headerbtn { top: 14px; right: 14px; width: 32px; height: 32px; border-radius: 8px; }
 :root .el-dialog__headerbtn:hover,
 :root .el-drawer__close-btn:hover { background: var(--erp-surface-sunken); }
-:root .el-dialog__body { min-height: 0; padding: 20px 24px; overflow: auto; color: var(--erp-text); }
+:root .el-dialog__body::-webkit-scrollbar { display: none; }
+:root .el-dialog__body { min-height: 0; scrollbar-width: none; padding: 24px; overflow: auto; color: var(--erp-text); }
 :root .el-dialog__footer { flex-shrink: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 16px 24px; border-top: 1px solid var(--erp-border); background: var(--erp-surface-muted); }
 :root .el-dialog__footer .el-button { margin-left: 0; }
 :root .el-drawer { background: var(--erp-bg); box-shadow: var(--erp-shadow-md); }
@@ -162,11 +157,6 @@
 :root .el-drawer__body { min-height: 0; padding: 24px; }
 :root .el-drawer__close-btn { display: grid; width: 32px; height: 32px; flex-shrink: 0; place-items: center; border-radius: 8px; color: var(--erp-text-secondary); }
 :root .el-drawer__footer { padding: 16px 24px; border-top: 1px solid var(--erp-border); background: var(--erp-surface); }
-:root .el-message-box { --el-messagebox-width: 380px; max-width: min(var(--el-messagebox-width), calc(100vw - 32px)); border: 1px solid var(--erp-border); border-radius: 12px; padding: 24px; background: var(--erp-surface); }
-:root .el-message-box__title { font-size: 20px; font-weight: 600; }
-:root .el-message-box__content { color: var(--erp-text-secondary); line-height: 1.7; }
-:root .el-message-box__btns { flex-wrap: wrap; gap: 8px; }
-:root .el-message-box__btns .el-button { margin: 0; }
 
 :root .el-popper { max-width: calc(100vw - 24px); }
 :root .el-popper.erp-table-overflow {
@@ -199,7 +189,7 @@
 :root .el-empty__description p { color: var(--erp-text-muted); font-size: 14px; }
 
 @media (max-width: 760px) {
-  :root .el-dialog { max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); margin: auto; }
+  :root .el-dialog { max-width: calc(100vw - 24px); max-height: 85dvh; margin: auto; }
   :root .el-dialog__header,
   :root .el-drawer__header { padding: 16px; }
   :root .el-dialog__body,
@@ -234,7 +224,7 @@
   :root .el-dialog { width: calc(100vw - 24px); }
   :root .el-dialog__title { display: block; overflow-wrap: anywhere; }
   :root .el-dialog__body { overscroll-behavior: contain; }
-  :root .el-dialog__body > p { overflow-wrap: anywhere; }
+  :root .dialog-content > p { overflow-wrap: anywhere; }
   :root .el-dialog .el-form-item__content > .el-select,
   :root .el-dialog .el-form-item__content > .el-input-number { width: 100%; }
   :root .el-dialog__footer .el-button { flex: 1 1 auto; }

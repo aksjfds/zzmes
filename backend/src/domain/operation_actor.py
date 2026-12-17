@@ -10,7 +10,6 @@ class OperationActor:
     scope: str | None
     permissions: frozenset[str]
     position: str | None = None
-    worker_code: str | None = None
 
     @property
     def department_code(self):
@@ -22,5 +21,5 @@ class OperationActor:
             "department_code": self.department_code,
             "operation_node_codes": sorted(nodes) if nodes is not None else None,
             "workshop_codes": sorted(shops) if shops is not None else None,
-            "permissions": sorted(self.permissions), "worker_code": self.worker_code,
+            "permissions": sorted(self.permissions),
         }

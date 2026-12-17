@@ -8,7 +8,7 @@ class CatalogModel(BaseModel):
 
 
 class WorkshopRecordInput(CatalogModel):
-    workshop_code: str = Field(min_length=1, max_length=50)
+    workshop_code: str | None = Field(default=None, min_length=1, max_length=50)
     name: str = Field(min_length=1, max_length=100)
     enabled: bool = True
 
@@ -47,12 +47,12 @@ class RebuiltProcessCreate(WorkshopRecordInput):
 
 
 class RebuiltWorkerRecord(RebuiltWorkerCreate):
-    workshop_name: str
+    workshop_name: str | None
     department_code: str
 
 
 class RebuiltProcessRecord(RebuiltProcessCreate):
-    workshop_name: str
+    workshop_name: str | None
     department_code: str
 
 

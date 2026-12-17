@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { SelectDialog } from '@/shared/dialog'
 import { computed, ref, toRaw, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type LogicFlow from '@logicflow/core'
@@ -7,9 +8,8 @@ import type { BomItem, ProcessFlow } from '../domain/types'
 import { nodeChoices, processDepartmentNodeConfig, type NodeChoiceKind } from '../composables/processDepartmentNodes'
 import { useLogicFlowInstance } from '../composables/useLogicFlowInstance'
 import { PROCESS_FLOW_GRID_SIZE } from '@/shared/process-flow/appearance'
-import { qcWarehouseAttachment } from '@/shared/process-flow/qcWarehouseNodes'
 
-const props = defineProps<{ modelValue: ProcessFlow; bomItems: Pick<BomItem, 'id' | 'part_name'>[]; departmentNodes?: ProductionOperation[]; readonly?: boolean; expandQcWarehouse?: boolean }>()
+const props = defineProps<{ modelValue: ProcessFlow; bomItems: Pick<BomItem, 'part_code' | 'part_name'>[]; departmentNodes?: ProductionOperation[]; readonly?: boolean }>()
 const emit = defineEmits<{
   'update:modelValue': [flow: ProcessFlow]
 }>()
@@ -21,15 +21,12 @@ const choiceDialog = computed({
   get: () => !!choosing.value,
   set: (open: boolean) => { if (!open) choosing.value = undefined },
 })
-const partNames = computed(() => new Map(props.bomItems.flatMap(part =>
-  part.id === undefined ? [] : [[part.id, part.part_name] as const],
-)))
+const partNames = computed(() => new Map(props.bomItems.map(part => [part.part_code, part.part_name])))
 let emittedFlow: ProcessFlow | undefined
 const {
   currentFlow, handleKeydown, instance, renderFlow, setReadonly, setNodeChoice,
 } = useLogicFlowInstance(containerRef, {
   initialFlow: () => props.modelValue, readonly: () => Boolean(props.readonly),
-  mergeQcWarehouse: () => !props.expandQcWarehouse,
   partNames: () => partNames.value,
   departmentNodes: () => props.departmentNodes ?? [],
   onChange: flow => { emittedFlow = flow; emit('update:modelValue', flow) },
@@ -48,14 +45,14 @@ watch(() => props.modelValue, (flow) => {
 })
 
 function partConfig(part: BomItem): LogicFlow.NodeConfig | undefined {
-  if (!part.id || props.readonly) return
-  if (currentFlow().nodes.some(node => node.type === 'part' && node.bom_item_id === part.id)) {
-    ElMessage.warning('该配件已放入流程图')
+  if (!part.part_code || props.readonly) return
+  if (currentFlow().nodes.some(node => node.type === 'part' && node.part_code === part.part_code)) {
+    ElMessage.warning('配件已在流程图中')
     return
   }
   return {
-    type: 'part', x: 0, y: 0, text: `${part.part_no} · ${part.part_name}`,
-    properties: { bomItemId: part.id, partDisplayName: part.part_name },
+    type: 'part', x: 0, y: 0, text: `${part.part_code} · ${part.part_name}`,
+    properties: { partCode: part.part_code, partDisplayName: part.part_name },
   }
 }
 function dragPart(part: BomItem) {
@@ -79,13 +76,9 @@ function addDepartment(department: ProductionOperation) { add(processDepartmentN
 function focusElement(id?: string) {
   const lf = instance.value
   if (!id || !lf) return
-  const visibleId = lf.getModelById(id) ? id : lf.graphModel.nodes.find(node => {
-    const attachment = qcWarehouseAttachment(node.properties)
-    return attachment?.warehouse.id === id || attachment?.edge.id === id
-  })?.id
-  if (!visibleId) return
-  lf.selectElementById(visibleId)
-  lf.focusOn({ id: visibleId })
+  if (!lf.getModelById(id)) return
+  lf.selectElementById(id)
+  lf.focusOn({ id })
 }
 function confirmNodeChoice() {
   const choice = choosing.value
@@ -122,8 +115,8 @@ defineExpose({ dragPart, addPart, dragDepartment, addDepartment, focusElement, g
 
 <template>
   <div ref="containerRef" class="flow-canvas" :class="{ 'is-readonly': readonly }" @keydown.capture="handleKeydown" />
-  <ElDialog v-model="choiceDialog" :title="choiceConfig?.title" :width="choosing?.kind === 'warehouse' ? 'min(420px, 94vw)' : 'min(480px, 94vw)'"
-    align-center append-to-body @keydown.capture="handleChoiceKeydown">
+  <SelectDialog v-model="choiceDialog" :title="choiceConfig?.title" @keydown.capture="handleChoiceKeydown" size="sm"
+    :disabled="!choosing?.value" @confirm="confirmNodeChoice">
     <ElSelect v-if="choosing?.kind === 'warehouse' && choiceConfig" v-model="choosing.value" :aria-label="choiceConfig.title"
       :placeholder="choiceConfig.title" class="warehouse-choice">
       <ElOption v-for="option in choiceConfig.options" :key="option.value" :value="option.value" :label="option.label" />
@@ -131,18 +124,14 @@ defineExpose({ dragPart, addPart, dragDepartment, addDepartment, focusElement, g
     <template v-else-if="choosing && choiceConfig">
       <div ref="choiceOptions" class="node-choice" role="group" :aria-label="choiceConfig.title">
         <button v-for="(option, index) in choiceConfig.options" :key="option.value" type="button" class="node-choice__option"
-          :aria-pressed="choosing.value === option.value" :aria-keyshortcuts="String(index + 1)" @click="choosing.value = option.value">
+          :aria-pressed="choosing.value === option.value" :aria-keyshortcuts="String(index + 1)" @click="choosing.value = option.value" @dblclick="confirmNodeChoice">
           <kbd aria-hidden="true">{{ index + 1 }}</kbd>
           <span>{{ option.label }}</span>
         </button>
       </div>
       <p class="node-choice__hint">数字键选择 · Enter 确认</p>
     </template>
-    <template #footer>
-      <ElButton @click="choiceDialog = false">取消</ElButton>
-      <ElButton type="primary" :disabled="!choosing?.value" @click="confirmNodeChoice">确认</ElButton>
-    </template>
-  </ElDialog>
+  </SelectDialog>
 </template>
 
 <style scoped>

@@ -175,12 +175,10 @@ class StockProgressProcess(Base):
         ),
         UniqueConstraint(
             "progress_id",
-            "step_no",
             "process_code",
-            name="uq_stock_progress_process_progress_id_step_no_process_code",
+            name="uq_stock_progress_process_progress_id_process_code",
             postgresql_nulls_not_distinct=True,
         ),
-        CheckConstraint("step_no IS NULL OR step_no > 0", name="ck_stock_progress_process_step_no_4"),
         Index("idx_stock_progress_process_task_id", "task_id"),
         Index("idx_stock_progress_process_process_code", "process_code"),
     )
@@ -189,7 +187,6 @@ class StockProgressProcess(Base):
     progress_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     task_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     process_code: Mapped[str] = mapped_column(Text, nullable=False)
-    step_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class StockInOperation(Base):
@@ -222,7 +219,6 @@ class StockInOperation(Base):
             "stock_id",
             "task_id",
             "department_code",
-            "current_step_no",
             "progress_id",
             "processing_worker_code",
             "inspection_worker_code",
@@ -239,10 +235,6 @@ class StockInOperation(Base):
         CheckConstraint(
             "num_nonnulls(processing_worker_code, inspection_worker_code) <= 1",
             name="ck_stock_in_operation_num_nonnulls_11",
-        ),
-        CheckConstraint(
-            "current_step_no IS NULL OR current_step_no > 0",
-            name="ck_stock_in_operation_current_step_no_12",
         ),
         CheckConstraint(
             "work_status IN ('idle', 'processing', 'pending_inspection', 'inspecting', "
@@ -292,7 +284,6 @@ class StockInOperation(Base):
     stock_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     task_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     department_code: Mapped[str] = mapped_column(Text, nullable=False)
-    current_step_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
     progress_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     processing_worker_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     inspection_worker_code: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -357,9 +348,9 @@ class StockInTransit(Base):
     __tablename__ = "stock_in_transit"
     __table_args__ = (
         ForeignKeyConstraint(
-            ["handoff_line_id"],
-            ["material_handoff_line.id"],
-            name="fk_stock_in_transit_handoff_line_id",
+            ["move_line_id"],
+            ["material_move_line.id"],
+            name="fk_stock_in_transit_move_line_id",
         ),
         ForeignKeyConstraint(["stock_id"], ["stock.id"], name="fk_stock_in_transit_stock_id"),
         ForeignKeyConstraint(
@@ -387,30 +378,20 @@ class StockInTransit(Base):
             ["stock_progress.id","stock_progress.stock_id"],
             name="fk_stock_in_transit_progress_id_stock_id",
         ),
-        UniqueConstraint("handoff_line_id", name="uq_stock_in_transit_handoff_line_id"),
+        UniqueConstraint("move_line_id", name="uq_stock_in_transit_move_line_id"),
         UniqueConstraint("id", "stock_id", name="uq_stock_in_transit_id_stock_id"),
         CheckConstraint("quantity BETWEEN 0 AND 9007199254740991", name="ck_stock_in_transit_quantity_10"),
         CheckConstraint(
             "(source_location_type = 'operation' AND source_task_id IS NOT NULL AND "
             "source_warehouse_code IS NULL) OR (source_location_type = 'warehouse' AND "
-            "source_warehouse_code IS NOT NULL AND source_task_id IS NULL AND source_step_no IS "
-            "NULL)",
+            "source_warehouse_code IS NOT NULL AND source_task_id IS NULL)",
             name="ck_stock_in_transit_source_location_type_11",
         ),
         CheckConstraint(
             "(target_location_type = 'operation' AND target_task_id IS NOT NULL AND "
             "target_warehouse_code IS NULL) OR (target_location_type = 'warehouse' AND "
-            "target_warehouse_code IS NOT NULL AND target_task_id IS NULL AND target_step_no IS "
-            "NULL)",
+            "target_warehouse_code IS NOT NULL AND target_task_id IS NULL)",
             name="ck_stock_in_transit_target_location_type_12",
-        ),
-        CheckConstraint(
-            "source_step_no IS NULL OR source_step_no > 0",
-            name="ck_stock_in_transit_source_step_no_13",
-        ),
-        CheckConstraint(
-            "target_step_no IS NULL OR target_step_no > 0",
-            name="ck_stock_in_transit_target_step_no_14",
         ),
         CheckConstraint(
             "quality_status IN ('unclassified', 'passed', 'repair', 'scrap')",
@@ -453,15 +434,13 @@ class StockInTransit(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, nullable=False)
-    handoff_line_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    move_line_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     stock_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     source_location_type: Mapped[str] = mapped_column(Text, nullable=False)
     source_task_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    source_step_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source_warehouse_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     target_location_type: Mapped[str] = mapped_column(Text, nullable=False)
     target_task_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    target_step_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
     target_warehouse_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     progress_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     quality_status: Mapped[str] = mapped_column(Text, nullable=False)
@@ -471,6 +450,8 @@ class StockInTransit(Base):
 class MaterialRequest(Base):
     __tablename__ = "material_request"
     __table_args__ = (
+        ForeignKeyConstraint(["reversed_by"], ["operation_reversal.reversal_ledger_no"], name="fk_material_request_reversed_by"),
+        Index("idx_material_request_reversed_by", "reversed_by", postgresql_where=text("reversed_by IS NOT NULL")),
         CheckConstraint("btrim(no) <> ''", name="ck_material_request_btrim_1"),
         ForeignKeyConstraint(
             ["warehouse_code"],
@@ -496,6 +477,7 @@ class MaterialRequest(Base):
         Index("idx_material_request_created_ledger_no_reference", "created_ledger_no"),
     )
 
+    reversed_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     no: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
     created_by: Mapped[int] = mapped_column(BigInteger, nullable=False)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
@@ -531,253 +513,228 @@ class MaterialRequestItem(Base):
     quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
-class MaterialHandoff(Base):
-    __tablename__ = "material_handoff"
+class MaterialMove(Base):
+    __tablename__ = "material_move"
     __table_args__ = (
-        CheckConstraint(
-            "(handoff_type NOT IN ('inspection', 'passed_transfer', 'repair_transfer') OR transfer_mode = 'direct') "
-            "AND (handoff_type NOT IN ('requisition', 'operation_transfer', 'warehouse_in') OR transfer_mode = 'transit') "
-            "AND (handoff_type <> 'scrap_in' OR from_department_code <> 'qc' OR transfer_mode = 'transit')",
-            name="ck_material_handoff_mode",
-        ),
-        CheckConstraint("btrim(no) <> ''", name="ck_material_handoff_btrim_1"),
-        ForeignKeyConstraint(["request_no"], ["material_request.no"], name="fk_material_handoff_request_no"),
+        ForeignKeyConstraint(["reversed_by"], ["operation_reversal.reversal_ledger_no"], name="fk_material_move_reversed_by"),
+        Index("idx_material_move_reversed_by", "reversed_by", postgresql_where=text("reversed_by IS NOT NULL")),
+        CheckConstraint("btrim(no) <> ''", name="ck_material_move_btrim_1"),
+        ForeignKeyConstraint(["request_no"], ["material_request.no"], name="fk_material_move_request_no"),
         ForeignKeyConstraint(
             ["from_department_code"],
             ["department.code"],
-            name="fk_material_handoff_from_department_code",
+            name="fk_material_move_from_department_code",
         ),
         ForeignKeyConstraint(
             ["to_department_code"],
             ["department.code"],
-            name="fk_material_handoff_to_department_code",
+            name="fk_material_move_to_department_code",
         ),
-        ForeignKeyConstraint(["confirmed_by"], ["users.id"], name="fk_material_handoff_confirmed_by"),
-        ForeignKeyConstraint(["received_by"], ["users.id"], name="fk_material_handoff_received_by"),
-        UniqueConstraint("request_no", name="uq_material_handoff_request_no"),
+        ForeignKeyConstraint(
+            ["sent_ledger_no", "sent_by", "sent_at"],
+            ["operation_ledger.no", "operation_ledger.actor_id", "operation_ledger.operated_at"],
+            name="fk_material_move_sent_ledger", deferrable=True, initially="DEFERRED",
+        ),
         CheckConstraint(
-            "handoff_type IN ('requisition', 'inspection', 'passed_transfer', 'repair_transfer', "
+            "(sent_by IS NULL) = (sent_at IS NULL) AND (sent_at IS NULL) = (sent_ledger_no IS NULL) "
+            "AND sent_at >= created_at AND (received_at IS NULL OR (sent_at IS NOT NULL AND received_at >= sent_at))",
+            name="ck_material_move_send",
+        ),
+        Index("idx_material_move_sent_ledger", "sent_ledger_no", postgresql_where=text("sent_ledger_no IS NOT NULL")),
+        ForeignKeyConstraint(["received_by"], ["users.id"], name="fk_material_move_received_by"),
+        Index("uq_material_move_request_no", "request_no", unique=True, postgresql_where=text("reversed_by IS NULL")),
+        Index("idx_material_move_request_no_history", "request_no"),
+        CheckConstraint(
+            "move_type IN ('requisition', 'passed_transfer', 'repair_transfer', "
             "'operation_transfer', 'warehouse_in', 'scrap_in')",
-            name="ck_material_handoff_handoff_type_8",
-        ),
-        CheckConstraint("transfer_mode IN ('direct', 'transit')", name="ck_material_handoff_transfer_mode_9"),
-        CheckConstraint(
-            "(confirmed_by IS NULL) = (confirmed_at IS NULL) AND (confirmed_at IS NULL) = "
-            "(confirmed_ledger_no IS NULL)",
-            name="ck_material_handoff_confirmed_by_10",
+            name="ck_material_move_move_type_8",
         ),
         CheckConstraint(
             "(received_by IS NULL) = (received_at IS NULL) AND (received_at IS NULL) = "
             "(received_ledger_no IS NULL)",
-            name="ck_material_handoff_received_by_11",
+            name="ck_material_move_received_by_11",
         ),
         CheckConstraint(
-            "transfer_mode <> 'direct' OR confirmed_at IS NULL",
-            name="ck_material_handoff_transfer_mode_12",
+            "(move_type = 'requisition') = (request_no IS NOT NULL)",
+            name="ck_material_move_move_type_14",
         ),
         CheckConstraint(
-            "transfer_mode <> 'transit' OR received_at IS NULL OR confirmed_at IS NOT NULL",
-            name="ck_material_handoff_transfer_mode_13",
+            "received_at >= created_at",
+            name="ck_material_move_received_at_15",
         ),
-        CheckConstraint(
-            "(handoff_type = 'requisition') = (request_no IS NOT NULL)",
-            name="ck_material_handoff_handoff_type_14",
-        ),
-        CheckConstraint(
-            "confirmed_at >= created_at AND received_at >= created_at AND received_at >= confirmed_at",
-            name="ck_material_handoff_confirmed_at_15",
-        ),
-        ForeignKeyConstraint(["created_by"], ["users.id"], name="fk_material_handoff_created_by"),
+        ForeignKeyConstraint(["created_by"], ["users.id"], name="fk_material_move_created_by"),
         ForeignKeyConstraint(
             ["created_ledger_no","created_by","created_at"],
             ["operation_ledger.no","operation_ledger.actor_id","operation_ledger.operated_at"],
-            name="fk_material_handoff_created_ledger_no_created_by_created_at",
-            deferrable=True,
-            initially="DEFERRED",
-        ),
-        ForeignKeyConstraint(
-            ["confirmed_ledger_no","confirmed_by","confirmed_at"],
-            ["operation_ledger.no","operation_ledger.actor_id","operation_ledger.operated_at"],
-            name="fk_material_handoff_confirmed_ledger_no_confirmed_by_c_f70d61cb",
+            name="fk_material_move_created_ledger_no_created_by_created_at",
             deferrable=True,
             initially="DEFERRED",
         ),
         ForeignKeyConstraint(
             ["received_ledger_no","received_by","received_at"],
             ["operation_ledger.no","operation_ledger.actor_id","operation_ledger.operated_at"],
-            name="fk_material_handoff_received_ledger_no_received_by_received_at",
+            name="fk_material_move_received_ledger_no_received_by_received_at",
             deferrable=True,
             initially="DEFERRED",
         ),
         Index(
-            "idx_material_handoff_from_department_code_created_at_no_active",
+            "idx_material_move_from_department_code_created_at_no_active",
             "from_department_code",
             "created_at",
             "no",
             postgresql_where=text("received_at IS NULL"),
         ),
         Index(
-            "idx_material_handoff_to_department_code_created_at_no_active",
+            "idx_material_move_to_department_code_created_at_no_active",
             "to_department_code",
             "created_at",
             "no",
             postgresql_where=text("received_at IS NULL"),
         ),
-        Index("idx_material_handoff_from_department_code_reference", "from_department_code"),
-        Index("idx_material_handoff_to_department_code_reference", "to_department_code"),
+        Index("idx_material_move_from_department_code_reference", "from_department_code"),
+        Index("idx_material_move_to_department_code_reference", "to_department_code"),
         Index(
-            "idx_material_handoff_confirmed_by_reference",
-            "confirmed_by",
-            postgresql_where=text("confirmed_by IS NOT NULL"),
-        ),
-        Index(
-            "idx_material_handoff_received_by_reference",
+            "idx_material_move_received_by_reference",
             "received_by",
             postgresql_where=text("received_by IS NOT NULL"),
         ),
-        Index("idx_material_handoff_created_by_reference", "created_by"),
-        Index("idx_material_handoff_created_ledger_no_reference", "created_ledger_no"),
+        Index("idx_material_move_created_by_reference", "created_by"),
+        Index("idx_material_move_created_ledger_no_reference", "created_ledger_no"),
         Index(
-            "idx_material_handoff_confirmed_ledger_no_reference",
-            "confirmed_ledger_no",
-            postgresql_where=text("confirmed_ledger_no IS NOT NULL"),
-        ),
-        Index(
-            "idx_material_handoff_received_ledger_no_reference",
+            "idx_material_move_received_ledger_no_reference",
             "received_ledger_no",
             postgresql_where=text("received_ledger_no IS NOT NULL"),
         ),
     )
 
+    reversed_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     no: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
     created_by: Mapped[int] = mapped_column(BigInteger, nullable=False)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
     created_ledger_no: Mapped[str] = mapped_column(Text, nullable=False)
-    handoff_type: Mapped[str] = mapped_column(Text, nullable=False)
-    transfer_mode: Mapped[str] = mapped_column(Text, nullable=False)
+    move_type: Mapped[str] = mapped_column(Text, nullable=False)
     request_no: Mapped[str | None] = mapped_column(Text, nullable=True)
     from_department_code: Mapped[str] = mapped_column(Text, nullable=False)
     to_department_code: Mapped[str] = mapped_column(Text, nullable=False)
-    confirmed_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    confirmed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
-    confirmed_ledger_no: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sent_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    sent_ledger_no: Mapped[str | None] = mapped_column(Text, nullable=True)
     received_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     received_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     received_ledger_no: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
-class MaterialHandoffLine(Base):
-    __tablename__ = "material_handoff_line"
+class MaterialMoveLine(Base):
+    __tablename__ = "material_move_line"
     __table_args__ = (
+        ForeignKeyConstraint(["reversed_by"], ["operation_reversal.reversal_ledger_no"], name="fk_material_move_line_reversed_by"),
+        Index("idx_material_move_line_reversed_by", "reversed_by", postgresql_where=text("reversed_by IS NOT NULL")),
         ForeignKeyConstraint(
-            ["handoff_no"],
-            ["material_handoff.no"],
-            name="fk_material_handoff_line_handoff_no",
+            ["move_no"],
+            ["material_move.no"],
+            name="fk_material_move_line_move_no",
         ),
-        ForeignKeyConstraint(["stock_id"], ["stock.id"], name="fk_material_handoff_line_stock_id"),
-        ForeignKeyConstraint(["target_stock_id"], ["stock.id"], name="fk_handoff_line_target_stock"),
+        ForeignKeyConstraint(["stock_id"], ["stock.id"], name="fk_material_move_line_stock_id"),
+        ForeignKeyConstraint(["target_stock_id"], ["stock.id"], name="fk_move_line_target_stock"),
         ForeignKeyConstraint(
             ["source_stock_in_operation_id","stock_id"],
             ["stock_in_operation.id","stock_in_operation.stock_id"],
-            name="fk_material_handoff_line_source_stock_in_operation_id_stock_id",
+            name="fk_material_move_line_source_stock_in_operation_id_stock_id",
         ),
         ForeignKeyConstraint(
             ["source_stock_in_warehouse_id","stock_id"],
             ["stock_in_warehouse.id","stock_in_warehouse.stock_id"],
-            name="fk_material_handoff_line_source_stock_in_warehouse_id_stock_id",
+            name="fk_material_move_line_source_stock_in_warehouse_id_stock_id",
         ),
         ForeignKeyConstraint(
             ["target_task_id"],
             ["operation_task.id"],
-            name="fk_material_handoff_line_target_task_id",
+            name="fk_material_move_line_target_task_id",
         ),
         ForeignKeyConstraint(
             ["target_warehouse_code"],
             ["warehouse_bin.code"],
-            name="fk_material_handoff_line_target_warehouse_code",
+            name="fk_material_move_line_target_warehouse_code",
         ),
         ForeignKeyConstraint(
             ["target_progress_id", "target_stock_id"],
             ["stock_progress.id","stock_progress.stock_id"],
-            name="fk_handoff_line_target_progress_stock",
+            name="fk_move_line_target_progress_stock",
         ),
         ForeignKeyConstraint(
             ["request_item_id"],
             ["material_request_item.id"],
-            name="fk_material_handoff_line_request_item_id",
+            name="fk_material_move_line_request_item_id",
         ),
         ForeignKeyConstraint(
             ["inspection_result_no"],
             ["inspection_result.no"],
-            name="fk_material_handoff_line_inspection_result_no",
+            name="fk_material_move_line_inspection_result_no",
         ),
-        UniqueConstraint("handoff_no", "line_no", name="uq_material_handoff_line_handoff_no_line_no"),
-        UniqueConstraint("request_item_id", name="uq_material_handoff_line_request_item_id"),
+        UniqueConstraint("move_no", "line_no", name="uq_material_move_line_move_no_line_no"),
+        Index("uq_material_move_line_request_item_id", "request_item_id", unique=True, postgresql_where=text("reversed_by IS NULL")),
+        Index("idx_material_move_line_request_item_id_history", "request_item_id"),
         CheckConstraint(
             "quantity BETWEEN 1 AND 9007199254740991",
-            name="ck_material_handoff_line_quantity_12",
+            name="ck_material_move_line_quantity_12",
         ),
-        CheckConstraint("line_no > 0", name="ck_material_handoff_line_line_no_13"),
+        CheckConstraint("line_no > 0", name="ck_material_move_line_line_no_13"),
         CheckConstraint(
             "num_nonnulls(source_stock_in_operation_id, source_stock_in_warehouse_id) = 1",
-            name="ck_material_handoff_line_num_nonnulls_14",
+            name="ck_material_move_line_num_nonnulls_14",
         ),
         CheckConstraint(
             "num_nonnulls(target_task_id, target_warehouse_code) = 1",
-            name="ck_material_handoff_line_num_nonnulls_15",
-        ),
-        CheckConstraint(
-            "target_step_no IS NULL OR (target_task_id IS NOT NULL AND target_step_no > 0)",
-            name="ck_material_handoff_line_target_step_no_16",
+            name="ck_material_move_line_num_nonnulls_15",
         ),
         CheckConstraint(
             "(inspection_result_no IS NULL) = (result_type IS NULL)",
-            name="ck_material_handoff_line_inspection_result_no_17",
+            name="ck_material_move_line_inspection_result_no_17",
         ),
         CheckConstraint(
             "result_type IN ('passed', 'repair', 'scrap')",
-            name="ck_material_handoff_line_result_type_18",
+            name="ck_material_move_line_result_type_18",
         ),
         Index(
-            "idx_material_handoff_line_source_stock_in_operation_id_active",
+            "idx_material_move_line_source_stock_in_operation_id_active",
             "source_stock_in_operation_id",
             postgresql_where=text("source_stock_in_operation_id IS NOT NULL"),
         ),
         Index(
-            "idx_material_handoff_line_source_stock_in_warehouse_id_active",
+            "idx_material_move_line_source_stock_in_warehouse_id_active",
             "source_stock_in_warehouse_id",
             postgresql_where=text("source_stock_in_warehouse_id IS NOT NULL"),
         ),
         Index(
-            "idx_material_handoff_line_target_task_id_active",
+            "idx_material_move_line_target_task_id_active",
             "target_task_id",
             postgresql_where=text("target_task_id IS NOT NULL"),
         ),
         Index(
-            "idx_material_handoff_line_target_warehouse_code_active",
+            "idx_material_move_line_target_warehouse_code_active",
             "target_warehouse_code",
             postgresql_where=text("target_warehouse_code IS NOT NULL"),
         ),
-        Index("idx_handoff_line_target_progress_stock", "target_progress_id", "target_stock_id"),
-        Index("idx_handoff_line_target_stock", "target_stock_id"),
+        Index("idx_move_line_target_progress_stock", "target_progress_id", "target_stock_id"),
+        Index("idx_move_line_target_stock", "target_stock_id"),
         Index(
-            "idx_material_handoff_line_inspection_result_no_result__90579c8b",
+            "idx_material_move_line_inspection_result_no_result__90579c8b",
             "inspection_result_no",
             "result_type",
             postgresql_where=text("inspection_result_no IS NOT NULL"),
         ),
-        Index("idx_material_handoff_line_stock_id", "stock_id"),
+        Index("idx_material_move_line_stock_id", "stock_id"),
     )
 
+    reversed_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, nullable=False)
-    handoff_no: Mapped[str] = mapped_column(Text, nullable=False)
+    move_no: Mapped[str] = mapped_column(Text, nullable=False)
     line_no: Mapped[int] = mapped_column(Integer, nullable=False)
     stock_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     target_stock_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     source_stock_in_operation_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     source_stock_in_warehouse_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     target_task_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    target_step_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
     target_warehouse_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     target_progress_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
@@ -789,10 +746,13 @@ class MaterialHandoffLine(Base):
 class StockReservation(Base):
     __tablename__ = "stock_reservation"
     __table_args__ = (
+        ForeignKeyConstraint(["inspection_no"], ["inspection.no"], name="fk_stock_reservation_inspection"),
+        UniqueConstraint("inspection_no", "source_ledger_line_id", name="uq_stock_reservation_inspection_source"),
+        CheckConstraint("num_nonnulls(move_line_id, inspection_no) = 1", name="ck_stock_reservation_owner"),
         ForeignKeyConstraint(
-            ["handoff_line_id"],
-            ["material_handoff_line.id"],
-            name="fk_stock_reservation_handoff_line_id",
+            ["move_line_id"],
+            ["material_move_line.id"],
+            name="fk_stock_reservation_move_line_id",
         ),
         ForeignKeyConstraint(
             ["source_ledger_line_id"],
@@ -800,9 +760,9 @@ class StockReservation(Base):
             name="fk_stock_reservation_source_ledger_line_id",
         ),
         UniqueConstraint(
-            "handoff_line_id",
+            "move_line_id",
             "source_ledger_line_id",
-            name="uq_stock_reservation_handoff_line_id_source_ledger_line_id",
+            name="uq_stock_reservation_move_line_id_source_ledger_line_id",
         ),
         CheckConstraint("quantity BETWEEN 1 AND 9007199254740991", name="ck_stock_reservation_quantity_4"),
         CheckConstraint("released_at >= reserved_at", name="ck_stock_reservation_released_at_5"),
@@ -816,7 +776,8 @@ class StockReservation(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, nullable=False)
-    handoff_line_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    move_line_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    inspection_no: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_ledger_line_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
     reserved_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
@@ -826,6 +787,8 @@ class StockReservation(Base):
 class SalesShipment(Base):
     __tablename__ = "sales_shipment"
     __table_args__ = (
+        ForeignKeyConstraint(["reversed_by"], ["operation_reversal.reversal_ledger_no"], name="fk_sales_shipment_reversed_by"),
+        Index("idx_sales_shipment_reversed_by", "reversed_by", postgresql_where=text("reversed_by IS NOT NULL")),
         CheckConstraint("btrim(no) <> ''", name="ck_sales_shipment_btrim_1"),
         ForeignKeyConstraint(
             ["order_no","customer_code"],
@@ -901,13 +864,14 @@ class SalesShipment(Base):
         ),
     )
 
+    reversed_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     no: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
     created_by: Mapped[int] = mapped_column(BigInteger, nullable=False)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
     created_ledger_no: Mapped[str] = mapped_column(Text, nullable=False)
     order_no: Mapped[str] = mapped_column(Text, nullable=False)
     customer_code: Mapped[str] = mapped_column(Text, nullable=False)
-    sender_name: Mapped[str] = mapped_column(Text, nullable=False)
+    sender_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     confirmed_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     confirmed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     confirmed_ledger_no: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -7,6 +7,8 @@ from domain.errors import DomainViolation
 from domain.operation_actor import OperationActor
 from fastapi import APIRouter, Query
 from schemas.rebuilt_progress import (
+    BoardEnvelope,
+    BoardFilters,
     CurrentMaterialEnvelope,
     CurrentMaterialFilters,
     OrderProgressEnvelope,
@@ -21,13 +23,19 @@ rebuilt_router = APIRouter(tags=["production-progress"])
 
 def _actor(user):
     return OperationActor(user["id"], user["role"], production_scope(user), frozenset(user["permissions"]),
-                          position=user["position"], worker_code=user["worker_code"])
+                          position=user["position"])
 
 
 def _global(user):
     p.require_grant(user["permissions"], p.PLAN_PROGRESS)
     if user["role"] != "planner":
         raise DomainViolation("global_progress_denied", "整体生产进度仅限PMC", status_code=403)
+
+
+@rebuilt_router.get("/production-progress/board", response_model=BoardEnvelope)
+def board(filters: Annotated[BoardFilters, Query()], *, user: CurrentUser):
+    _global(user)
+    return progress.production_board(**filters.model_dump())
 
 
 @rebuilt_router.get("/production-progress", response_model=ProductionProgressEnvelope)
@@ -49,5 +57,5 @@ def materials(filters: Annotated[CurrentMaterialFilters, Query()], *, user: Curr
 
 @rebuilt_router.get("/materials/summary", response_model=StockSummaryEnvelope)
 def summary(*, user: CurrentUser, cursor: str | None = Query(None, min_length=1, max_length=4096),
-            limit: int = Query(50, ge=1, le=200)):
-    return progress.stock_summary(_actor(user), cursor=cursor, limit=limit)
+            page_number: int | None = Query(None, ge=1, le=100_000_000), limit: int = Query(50, ge=1, le=200)):
+    return progress.stock_summary(_actor(user), cursor=cursor, page_number=page_number, limit=limit)

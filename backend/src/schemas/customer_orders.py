@@ -1,11 +1,15 @@
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from schemas.table_filters import TableFilters
 
 
-class CustomerOrderClose(BaseModel):
+OrderStatus = Literal["draft", "published", "cancelled", "completed", "closed"]
+
+
+class OrderRevision(BaseModel):
     model_config = ConfigDict(extra='forbid')
     expected_revision: int = Field(strict=True, gt=0)
 
@@ -35,6 +39,10 @@ class RebuiltOrderCreate(RebuiltOrderModel):
         return self
 
 
+class OrderDraftUpdate(RebuiltOrderCreate):
+    expected_revision: int = Field(strict=True, gt=0)
+
+
 class RebuiltOrderFilters(TableFilters):
     page: int = Field(default=1, ge=1, le=100)
     page_size: int = Field(default=50, ge=1, le=200)
@@ -45,7 +53,7 @@ class RebuiltOrderFilters(TableFilters):
     order_date_to: date | None = None
     delivery_date_from: date | None = None
     delivery_date_to: date | None = None
-    is_closed: bool | None = None
+    status: OrderStatus | None = None
 
     @property
     def term(self) -> str:
@@ -71,7 +79,7 @@ class RebuiltOrderResponse(RebuiltOrderModel):
     created_at: str
     closed_by: int | None
     closed_at: str | None
-    is_closed: bool
+    status: OrderStatus
     revision: int
     items: list[RebuiltOrderItemResponse]
 

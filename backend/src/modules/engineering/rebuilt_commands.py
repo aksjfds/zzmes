@@ -39,6 +39,7 @@ from modules.engineering.rebuilt_queries import (
     read_assemblies,
     read_assembly_lines,
     read_route_graph,
+    routes_with_drafts,
     version_filter,
 )
 from modules.errors import DomainError, product_not_found
@@ -155,7 +156,7 @@ def _replace_customer_codes(
     added = requested - existing
     missing = missing_customer_codes({customer_code for customer_code, _ in added}) if added else set()
     if missing:
-        raise DomainError("invalid_customer", f"客户档案不存在：{'、'.join(sorted(missing))}", path="customer_codes")
+        raise DomainError("invalid_customer", "所选客户不存在，请重新选择", path="customer_codes")
     primary_keys = tuple_(ProductMapping.customer_code, ProductMapping.customer_product_code)
     if added:
         conflict = session.scalar(select(ProductMapping.customer_product_code).where(primary_keys.in_(sorted(added))).limit(1))
@@ -229,6 +230,11 @@ def _prevent_referenced_part_removal(session: Session, key: VersionKey, removed:
             select(ProductRouteNode.part_code).join(ProductRoute, ProductRoute.id == ProductRouteNode.route_id)
             .where(*version_filter(ProductRoute, key), ProductRouteNode.part_code.in_(removed)).limit(1)
         )
+        if part is None:
+            part = next((
+                node["part_code"] for route in routes_with_drafts(session, key)
+                for node in route.draft_graph["graph"]["nodes"] if node.get("part_code") in removed
+            ), None)
         if part is not None:
             raise DomainError("bom_part_used_in_route", "配件仍在该版本的路线中使用", status_code=409,
                               path="bom_items", element_id=part)
@@ -318,7 +324,7 @@ def create_rebuilt_version(session: Session, product_code: str, payload: CreateV
     source_key = product_code, payload.source_version
     source_edition_key = (*source_key, payload.source_edition)
     get_edition(session, source_edition_key)
-    old_graph = read_route_graph(session, get_edition_route(session, source_edition_key))
+    source_route = get_edition_route(session, source_edition_key)
     _new_version(session, key)
     source_parts = session.scalars(select(ProductPartBom).where(*version_filter(ProductPartBom, source_key))).all()
     session.add_all(ProductPartBom(
@@ -330,7 +336,8 @@ def create_rebuilt_version(session: Session, product_code: str, payload: CreateV
     )
     assemblies = _copy_assemblies(session, source_key, key)
     new_route = _insert_edition(session, key, payload.edition)
-    insert_route_graph(session, new_route, old_graph, assemblies)
+    new_route.draft_graph = source_route.draft_graph
+    insert_route_graph(session, new_route, read_route_graph(session, source_route), assemblies)
     touch_product(session, product)
     return get_rebuilt_product(session, *key, payload.edition)
 
@@ -364,15 +371,16 @@ def create_rebuilt_edition(session: Session, product_code: str, version: str, pa
     key = product_code, version
     if session.get(ProductVersion, key) is None:
         raise DomainError("version_not_found", "工程版本不存在", status_code=404)
-    source_graph = None
+    source_route = None
     if payload.source_edition is not None:
         source_key = (*key, payload.source_edition)
         get_edition(session, source_key)
-        source_graph = read_route_graph(session, get_edition_route(session, source_key))
+        source_route = get_edition_route(session, source_key)
     route = _insert_edition(session, key, payload.edition)
-    if source_graph is not None:
+    if source_route is not None:
         assemblies = {row.code: row for row in read_assemblies(session, key)}
-        insert_route_graph(session, route, source_graph, assemblies)
+        route.draft_graph = source_route.draft_graph
+        insert_route_graph(session, route, read_route_graph(session, source_route), assemblies)
     touch_product(session, product)
     return get_rebuilt_product(session, *key, payload.edition)
 

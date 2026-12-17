@@ -13,20 +13,20 @@ from modules.planning.persistence_rebuilt_execution import (
     Repair,
 )
 from modules.planning.persistence_rebuilt_inventory import (
-    MaterialHandoff,
+    MaterialMove,
     MaterialRequest,
     SalesShipment,
 )
 
 type DocumentKind = Literal[
     "assignment", "repair", "processing_record", "inspection", "quality_assignment", "inspection_result",
-    "material_request", "material_handoff", "sales_shipment",
+    "material_request", "material_move", "sales_shipment",
 ]
 
 _DOCUMENT_MODELS = {
     "assignment": Assignment, "repair": Repair, "processing_record": ProcessingRecord,
     "inspection": Inspection, "quality_assignment": QualityAssignment, "inspection_result": InspectionResult,
-    "material_request": MaterialRequest, "material_handoff": MaterialHandoff, "sales_shipment": SalesShipment,
+    "material_request": MaterialRequest, "material_move": MaterialMove, "sales_shipment": SalesShipment,
 }
 
 

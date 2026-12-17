@@ -1,11 +1,10 @@
 import type LogicFlow from '@logicflow/core'
 import type { ProductionOperation } from '@/features/production-departments'
 import { nextProcessNodePosition, processFlowNodeSize } from '@/shared/process-flow/appearance'
-import { refreshProcessEdgeEndpoints } from '@/shared/process-flow/canvasDisplay'
-import { qcWarehouseAttachment, type QcWarehouseAttachment } from '@/shared/process-flow/qcWarehouseNodes'
 import { ProcessPolylineEdgeModel } from '@/shared/process-flow/registerNodes'
 import { replanConnectedEdges } from './processCanvasGrid'
-import { departmentShortcutKey, processDepartmentLabel, processDepartmentNodeConfig } from './processDepartmentNodes'
+import { departmentShortcutKey } from '../domain/productRoute'
+import { processDepartmentLabel, processDepartmentNodeConfig } from './processDepartmentNodes'
 
 const directionKeys = ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft']
 const defaultDirection = 1
@@ -83,17 +82,6 @@ export function createProcessCanvasKeyboard(options: {
     })
   }
 
-  function removeWarehouse(lf: LogicFlow, node: NodeModel, attachment: QcWarehouseAttachment, direction: number) {
-    options.editGraph(() => {
-      for (const edge of lf.getNodeOutgoingEdge(node.id)) lf.deleteEdge(edge.id)
-      lf.deleteProperty(node.id, 'qcWarehouse')
-      links.delete(attachment.warehouse.id)
-      resumed = { nodeId: node.id, direction }
-      refreshProcessEdgeEndpoints(lf, new Set([node.id]))
-      replanConnectedEdges(lf, [node.id])
-    })
-  }
-
   function handleKeydown(event: KeyboardEvent) {
     const lf = options.instance()
     if (!lf || options.readonly() || event.defaultPrevented || event.isComposing
@@ -102,7 +90,8 @@ export function createProcessCanvasKeyboard(options: {
 
     const direction = directionKeys.indexOf(event.key)
     const backspace = event.key === 'Backspace'
-    const department = options.departments().find((item, index) => departmentShortcutKey(item, index) === event.key.toLowerCase())
+    const key = event.key.toUpperCase()
+    const department = options.departments().find(item => departmentShortcutKey(item) === key)
     if (direction < 0 && !department && !backspace) return
 
     const { nodes, edges } = lf.getSelectElements(true)
@@ -113,20 +102,14 @@ export function createProcessCanvasKeyboard(options: {
     const previousEdge = edgeId === undefined ? undefined : lf.getEdgeModelById(edgeId)
     const link = previousEdge instanceof ProcessPolylineEdgeModel && previousEdge.targetNodeId === node.id ? previousEdge : undefined
     const continuation = resumed?.nodeId === node.id ? resumed : null
-    const attachment = qcWarehouseAttachment(node.properties)
-    const appendedWarehouse = attachment && links.get(attachment.warehouse.id) === attachment.edge.id ? attachment : undefined
-    const warehouseDirection = appendedWarehouse
-      ? node.anchors.findIndex(anchor => anchor.id === appendedWarehouse.edge.source_anchor_id) : -1
-    const appendDirection = continuation?.direction
-      ?? (warehouseDirection >= 0 ? warehouseDirection : link ? linkDirection(link) : defaultDirection)
-    if (!department && !link && !(backspace && (continuation || appendedWarehouse))) return
+    const appendDirection = continuation?.direction ?? (link ? linkDirection(link) : defaultDirection)
+    if (!department && !link && !(backspace && continuation)) return
 
     event.preventDefault()
     event.stopPropagation()
     if (event.repeat) return
     if (backspace) {
-      if (appendedWarehouse) removeWarehouse(lf, node, appendedWarehouse, appendDirection)
-      else if (link) deleteFromChain(lf, node, link)
+      if (link) deleteFromChain(lf, node, link)
     } else if (department) {
       append(lf, node, department, appendDirection)
     } else if (link) {

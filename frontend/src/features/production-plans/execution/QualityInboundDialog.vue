@@ -1,0 +1,73 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { FormDialog, useDialogRequest } from '@/shared/dialog'
+import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
+import { useCommand } from '@/api/command'
+import { readRows, type Bin, type Inbound, type QualityMaterial } from '../api/materials'
+import { errorText } from './workshop'
+
+const props = defineProps<{ row: QualityMaterial }>()
+defineEmits<{ close: []; saved: [] }>()
+const title = props.row.result_type === 'passed' ? '合格入库' : '报废入库'
+const [result_no, ...additional_result_nos] = props.row.result_nos
+const result = { result_no, result_type: props.row.result_type }
+const start = useDialogRequest()
+const submit = useCommand()
+const loading = ref(true)
+const error = ref('')
+const options = ref<{ label: string; warehouse_code: string; entry_point_code: string | null }[]>([])
+const selected = ref<number>()
+const destination = computed(() => selected.value == null ? undefined : options.value[selected.value])
+
+async function load() {
+  const signal = start()
+  loading.value = true
+  error.value = ''
+  selected.value = undefined
+  options.value = []
+  try {
+    const [routes, bins] = await Promise.all([
+      readRows<Inbound>('/material-documents/inbound-options', result, signal),
+      readRows<Bin>('/warehouse-stock/bins', {}, signal),
+    ])
+    if (signal.aborted) return
+    const names = new Map(bins.data.map(bin => [bin.code, bin.name]))
+    options.value = routes.data.flatMap(route => route.warehouse_codes.map(code => ({
+      label: [names.get(code) || code, route.target_item_code, routes.data.length > 1 && route.entry_point_code]
+        .filter(Boolean).join(' · '),
+      warehouse_code: code, entry_point_code: route.entry_point_code,
+    })))
+    if (options.value.length === 1) selected.value = 0
+    if (!options.value.length) error.value = '无入库去向，请核对路线和仓位。'
+  } catch (cause) {
+    if (!signal.aborted) error.value = errorText(cause)
+  } finally {
+    if (!signal.aborted) loading.value = false
+  }
+}
+
+function save() {
+  if (!destination.value) return false
+  const { warehouse_code, entry_point_code } = destination.value
+  return submit('post', '/material-documents/inbound', { ...result, additional_result_nos, warehouse_code, entry_point_code })
+}
+onMounted(load)
+</script>
+
+<template>
+  <FormDialog :title="title" size="sm" :submit="save" :disabled="!destination"
+    submit-text="确认开单" :success-message="title + '单已创建，请到「物料交接」发出'"
+    @closed="$emit('close')" @success="$emit('saved')">
+    <p>{{ row.item_name }} · {{ row.item_code }}　<strong>{{ row.quantity }} 件</strong></p>
+    <p>计划号 {{ row.plan_nos.join('、') }} · 共 {{ row.result_nos.length }} 笔检验结果</p>
+    <LoadErrorAlert :message="error" :loading="loading" @retry="load" />
+    <ElForm label-position="top" @submit.prevent>
+      <ElFormItem label="入库去向" required>
+        <ElSelect v-model="selected" :loading="loading" placeholder="选择仓位">
+          <ElOption v-for="(option, index) in options" :key="index" :label="option.label" :value="index" />
+        </ElSelect>
+      </ElFormItem>
+    </ElForm>
+    <ElText type="info">请到「物料交接」发出，按仓库实收量入库。</ElText>
+  </FormDialog>
+</template>

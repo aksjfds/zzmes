@@ -44,7 +44,7 @@ class EdgeDisplayPayload(EngineeringContract):
 
 class RouteNodePayload(EngineeringContract):
     code: ElementCode
-    node_kind: Literal['part', 'operation']
+    node_kind: Literal['part', 'operation', 'pending_qc']
     part_code: ProductCode | None = None
     operation_node_code: str | None = Field(default=None, min_length=1, max_length=50)
     assembly_code: AssemblyCode | None = None
@@ -186,6 +186,7 @@ class AssemblyBomResponse(AssemblyLabelPayload):
 
 
 class ProductDetailResponse(ProductSummaryResponse):
+    draft_error: str | None = None
     bom_items: list[BomItemPayload]
     assembly_bom_items: list[AssemblyBomResponse]
     route: RouteGraphPayload
@@ -200,14 +201,33 @@ class ProductDetailEnvelope(EngineeringContract):
     data: ProductDetailResponse
 
 
-class ProcessingRouteStepInput(EngineeringContract):
+class RouteScopeChoice(EngineeringContract):
+    kind: Literal["department", "group"]
+    code: str
+    label: str
+
+
+class RouteProcessChoice(EngineeringContract):
+    code: str
+    name: str
+    workshop_code: str
+    workshop_name: str
+    group_code: str | None
+
+
+class RouteProcessChoices(EngineeringContract):
+    data: list[RouteProcessChoice]
+    next_code: str | None
+
+
+class ProcessSetMemberInput(EngineeringContract):
     process_code: ElementCode
-    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=6, allow_inf_nan=False)
+    unit_price: Decimal = Field(ge=0, max_digits=18, decimal_places=6, allow_inf_nan=False)
 
 
-class CreateProcessingRouteInput(EngineeringContract):
+class CreateProcessSetInput(EngineeringContract):
     department_code: ElementCode
-    scope_kind: Literal["department", "group", "workshop"]
+    scope_kind: Literal["department", "group"]
     scope_code: ElementCode
-    route_version: ElementCode
-    steps: list[ProcessingRouteStepInput] = Field(min_length=1, max_length=500)
+    set_version: ElementCode
+    members: list[ProcessSetMemberInput] = Field(min_length=1, max_length=500)

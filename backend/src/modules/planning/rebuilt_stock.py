@@ -30,7 +30,7 @@ KEY_MODELS = {"operation": OperationKey, "warehouse": WarehouseKey, "transit": T
 BALANCE_CONSTRAINTS = {
     "operation": "uq_stock_in_operation_stock_id_task_id_department_code_a50884d0",
     "warehouse": "uq_stock_in_warehouse_stock_id_warehouse_code_progress_7da9beec",
-    "transit": "uq_stock_in_transit_handoff_line_id",
+    "transit": "uq_stock_in_transit_move_line_id",
 }
 
 

@@ -24,7 +24,8 @@ OperationNodeFilter = Annotated[str | None, Query(min_length=1, max_length=100)]
 
 def _records(kind, filters, user):
     permission = p.GRIND_WORKER_MANAGE if kind == "workers" else p.GRIND_PROCESS_MANAGE
-    p.require_grant(user["permissions"], permission, p.GRIND_ASSIGN, p.QC_ASSIGN, p.QC_INSPECT, p.QC_REINSPECT, p.GRIND_STATS)
+    p.require_grant(user["permissions"], permission, p.WORKSHOP_CATALOG_VIEW, p.GRIND_ASSIGN,
+                    p.QC_ASSIGN, p.QC_INSPECT, p.QC_REINSPECT, p.GRIND_STATS)
     return organization.list_staff(kind, filters, scope=production_scope(user))
 
 

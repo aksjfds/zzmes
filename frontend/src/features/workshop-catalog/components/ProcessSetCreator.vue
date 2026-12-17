@@ -1,0 +1,191 @@
+<script setup lang="ts">
+import { showActionError } from '@/shared/feedback/actionMessage'
+import { computed, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { getApiErrorDetail } from '@/api/request'
+import { useAuthStore } from '@/stores/auth'
+import { queryTaskProducts } from '@/features/production-departments'
+import { DEPARTMENT_WORK_ORDER_VIEW } from '@/permission/constants'
+import DataTableCard from '@/shared/layout/DataTableCard.vue'
+import { saveSetVersion, memberError, type ProcessSetOption, type SetProcess, type SetScope, type SetMember } from '../processSets'
+import SetPreview from './SetPreview.vue'
+import SetMemberPicker from './SetMemberPicker.vue'
+
+const props = defineProps<{ departmentCode: string; scopes: SetScope[]; taskProduct?: string }>()
+const emit = defineEmits<{ created: [option: ProcessSetOption]; saving: [value: boolean] }>()
+const auth = useAuthStore()
+const scope = ref<SetScope>(props.scopes[0]!)
+const product = ref(props.taskProduct ?? '')
+const productError = ref('')
+const version = ref('')
+const members = ref<SetMember[]>([])
+const picker = ref<{ index?: number }>()
+const preview = ref(false)
+const saving = ref(false)
+const attempted = ref(false)
+const error = ref('')
+let memberKey = 0
+let lookup = 0
+
+const issues = computed(() => members.value.map(member => memberError(member, scope.value, attempted.value)))
+const firstError = computed(() => {
+  if (!product.value.trim()) return '请填写厂编'
+  if (!version.value) return '请填写集合版本'
+  if (!members.value.length) return '请至少添加一道工艺'
+  const index = issues.value.findIndex(Boolean)
+  return index < 0 ? '' : '第 ' + (index + 1) + ' 项：' + issues.value[index]
+})
+const scopeKey = (item: SetScope) => item.kind + ':' + item.code
+const scopeValue = computed({
+  get: () => scopeKey(scope.value),
+  set: (key: string) => {
+    const selected = props.scopes.find(item => scopeKey(item) === key)
+    if (selected) scope.value = selected
+  },
+})
+
+
+async function suggestProducts(term: string, done: (data: { value: string; name: string }[]) => void) {
+  const token = ++lookup
+  productError.value = ''
+  try {
+    const result = await queryTaskProducts(props.departmentCode, term.trim())
+    if (token === lookup) done(result)
+  } catch (cause) {
+    if (token !== lookup) return
+    productError.value = getApiErrorDetail(cause)?.message || '厂编读取失败，可手填'
+    done([])
+  }
+}
+
+function choose(process: SetProcess) {
+  const target = picker.value
+  if (!target) return
+  if (members.value.some((item, index) => item.process.code === process.code && index !== target.index)) {
+    ElMessage.warning('工艺不能重复')
+    return
+  }
+  if (target.index === undefined) {
+    members.value.push({ key: ++memberKey, process, price: '' })
+  } else {
+    const row = members.value[target.index]
+    if (row && row.process.code !== process.code) {
+      row.process = process
+      row.price = ''
+    }
+  }
+  picker.value = undefined
+}
+
+function reset() {
+  if (saving.value) return
+  scope.value = props.scopes[0]!
+  lookup++
+  product.value = props.taskProduct ?? ''
+  version.value = ''
+  error.value = ''
+  productError.value = ''
+  members.value = []
+  attempted.value = false
+}
+
+function review() {
+  if (saving.value) return
+  attempted.value = true
+  error.value = ''
+  if (firstError.value) ElMessage.warning(firstError.value)
+  else preview.value = true
+}
+
+async function create() {
+  if (saving.value || firstError.value) return false
+  saving.value = true
+  emit('saving', true)
+  error.value = ''
+  try {
+    const data = await saveSetVersion(props.departmentCode, product.value.trim(), scope.value, version.value, members.value)
+    ElMessage.success('已创建工艺集合版本 ' + data.set_version)
+    emit('created', data)
+    version.value = ''
+    attempted.value = false
+  } catch (cause) {
+    error.value = showActionError(cause, '创建集合失败')
+    return false
+  } finally {
+    saving.value = false
+    emit('saving', false)
+    preview.value = false
+  }
+}
+const dirty = computed(() => !!version.value || members.value.length > 0
+  || product.value !== (props.taskProduct ?? '') || scopeValue.value !== scopeKey(props.scopes[0]!))
+function edit() {
+  preview.value = false
+}
+defineExpose({ dirty, preview, review, edit, create, reset })
+</script>
+
+<template>
+  <DataTableCard v-show="!preview" embedded>
+    <ElForm label-position="top" :disabled="saving" @submit.prevent="review">
+      <div class="fields">
+        <ElFormItem v-if="!taskProduct" label="产品厂编" required :error="attempted && !product.trim() ? '请填写厂编' : ''">
+          <ElAutocomplete v-if="auth.hasPermission(DEPARTMENT_WORK_ORDER_VIEW)" v-model="product"
+            :fetch-suggestions="suggestProducts" placeholder="搜索厂编或品名，也可手填厂编" maxlength="200" clearable>
+            <template #default="{ item }">{{ item.value }} · {{ item.name }}</template>
+          </ElAutocomplete>
+          <ElInput v-else v-model="product" maxlength="200" placeholder="输入厂编" clearable />
+        </ElFormItem>
+        <ElFormItem v-if="!taskProduct" label="适用范围" required>
+          <ElSelect v-model="scopeValue" filterable>
+            <ElOption v-for="item in scopes" :key="scopeKey(item)" :value="scopeKey(item)" :label="item.label" />
+          </ElSelect>
+        </ElFormItem>
+        <ElFormItem label="集合版本" required :error="attempted && !version ? '请填写新版本' : ''">
+          <ElInput v-model.trim="version" maxlength="100" placeholder="如 V1" clearable />
+        </ElFormItem>
+      </div>
+      <ElText v-if="productError" type="warning">{{ productError }}</ElText>
+      <div class="toolbar">
+        <strong>加工工艺（{{ members.length }}）</strong>
+        <ElButton type="primary" plain :disabled="members.length >= 500"
+          @click="picker = {}">添加工艺</ElButton>
+      </div>
+      <ElTable :data="members" row-key="key" :max-height="taskProduct ? '34vh' : undefined" empty-text="工艺顺序不限，每项须合格一次。">
+        <ElTableColumn label="工艺" min-width="190">
+          <template #default="{ row, $index }">
+            {{ row.process.name }}
+            <div v-if="issues[$index]">
+              <ElText type="danger">{{ issues[$index] }}</ElText>
+            </div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn prop="process.workshop_name" label="车间" min-width="115" />
+        <ElTableColumn label="加工单价" min-width="155">
+          <template #default="{ row }">
+            <ElInput v-model.trim="row.price" inputmode="decimal" placeholder="最多 6 位小数" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="操作" width="130">
+          <template #default="{ $index }">
+            <ElButton link type="primary" @click="picker = { index: $index }">更换</ElButton>
+            <ElButton link type="danger" @click="members.splice($index, 1)">移除</ElButton>
+          </template>
+        </ElTableColumn>
+      </ElTable>
+    </ElForm>
+    <ElAlert v-if="error || (attempted && firstError)" type="error" :title="error || firstError" :closable="false" />
+  </DataTableCard>
+  <SetMemberPicker v-if="picker" :scope="scope" @choose="choose" @close="picker = undefined" />
+  <SetPreview v-if="preview" :product="product" :scope="scope" :version="version"
+    :members="members" :task-product="taskProduct" />
+</template>
+
+<style scoped>
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px 20px; }
+.fields :deep(.el-autocomplete) { width: 100%; }
+.toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 16px 0; }
+.toolbar strong { margin-right: auto; }
+.toolbar :deep(.el-button) { margin-left: 0; }
+.el-alert { margin: 12px 0; }
+</style>

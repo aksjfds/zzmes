@@ -3,10 +3,11 @@ from typing import Literal
 
 from pydantic import Field
 
-from schemas.rebuilt_materials import BusinessNo, WarehouseSource
+from schemas.customer_orders import OrderStatus
+from schemas.rebuilt_materials import BusinessNo, MaterialDocumentRow, WarehouseSource
 from schemas.rebuilt_plans import PlanContract, Quantity, RowId
 
-ShipmentStatus = Literal["pending", "confirmed", "dispatched"]
+ShipmentStatus = Literal["pending", "confirmed"]
 
 
 class ShipmentCreateLine(PlanContract):
@@ -17,7 +18,6 @@ class ShipmentCreateLine(PlanContract):
 
 class ShipmentCreate(PlanContract):
     order_no: BusinessNo
-    sender_name: BusinessNo
     lines: list[ShipmentCreateLine] = Field(min_length=1, max_length=200)
 
 
@@ -27,13 +27,16 @@ class ShipmentLineSources(PlanContract):
 
 
 class ShipmentAction(PlanContract):
-    action: Literal["confirm", "dispatch"]
-    lines: list[ShipmentLineSources] = Field(default_factory=list, max_length=200)
+    action: Literal["confirm"]
+    lines: list[ShipmentLineSources] = Field(min_length=1, max_length=200)
 
 
 class ShipmentLineRow(PlanContract):
     id: int
     line_no: int
+    order_line_no: int
+    customer_product_code: str
+    warehouse_name: str
     order_item_id: int
     product_code: str
     version: str
@@ -43,15 +46,27 @@ class ShipmentLineRow(PlanContract):
 
 
 class ShipmentRow(PlanContract):
+    order_status: OrderStatus
     no: str
     order_no: str
     customer_code: str
-    sender_name: str
+    customer_name: str
+    sender_name: str | None
     state: ShipmentStatus
     created_at: datetime
     confirmed_at: datetime | None
     dispatched_at: datetime | None
     lines: list[ShipmentLineRow]
+
+
+class ShipmentCard(ShipmentRow):
+    document_type: Literal["sales_shipment"]
+
+
+class HandoffListEnvelope(PlanContract):
+    data: list[MaterialDocumentRow | ShipmentCard]
+    total: int | None = None
+    next_before_no: str | None
 
 
 class ShipmentEnvelope(PlanContract):
@@ -60,4 +75,5 @@ class ShipmentEnvelope(PlanContract):
 
 class ShipmentListEnvelope(PlanContract):
     data: list[ShipmentRow]
+    total: int | None = None
     next_before_no: str | None

@@ -132,6 +132,7 @@ CREATE TABLE product_route (
     product_code TEXT NOT NULL,
     version TEXT NOT NULL,
     edition TEXT NOT NULL,
+    draft_graph JSONB,
     PRIMARY KEY (id),
     CONSTRAINT uq_product_route_product_code_version_edition UNIQUE (product_code, version, edition),
     CONSTRAINT uq_product_route_id_product_code_version_edition UNIQUE (id, product_code, version, edition),

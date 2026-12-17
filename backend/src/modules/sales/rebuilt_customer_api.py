@@ -13,8 +13,12 @@ def customer_search(term: str):
     )
 
 
+def matching_customer_codes_query(term: str):
+    return select(Customer.code).where(customer_search(term))
+
+
 def customer_codes_matching(session: Session, term: str) -> set[str]:
-    return set(session.scalars(select(Customer.code).where(customer_search(term))))
+    return set(session.scalars(matching_customer_codes_query(term)))
 
 
 def customer_names_by_codes(session: Session, numbers: set[str]) -> dict[str, str]:

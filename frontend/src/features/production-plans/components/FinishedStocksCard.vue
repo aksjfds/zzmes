@@ -1,74 +1,39 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import ResizableTable from '@/shared/table/ResizableTable.vue'
-import { materialIdentity, materialIdentityColumns } from '@/shared/format/materialIdentity'
 import { localFilter } from '@/shared/table/localFilter'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { getApiErrorDetail } from '@/api/request'
 import DataTableCard from '@/shared/layout/DataTableCard.vue'
-import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
-import { stockLocationNames } from '../api/warehouse'
-import { querySalesFinishedStocks, type SalesFinishedStock } from '../api/salesDispatch'
+import { querySalesStocks } from '../api/salesDispatch'
+import { usePage } from '../api/usePage'
+import PageControls from './PageControls.vue'
 
-const props = defineProps<{ refreshVersion?: number }>()
-const rows = ref<SalesFinishedStock[]>([]), page = ref(1)
-const loading = ref(false), error = ref(''), product = ref('')
-let active = true, revision = 0
-async function load() {
-  const current = ++revision; loading.value = true; error.value = ''
-  try {
-    const stocks = await querySalesFinishedStocks()
-    if (!active || current !== revision) return
-    rows.value = stocks
-    page.value = Math.min(page.value, Math.max(1, Math.ceil(filteredRows.value.length / 50)))
-  } catch (cause) { if (active && current === revision) error.value = getApiErrorDetail(cause)?.message || '成品库存加载失败' }
-  finally { if (active && current === revision) loading.value = false }
-}
-const groups = computed(() => {
-  const grouped = new Map<string, {
-    key: string; product: string; factoryCode: string; name: string; version: string
-    stock: bigint; available: bigint; reserved: bigint
-  }>()
-  for (const batch of rows.value) {
-    const identity = materialIdentity({ ...batch, is_finished: true })
-    const key = JSON.stringify([identity.factoryCode, identity.name, identity.version])
-    const row = grouped.get(key) ?? { key, product: batch.product, ...identity, stock: 0n, available: 0n, reserved: 0n }
-    row.available += BigInt(batch.available_quantity)
-    row.reserved += BigInt(batch.reserved_quantity)
-    row.stock = row.available + row.reserved
-    grouped.set(key, row)
-  }
-  return [...grouped.values()]
-})
-const filteredRows = computed(() => localFilter(groups.value, product.value, ['product', 'factoryCode', 'name']))
-const visibleRows = computed(() => filteredRows.value.slice((page.value - 1) * 50, page.value * 50))
-watch(product, () => { page.value = 1 })
-watch(() => props.refreshVersion, load)
-onMounted(load)
-onBeforeUnmount(() => { active = false; revision++ })
+const props = defineProps<{ refreshVersion?: number; orderNo?: string; orderItemId?: number }>()
+const page = usePage((cursor, number) => querySalesStocks(cursor, number, props.orderNo, props.orderItemId),
+  [() => props.refreshVersion, () => props.orderNo, () => props.orderItemId])
+const keyword = ref('')
+const rows = computed(() => localFilter(page.rows.value, keyword.value, ['warehouse_name', 'warehouse_code', 'product_code', 'version', 'edition']))
 </script>
 <template>
-  <DataTableCard v-model:search="product" search-placeholder="产品 / 厂编">
+  <DataTableCard v-model:search="keyword" search-placeholder="本页搜仓位、厂编或版本">
     <template #title>成品库存</template>
-    <template #actions><ElButton :loading="loading" @click="load">刷新</ElButton></template>
-    <template #before-filters><LoadErrorAlert :message="error" :loading="loading" @retry="load" /></template>
-
-    <ResizableTable width-key="sales.finished-stocks" :data="visibleRows" row-key="key" v-loading="loading">
-      <ElTableColumn label="仓位" width="110"><template #default>{{ stockLocationNames.finished }}</template></ElTableColumn>
-      <ElTableColumn v-for="field in materialIdentityColumns" :key="field.key" :label="field.label" :width="field.width" :min-width="field.minWidth" :class-name="field.className" show-overflow-tooltip>
-        <template #default="{ row: materialRow }">
-          {{ materialRow[field.key] }}
+    <template #actions><ElButton :loading="page.loading.value" @click="page.refresh">刷新</ElButton></template>
+    <ResizableTable :width-key="orderItemId ? 'sales.select-stocks' : 'sales.finished-stocks'"
+      :empty-text="orderItemId && !keyword ? '暂无匹配的可用成品' : '暂无数据'" :data="rows" row-key="stock_in_warehouse_id" v-loading="page.loading.value">
+      <ElTableColumn prop="warehouse_name" label="仓位" min-width="118" />
+      <ElTableColumn prop="product_code" label="厂编" min-width="130" />
+      <ElTableColumn prop="version" label="版本" />
+      <ElTableColumn prop="edition" label="版号" />
+      <ElTableColumn v-if="!orderItemId" prop="quantity" label="在仓" />
+      <ElTableColumn v-if="!orderItemId" prop="reserved_quantity" label="预占" />
+      <ElTableColumn :label="$slots.available ? '可划拨' : '可用'">
+        <template #default="{ row }">
+          <slot name="available" :stock="row">{{ row.available_quantity }}</slot>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="来源部门/加工状态" min-width="160"><template #default>—</template></ElTableColumn>
-
-      <ElTableColumn label="库存 / 占用" width="154"><template #default="{ row }"><strong class="stock-count">{{ row.stock }}</strong><span class="divider"> / </span><span class="reserved-count">{{ row.reserved }}</span></template></ElTableColumn>
-      <ElTableColumn class-name="data-metric" label="可用库存" width="90"><template #default="{ row }">{{ row.available }}</template></ElTableColumn>
+      <ElTableColumn v-if="$slots.actions" label="操作" width="90">
+        <template #default="{ row }"><slot name="actions" :stock="row" /></template>
+      </ElTableColumn>
     </ResizableTable>
-    <ElPagination v-model:current-page="page" :total="filteredRows.length" :page-size="50" layout="prev, pager, next, total"  />
+    <PageControls :page="page" />
   </DataTableCard>
 </template>
-<style scoped>
-.stock-count { color: var(--erp-success-strong); font-size: 18px; }
-.reserved-count { color: var(--erp-warning-strong); font-weight: 600; }
-.divider { color: var(--erp-text-muted); }
-</style>

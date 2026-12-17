@@ -30,14 +30,14 @@ def _actor(user, *permissions):
     if permissions:
         p.require_grant(user["permissions"], *permissions)
     return OperationActor(user["id"], user["role"], production_scope(user), frozenset(user["permissions"]),
-                          position=user["position"], worker_code=user["worker_code"])
+                          position=user["position"])
 
 
 @rebuilt_router.get("/sales-shipments", response_model=ShipmentListEnvelope)
 def list_shipments(*, user: CurrentUser, order_no: str | None = Query(None, min_length=1, max_length=200),
                    state: ShipmentStatus | None = None, before_no: str | None = Query(None, min_length=1, max_length=200),
-                   limit: Limit = 50):
-    return shipments.list_shipments(_actor(user), order_no=order_no, state=state, before_no=before_no, limit=limit)
+                   page_number: int | None = Query(None, ge=1, le=100_000_000), limit: Limit = 50):
+    return shipments.list_shipments(_actor(user), order_no=order_no, state=state, before_no=before_no, page_number=page_number, limit=limit)
 
 
 @rebuilt_router.get("/sales-shipments/detail", response_model=ShipmentEnvelope)
@@ -46,8 +46,11 @@ def read_shipment(shipment_no: DocumentNo, *, user: CurrentUser):
 
 
 @rebuilt_router.get("/sales-shipments/stock-options", response_model=StockListEnvelope)
-def stock_options(*, user: CurrentUser, after_id: AfterId = 0, limit: Limit = 100):
-    return shipments.finished_stock_options(_actor(user), after_id=after_id, limit=limit)
+def stock_options(*, user: CurrentUser, order_no: str | None = Query(None, min_length=1, max_length=200),
+                  order_item_id: int | None = Query(None, gt=0, le=9_223_372_036_854_775_807),
+                  after_id: AfterId = 0, page_number: int | None = Query(None, ge=1, le=100_000_000), limit: Limit = 100):
+    return shipments.finished_stock_options(_actor(user), order_no=order_no, order_item_id=order_item_id,
+                                            after_id=after_id, page_number=page_number, limit=limit)
 
 
 @rebuilt_router.get("/sales-shipments/sources", response_model=MaterialSourceList)

@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from domain import permissions as p
-from domain.material_handoffs import FINISHED_WAREHOUSES, require_totals, shipment_state
+from domain.material_moves import FINISHED_WAREHOUSES, require_totals, shipment_state
 from domain.material_posting import (
     MaterialLine,
     PostingBatch,
@@ -37,8 +37,8 @@ class ShipmentBinding:
 
 def require_sales_access(actor, *permissions):
     p.require_grant(actor.permissions, *permissions)
-    if actor.actor_role != "business" or actor.position == "worker":
-        raise DomainError("sales_actor_denied", "销售开票由业务部门办理", status_code=403)
+    if actor.actor_role != "business":
+        raise DomainError("sales_actor_denied", "销售出库单由业务部创建", status_code=403)
 
 
 def shipment_lines(session, number):
@@ -62,12 +62,13 @@ def _require_sale_stock(balance, stock, material_kind):
 
 def validate_sale_lines(lines, stocks, order_items, mappings, material_kinds):
     identities, totals, seen = {}, defaultdict(int), set()
+    stock_totals = defaultdict(int)
     for line in lines:
         if line.order_item_id not in order_items:
-            raise DomainError("sales_order_item_mismatch", "销售行不属于本订单")
+            raise DomainError("sales_order_item_mismatch", "出库明细不属于本订单")
         pair = line.order_item_id, line.stock_in_warehouse_id
         if pair in seen:
-            raise DomainError("sales_line_duplicate", "相同订单明细和仓料请合并为一行")
+            raise DomainError("sales_line_duplicate", "同一订单明细使用同一笔库存时，请合并为一行")
         seen.add(pair)
         balance, stock = stocks[line.stock_in_warehouse_id]
         key = stock.product_code, stock.version, stock.edition
@@ -79,6 +80,9 @@ def validate_sale_lines(lines, stocks, order_items, mappings, material_kinds):
             raise DomainError("sales_item_edition_mixed", "同单同订单明细只能选择一个厂编、版本和版号")
         identities[line.order_item_id] = key
         totals[line.order_item_id] += line.quantity
+        stock_totals[line.stock_in_warehouse_id] += line.quantity
+        if stock_totals[line.stock_in_warehouse_id] > balance.quantity - balance.reserved_quantity:
+            raise DomainError("sales_stock_exceeded", "可用库存不足，请刷新库存", status_code=409)
     for item_id, quantity in totals.items():
         require_quantity(quantity)
         item = order_items[item_id]
@@ -89,14 +93,12 @@ def validate_sale_lines(lines, stocks, order_items, mappings, material_kinds):
 
 def create_sales_shipment(session, journal, actor, payload, order, items, mappings, material_kinds):
     require_sales_access(actor, "sales:add")
-    if not payload.sender_name.strip():
-        raise DomainError("sales_sender_required", "发货方名称不能为空")
     stocks = warehouse_stocks(session, [line.stock_in_warehouse_id for line in payload.lines])
     identities, totals = validate_sale_lines(payload.lines, stocks, items, mappings, material_kinds)
     number = f"S-{journal.no}"
     journal.record("sales_shipment", number)
     session.add(SalesShipment(no=number, **fact_values(journal, actor), order_no=order.order_no,
-                              customer_code=order.customer_code, sender_name=payload.sender_name.strip()))
+                              customer_code=order.customer_code))
     session.flush()
     session.add_all([SalesShipmentItem(shipment_no=number, order_no=order.order_no, order_item_id=item_id,
                                       product_code=key[0], version=key[1], edition=key[2])
@@ -115,11 +117,11 @@ def create_sales_shipment(session, journal, actor, payload, order, items, mappin
 def confirm_sales_shipment(session, journal, actor, number, payload, items, mappings, material_kinds, delivery_locks):
     head = found(session, SalesShipment, number)
     if head.confirmed_at is not None:
-        raise DomainError("shipment_already_confirmed", "销售单已确认，不能重复扣料", status_code=409)
+        raise DomainError("shipment_already_confirmed", "销售出库单已确认，不能重复出库", status_code=409)
     lines = shipment_lines(session, number)
     chosen = {item.shipment_line_id: item for item in payload.lines}
     if len(chosen) != len(payload.lines):
-        raise DomainError("shipment_source_duplicate", "销售明细不能重复")
+        raise DomainError("shipment_source_duplicate", "出库明细不能重复")
     require_totals({line.id: line.quantity for line in lines},
                    {key: sum(source.quantity for source in item.sources) for key, item in chosen.items()})
     stocks = warehouse_stocks(session, [line.stock_in_warehouse_id for line in lines])
@@ -136,20 +138,7 @@ def confirm_sales_shipment(session, journal, actor, number, payload, items, mapp
     journal.record("sales_shipment", number)
     journal.post(PostingBatch(materials=tuple(movements), deliveries=tuple(sorted(totals.items()))),
                  delivery_locks=delivery_locks)
-    head.confirmed_by, head.confirmed_at, head.confirmed_ledger_no = actor.actor_id, journal.operated_at, journal.no
+    milestone = actor.actor_id, journal.operated_at, journal.no
+    head.confirmed_by, head.confirmed_at, head.confirmed_ledger_no = milestone
+    head.dispatched_by, head.dispatched_at, head.dispatched_ledger_no = milestone
     return material_outcome("sales_shipment", number, sum(totals.values()), shipment_state(head))
-
-
-def dispatch_sales_shipment(session, journal, actor, number, payload):
-    head = found(session, SalesShipment, number)
-    if payload.lines:
-        raise DomainError("shipment_dispatch_sources_not_applicable", "登记实物发走不再次指定或扣用来源")
-    if head.confirmed_at is None or head.dispatched_at is not None:
-        raise DomainError("shipment_not_dispatchable", "销售单尚未确认或已登记发走", status_code=409)
-    lines = shipment_lines(session, number)
-    stocks = warehouse_stocks(session, [line.stock_in_warehouse_id for line in lines])
-    for code in sorted({balance.warehouse_code for balance, _ in stocks.values()}):
-        require_warehouse_access(session, actor, code, p.WAREHOUSE_SALE_CONFIRM)
-    journal.record("sales_shipment", number)
-    head.dispatched_by, head.dispatched_at, head.dispatched_ledger_no = actor.actor_id, journal.operated_at, journal.no
-    return material_outcome("sales_shipment", number, sum(line.quantity for line in lines), shipment_state(head))

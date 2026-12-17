@@ -5,7 +5,7 @@ export function printElement(element: HTMLElement, title: string): Promise<void>
     Object.assign(frame.style, { position: 'fixed', left: '-12000px', top: '0', width: '800px', height: '1100px', border: '0' })
     let started = false
     const cleanup = () => { window.clearTimeout(timeout); frame.remove() }
-    const fail = () => { cleanup(); reject(new Error('打印页面加载失败，请重试')) }
+    const fail = () => { cleanup(); reject(new Error('打印页加载失败，请重试')) }
     const timeout = window.setTimeout(() => { if (started) cleanup(); else fail() }, 120_000)
     frame.addEventListener('error', fail, { once: true })
     frame.addEventListener('load', async () => {

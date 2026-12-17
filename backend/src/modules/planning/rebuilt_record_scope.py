@@ -1,10 +1,9 @@
 """SQL ownership predicates shared by current material, audit, documents and reports."""
 
-from sqlalchemy import and_, case, or_, select
+from sqlalchemy import and_, or_, select
 
 from modules.engineering.node_api import covered_workshop_codes, permitted_nodes
-from modules.engineering.rebuilt_planning_api import processing_step_references
-from modules.organization.planning_catalog import staff_labels_projection
+from modules.organization.planning_catalog import staff_labels_projection, staff_scope
 from modules.planning.persistence_rebuilt_execution import (
     Assignment,
     Inspection,
@@ -15,8 +14,8 @@ from modules.planning.persistence_rebuilt_execution import (
     Repair,
 )
 from modules.planning.persistence_rebuilt_inventory import (
-    MaterialHandoff,
-    MaterialHandoffLine,
+    MaterialMove,
+    MaterialMoveLine,
     MaterialRequest,
     SalesShipment,
     StockInOperation,
@@ -27,10 +26,11 @@ from modules.planning.persistence_rebuilt_ledger import (
     OperationLedgerLine,
 )
 from modules.planning.rebuilt_material_queries import (
-    handoff_scope as transit_visibility,
+    handoff_scope,
 )
 from modules.planning.rebuilt_material_queries import request_scope
 from modules.planning.rebuilt_shipment_queries import shipment_visibility
+from modules.planning.rebuilt_stamp_input import stamp_input_lines
 
 
 def _grants(session, actor):
@@ -44,22 +44,22 @@ def _grants(session, actor):
 def task_visibility(session, actor):
     if actor.actor_role == "planner":
         return True
-    if actor.actor_role != "production" or actor.position == "worker":
+    if actor.actor_role != "production":
         return False
     return and_(OperationTask.department_code == actor.department_code,
                 OperationTask.operation_node_code.in_(_grants(session, actor)[0] or ()))
 
 
-def assignment_visibility(session, actor):
+def assignment_visibility(session, actor, model=Assignment):
     if actor.actor_role == "planner":
         return True
     places = staff_labels_projection("processes")
     return and_(
-        select(OperationTask.id).where(OperationTask.id == Assignment.task_id, task_visibility(session, actor)).exists(),
-        Assignment.process_code.in_(select(places.c.code).where(
-            places.c.workshop_code.in_(_grants(session, actor)[1]),
+        select(OperationTask.id).where(OperationTask.id == model.task_id, task_visibility(session, actor)).exists(),
+        model.process_code.in_(select(places.c.code).where(
+            staff_scope(places.c, actor.department_code, _grants(session, actor)[1]),
         )),
-    ) if actor.actor_role == "production" and actor.position != "worker" else False
+    ) if actor.actor_role == "production" else False
 
 
 def inspection_visibility(session, actor):
@@ -68,68 +68,63 @@ def inspection_visibility(session, actor):
     if actor.actor_role != "production":
         return False
     if actor.department_code == "qc":
-        if actor.position == "worker":
-            return select(QualityAssignment.no).where(
-                QualityAssignment.inspection_no == Inspection.no,
-                QualityAssignment.inspector_worker_code == actor.worker_code,
-            ).exists() if actor.worker_code else False
-        return Inspection.inspection_workshop_code.in_(_grants(session, actor)[1])
-    return select(Assignment.no).join(ProcessingRecord, ProcessingRecord.assignment_no == Assignment.no).where(
+        return and_(Inspection.sent_at.is_not(None), Inspection.inspection_workshop_code.in_(_grants(session, actor)[1]))
+    main = select(OperationTask.id).where(
+        OperationTask.id == Inspection.task_id, task_visibility(session, actor),
+    ).correlate(Inspection).exists()
+    process = select(Assignment.no).join(ProcessingRecord, ProcessingRecord.assignment_no == Assignment.no).where(
         ProcessingRecord.no == Inspection.processing_record_no, assignment_visibility(session, actor),
-    ).exists()
+    ).correlate(Inspection).exists()
+    return or_(and_(Inspection.inspection_type == "main", main),
+               and_(Inspection.inspection_type == "process", process))
 
 
 def processing_visibility(session, actor):
     if actor.actor_role == "production" and actor.department_code == "qc":
         return select(Inspection.no).where(Inspection.processing_record_no == ProcessingRecord.no,
                                            inspection_visibility(session, actor)).exists()
-    return select(Assignment.no).where(Assignment.no == ProcessingRecord.assignment_no,
-                                       assignment_visibility(session, actor)).exists()
+    return or_(
+        select(Assignment.no).where(Assignment.no == ProcessingRecord.assignment_no,
+                                    assignment_visibility(session, actor)).correlate(ProcessingRecord).exists(),
+        select(Repair.no).where(Repair.no == ProcessingRecord.repair_no,
+                                assignment_visibility(session, actor, Repair)).correlate(ProcessingRecord).exists(),
+    )
+
+
+def result_visibility(session, actor):
+    inspected = select(Inspection.no).where(
+        Inspection.no == InspectionResult.inspection_no, inspection_visibility(session, actor),
+    ).correlate(InspectionResult).exists()
+    if actor.department_code == "qc":
+        return inspected
+    direct = select(ProcessingRecord.no).where(
+        ProcessingRecord.no == InspectionResult.processing_record_no, processing_visibility(session, actor),
+    ).correlate(InspectionResult).exists()
+    return or_(inspected, and_(InspectionResult.inspection_no.is_(None), direct))
 
 
 def direct_transfer_visibility(session, actor):
     if actor.actor_role == "planner":
         return True
-    if actor.actor_role != "production" or actor.position == "worker":
+    if actor.actor_role != "production":
         return False
-    relation = select(MaterialHandoffLine.id).join(
-        InspectionResult, InspectionResult.no == MaterialHandoffLine.inspection_result_no,
-    ).join(ProcessingRecord, ProcessingRecord.no == InspectionResult.processing_record_no).join(
-        Assignment, Assignment.no == ProcessingRecord.assignment_no,
-    ).where(MaterialHandoffLine.handoff_no == MaterialHandoff.no)
-    shops = _grants(session, actor)[1]
+    relation = select(MaterialMoveLine.id).join(
+        InspectionResult, InspectionResult.no == MaterialMoveLine.inspection_result_no,
+    ).where(MaterialMoveLine.move_no == MaterialMove.no, result_visibility(session, actor))
     if actor.department_code == "qc":
-        relation = relation.join(Inspection, Inspection.processing_record_no == ProcessingRecord.no).where(
-            Inspection.inspection_workshop_code.in_(shops),
-        )
-        return and_(MaterialHandoff.from_department_code == "qc", relation.exists())
-    steps = processing_step_references()
-    code = select(steps.c.process_code).where(
-        steps.c.processing_route_id == Assignment.processing_route_id,
-        steps.c.step_no == MaterialHandoffLine.target_step_no,
-    ).correlate(Assignment, MaterialHandoffLine).scalar_subquery()
-    receiving_process = case((MaterialHandoffLine.target_step_no.is_not(None), code), else_=Assignment.process_code)
-    places = staff_labels_projection("processes")
-    relation = relation.join(OperationTask, OperationTask.id == Assignment.task_id).where(
-        task_visibility(session, actor),
-        receiving_process.in_(select(places.c.code).where(places.c.workshop_code.in_(shops))),
-    )
-    return and_(MaterialHandoff.to_department_code == actor.department_code, relation.exists())
+        return and_(MaterialMove.from_department_code == "qc", relation.exists())
+    return and_(MaterialMove.sent_at.is_not(None), MaterialMove.to_department_code == actor.department_code,
+                relation.exists())
 
 
 def handoff_visibility(session, actor, *, side=None):
-    transit = transit_visibility(session, actor)
-    sent_inspection = select(Inspection.no).where(
-        Inspection.handoff_no == MaterialHandoff.no, inspection_visibility(session, actor),
-    ).exists()
     condition = or_(
-        and_(MaterialHandoff.transfer_mode == "transit", transit),
-        and_(MaterialHandoff.handoff_type == "inspection", sent_inspection),
-        and_(MaterialHandoff.handoff_type.in_(("passed_transfer", "repair_transfer")),
+        and_(MaterialMove.move_type.in_(("requisition", "operation_transfer", "warehouse_in", "scrap_in")), handoff_scope(session, actor, side=side)),
+        and_(MaterialMove.move_type.in_(("passed_transfer", "repair_transfer")),
              direct_transfer_visibility(session, actor)),
     )
     if side is not None and actor.actor_role == "production":
-        department = MaterialHandoff.from_department_code if side == "sender" else MaterialHandoff.to_department_code
+        department = MaterialMove.from_department_code if side == "sender" else MaterialMove.to_department_code
         condition = and_(condition, department == actor.department_code)
     return condition
 
@@ -142,10 +137,17 @@ def record_visibility(session, actor, kind, number):
             SalesShipment.no == number, shipment_visibility(actor),
         ).exists())
     conditions = []
+    if actor.department_code == "stamp":
+        inputs = stamp_input_lines()
+        conditions.append(and_(kind == "stamp_input", select(inputs.c.task_id).join(
+            OperationTask, OperationTask.id == inputs.c.task_id,
+        ).where(inputs.c.ledger_no == number, task_visibility(session, actor)).correlate_except(
+            inputs, OperationTask,
+        ).exists()))
     direct = (
         ("inspection", Inspection, inspection_visibility(session, actor)),
         ("processing_record", ProcessingRecord, processing_visibility(session, actor)),
-        ("material_handoff", MaterialHandoff, handoff_visibility(session, actor)),
+        ("material_move", MaterialMove, handoff_visibility(session, actor)),
         ("material_request", MaterialRequest, request_scope(session, actor)),
     )
     for name, model, scope in direct:
@@ -155,14 +157,11 @@ def record_visibility(session, actor, kind, number):
         assignment_scope = select(ProcessingRecord.no).where(
             ProcessingRecord.assignment_no == Assignment.no, processing_visibility(session, actor),
         )
-        if actor.position == "worker":
-            assignment_scope = assignment_scope.where(ProcessingRecord.repair_no.is_(None))
         assignment_scope = assignment_scope.exists()
     conditions.append(and_(kind == "assignment", select(Assignment.no).where(
         Assignment.no == number, assignment_scope,
     ).exists()))
-    repair_scope = select(Assignment.no).where(Assignment.no == Repair.assignment_no,
-                                               assignment_visibility(session, actor)).exists()
+    repair_scope = assignment_visibility(session, actor, Repair)
     if actor.department_code == "qc":
         repair_scope = select(ProcessingRecord.no).where(
             ProcessingRecord.repair_no == Repair.no, processing_visibility(session, actor),
@@ -172,9 +171,7 @@ def record_visibility(session, actor, kind, number):
         ("quality_assignment", QualityAssignment, select(Inspection.no).where(
             Inspection.no == QualityAssignment.inspection_no, inspection_visibility(session, actor),
         ).exists()),
-        ("inspection_result", InspectionResult, select(ProcessingRecord.no).where(
-            ProcessingRecord.no == InspectionResult.processing_record_no, processing_visibility(session, actor),
-        ).exists()),
+        ("inspection_result", InspectionResult, result_visibility(session, actor)),
     ):
         conditions.append(and_(kind == name, select(model.no).where(model.no == number, link).exists()))
     conditions.append(and_(kind == "sales_shipment", select(SalesShipment.no).where(
@@ -186,7 +183,7 @@ def record_visibility(session, actor, kind, number):
 def operation_stock_visibility(session, actor):
     if actor.actor_role == "planner":
         return True
-    if actor.actor_role != "production" or actor.position == "worker":
+    if actor.actor_role != "production":
         return False
     sources = select(StockSourceBalance.source_ledger_line_id).join(
         OperationLedgerLine, OperationLedgerLine.id == StockSourceBalance.source_ledger_line_id,
@@ -196,15 +193,19 @@ def operation_stock_visibility(session, actor):
         record_visibility(session, actor, OperationLedger.record_kind, OperationLedger.record_no),
     ).exists()
     if actor.department_code != "qc":
-        steps = processing_step_references()
-        places = staff_labels_projection("processes")
-        actual_step = select(OperationTask.id).join(steps, and_(
-            steps.c.processing_route_id == OperationTask.processing_route_id,
-            steps.c.step_no == StockInOperation.current_step_no,
-        )).join(places, places.c.code == steps.c.process_code).where(
+        visible_task = select(OperationTask.id).where(
             OperationTask.id == StockInOperation.task_id, task_visibility(session, actor),
-            places.c.workshop_code.in_(_grants(session, actor)[1]),
-        ).exists()
-        sources = or_(and_(StockInOperation.current_step_no.is_not(None), actual_step),
-                      and_(StockInOperation.current_step_no.is_(None), sources))
+        ).correlate(StockInOperation).exists()
+        sources = and_(visible_task, sources)
     return and_(StockInOperation.department_code == actor.department_code, sources)
+
+
+def document_scope(session, actor, head, *, side=None):
+    moves = select(MaterialMove.no).where(handoff_visibility(session, actor, side=side))
+    inspections = select(Inspection.no).where(inspection_visibility(session, actor))
+    scope = or_(and_(head.move_type != "inspection", head.no.in_(moves)),
+                and_(head.move_type == "inspection", head.no.in_(inspections)))
+    if side and actor.actor_role == "production":
+        department = head.from_department_code if side == "sender" else head.to_department_code
+        scope = and_(scope, department == actor.department_code)
+    return scope

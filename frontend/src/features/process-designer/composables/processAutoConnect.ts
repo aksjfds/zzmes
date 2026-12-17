@@ -6,7 +6,7 @@ export function planAutoConnections(
   addEdges: (edges: Array<{ sourceNodeId: string; targetNodeId: string }>) => void,
 ) {
   const selected = lf.getSelectElements().nodes
-  if (selected.length < 2) return onError('请先框选至少两个节点')
+  if (selected.length < 2) return onError('请框选至少两个节点')
   const xs = selected.map(node => node.x)
   const ys = selected.map(node => node.y)
   const horizontal = Math.max(...xs) - Math.min(...xs) > 2 * (Math.max(...ys) - Math.min(...ys))
@@ -20,8 +20,8 @@ export function planAutoConnections(
       ? [] : [{ sourceNodeId: source.id, targetNodeId: target.id }]
   })
   if (edges.some(edge => nodes.find(node => node.id === edge.targetNodeId)?.type === 'part')) {
-    return onError('配件节点不能作为连接目标，请调整节点位置或分开选择')
+    return onError('配件不能作为终点，请调整位置或分开选择')
   }
-  if (!edges.length) return onError('所选节点之间已存在连接')
+  if (!edges.length) return onError('节点已连接')
   addEdges(edges)
 }

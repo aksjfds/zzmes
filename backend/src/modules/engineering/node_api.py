@@ -29,6 +29,35 @@ def planning_nodes(session, *, lock=False):
             for code, row in operation_nodes(session, lock=lock).items()}
 
 
+def processing_scope_key(placement):
+    if placement.workshop_code is not None or placement.department_code in {"qc", "warehouse", "outsource"}:
+        return None
+    if placement.group_code is not None:
+        return "group", placement.group_code
+    return "department", placement.department_code
+
+
+def processing_node_scopes(session, scope, *, department=None, lock=False):
+    department = department if department is not None else scope
+    allowed = operation_scope(scope)
+    shops = workshop_choices(session, department_code=department, codes=workshop_scope(scope), enabled_only=True)
+    result = {}
+    for code, node in planning_nodes(session, lock=lock).items():
+        key = processing_scope_key(node)
+        if key is None or (allowed is not None and code not in allowed):
+            continue
+        codes = {shop["code"] for shop in shops if shop["department_code"] == node.department_code
+                 and (node.group_code is None or shop["group_code"] == node.group_code)}
+        if codes:
+            result[code] = (key, codes)
+    return result
+
+
+def requires_process_set(session, operation_node_code, department_code):
+    # 工序是否必选集合不随当前文员的车间授权或可选集合数量变化。
+    return operation_node_code in processing_node_scopes(session, None, department=department_code)
+
+
 def _covers_workshop(node, shop):
     return (
         node["department_code"] == shop["department_code"]
@@ -48,11 +77,16 @@ def covered_workshop_codes(session, scope, *, operation_node_code=None):
     return {shop["code"] for shop in choices if any(_covers_workshop(node, shop) for node in nodes)}
 
 
-def permitted_nodes(session, scope):
+def permitted_nodes(session, scope, *, workshop_code=None):
     if scope is None:
         return None
     grants = operation_scope(scope)
     nodes = operation_nodes(session)
+    if workshop_code is not None:
+        workshops = workshop_choices(session, department_code=scope, codes=workshop_scope(scope), enabled_only=True)
+        shop = next((row for row in workshops if row["code"] == workshop_code), None)
+        return {code for code, node in nodes.items()
+                if shop and (grants is None or code in grants) and _covers_workshop(node, shop)}
     if grants is None:
         return {code for code, node in nodes.items() if node["department_code"] == scope}
     shops = workshop_choices(session, department_code=scope, codes=workshop_scope(scope), enabled_only=True)

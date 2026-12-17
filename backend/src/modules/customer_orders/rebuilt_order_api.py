@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-from sqlalchemy import BigInteger, column, select, update, values
+from sqlalchemy import BigInteger, case, column, func, select, update, values
 from sqlalchemy.orm import Session
 
 from modules.customer_orders.persistence_rebuilt import CustomerOrder, CustomerOrderItem
@@ -16,7 +16,7 @@ class OrderReference:
     order_no: str
     customer_code: str
     revision: int
-    is_closed: bool
+    status: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,26 +27,37 @@ class OrderItemReference:
     delivered_quantity: int
 
 
-def lock_order_reference(session: Session, order_no: str) -> OrderReference:
+def lock_order_reference(session: Session, order_no: str, *, exclusive: bool) -> OrderReference:
     """Lock the parent row before locking order items or updating a dependent record."""
     order = session.scalar(select(CustomerOrder).where(CustomerOrder.no == order_no).with_for_update(
-        read=True,
+        read=not exclusive,
     ).execution_options(populate_existing=True))
     if order is None:
         raise DomainError("customer_order_missing", "客户订单不存在", status_code=404)
-    return OrderReference(order.no, order.customer_code, order.revision, order.closed_at is not None)
+    return OrderReference(order.no, order.customer_code, order.revision, order.status)
 
 
 def lock_open_order(
     session: Session, order_no: str, *, purpose: Literal['plan', 'shipment'],
 ) -> OrderReference:
-    reference = lock_order_reference(session, order_no)
-    if reference.is_closed:
+    reference = lock_order_reference(session, order_no, exclusive=purpose == "shipment")
+    if reference.status != 'published':
         actions = {'plan': '创建或发布生产计划', 'shipment': '办理销售出库'}
         raise DomainError(
-            'customer_order_closed', f'该客户订单已结单，不能{actions[purpose]}', status_code=409
+            'customer_order_not_published', f'只有已发布的客户订单可以{actions[purpose]}', status_code=409
         )
     return reference
+
+
+def shipment_item_codes(session: Session, order_no: str, item_id: int) -> tuple[str, str]:
+    row = session.execute(select(CustomerOrder.customer_code, CustomerOrderItem.customer_product_code)
+        .join(CustomerOrderItem, CustomerOrderItem.order_no == CustomerOrder.no)
+        .where(CustomerOrder.no == order_no, CustomerOrder.status == "published",
+               CustomerOrderItem.id == item_id, CustomerOrderItem.quantity > CustomerOrderItem.delivered_quantity)
+    ).one_or_none()
+    if row is None:
+        raise DomainError("shipment_item_unavailable", "订单明细不可出库，请刷新订单", status_code=409)
+    return row.customer_code, row.customer_product_code
 
 
 def lock_order_items(
@@ -75,8 +86,24 @@ def lock_order_items(
 def order_dates_projection():
     return select(
         CustomerOrder.no.label('order_no'), CustomerOrder.customer_code, CustomerOrder.order_date, CustomerOrder.delivery_date,
-        CustomerOrder.closed_at,
+        CustomerOrder.closed_at, CustomerOrder.status,
     ).subquery()
+
+
+def order_statuses(session, numbers):
+    if not numbers:
+        return {}
+    return dict(session.execute(select(CustomerOrder.no, CustomerOrder.status).where(
+        CustomerOrder.no.in_(numbers),
+    )).all())
+
+
+def order_line_projection(order_numbers):
+    item = CustomerOrderItem
+    return select(
+        item.id, item.customer_product_code,
+        func.row_number().over(partition_by=item.order_no, order_by=item.id).label("order_line_no"),
+    ).where(item.order_no.in_(order_numbers)).subquery()
 
 
 def order_quantities_projection():
@@ -107,6 +134,37 @@ def lock_delivery_items(session, item_ids):
     return DeliveryLocks(session, session.get_transaction(), frozenset(item_ids))
 
 
+def reverse_deliveries(session, quantities, *, preview):
+    """Restore sales-confirmation quantities, including orders completed by that shipment."""
+    if not quantities:
+        return
+    orders = select(CustomerOrder).join(CustomerOrderItem, CustomerOrderItem.order_no == CustomerOrder.no).where(
+        CustomerOrderItem.id.in_(quantities),
+    ).order_by(CustomerOrder.no)
+    items = select(CustomerOrderItem).where(CustomerOrderItem.id.in_(quantities)).order_by(CustomerOrderItem.id)
+    if not preview:
+        orders = orders.with_for_update(of=CustomerOrder)
+        items = items.with_for_update()
+    parents = {row.no: row for row in session.scalars(orders.execution_options(populate_existing=True))}
+    lines = {row.id: row for row in session.scalars(items.execution_options(populate_existing=True))}
+    if any(row.status == "closed" for row in parents.values()):
+        raise DomainError("order_closed", "订单已结单，不能撤回出库确认", status_code=409)
+    if lines.keys() != quantities.keys() or any(
+        line.order_no not in parents or not 0 < quantities[key] <= line.delivered_quantity
+        for key, line in lines.items()
+    ):
+        raise DomainError("delivery_reversal_conflict", "订单交货数量与原流水不一致", status_code=409)
+    if preview:
+        return
+    for line in lines.values():
+        line.delivered_quantity -= quantities[line.id]
+    for order in parents.values():
+        if order.status == "completed":
+            order.status = "published"
+        order.revision += 1
+    session.flush()
+
+
 def post_locked_deliveries(session, quantities, locked):
     """Maintain the owned projection without taking earlier locks from the posting phase."""
     if not quantities:
@@ -127,3 +185,15 @@ def post_locked_deliveries(session, quantities, locked):
     ).execution_options(synchronize_session=False)))
     if changed != quantities.keys():
         raise DomainError("shipment_order_exceeded", "累计销售数量超过客户订单数", status_code=409)
+
+    affected_orders = select(CustomerOrderItem.order_no).where(CustomerOrderItem.id.in_(changed))
+    outstanding = select(CustomerOrderItem.id).where(
+        CustomerOrderItem.order_no == CustomerOrder.no,
+        CustomerOrderItem.delivered_quantity < CustomerOrderItem.quantity,
+    ).correlate(CustomerOrder).exists()
+    session.execute(update(CustomerOrder).where(
+        CustomerOrder.no.in_(affected_orders), CustomerOrder.status == "published",
+    ).values(
+        status=case((outstanding, "published"), else_="completed"),
+        revision=CustomerOrder.revision + 1,
+    ).execution_options(synchronize_session=False))

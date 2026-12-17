@@ -46,9 +46,11 @@ QC_SCRAP_CONFIRM = 'qc:scrap-confirm'
 QC_HISTORY = 'qc:history'
 QC_WORKER_STATS = 'qc:workers:statistics'
 
+STAMP_INPUT = 'stamp:input'
 GRIND_ASSIGN = 'grinding:assign'
 GRIND_ISSUE = 'grinding:assignment-issue'
 GRIND_STATS = 'grinding:statistics'
+WORKSHOP_CATALOG_VIEW = 'workshop:catalog:view'
 GRIND_WORKER_MANAGE = 'grinding:workers:manage'
 GRIND_PROCESS_MANAGE = 'grinding:processes:manage'
 
@@ -90,6 +92,9 @@ DEPARTMENT_NAMES = {
     'engineering': '工程部', 'business': '业务部', 'pmc': 'PMC', **PRODUCTION_DEPARTMENT_NAMES,
 }
 MANAGEMENT_ROLES = {'engineering': 'engineer', 'business': 'business', 'pmc': 'planner'}
+
+RESULT_TRANSFER_READ = (HANDOFF_VIEW, TRANSFER_CONFIRM, REPAIR_RECEIVE, QC_HISTORY, QC_GOOD, QC_REPAIR_ORIGINAL)
+
 
 def require_grant(grants, *required: str) -> None:
     if not any(permission in grants for permission in required):

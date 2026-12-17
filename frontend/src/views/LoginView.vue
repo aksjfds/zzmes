@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { showActionError } from '@/shared/feedback/actionMessage'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { queryDepartmentLoginOptions } from '@/api/auth'
@@ -24,6 +25,11 @@ const account = ref('')
 const accounts = computed(() => departments.value.find(item => item.code === department.value)?.accounts ?? [])
 const username = computed(() => administrator.value ? 'admin' : accounts.value.find(item => item.username === account.value)?.username ?? '')
 const password = ref('')
+const seedPassword = import.meta.env.DEV && !import.meta.env.VITE_API_BASE_URL?.trim()
+  ? import.meta.env.VITE_DEV_SEED_PASSWORD?.trim()
+  : undefined
+const manualLogin = ref(!seedPassword)
+const loginPassword = computed(() => manualLogin.value ? password.value : seedPassword)
 const loginError = ref('')
 const optionsError = ref('')
 const optionsLoading = ref(false)
@@ -42,6 +48,7 @@ async function loadOptions() {
 }
 
 watch(administrator, admin => {
+  manualLogin.value = !seedPassword
   department.value = ''
   account.value = ''
   password.value = ''
@@ -51,6 +58,7 @@ watch(administrator, admin => {
 
 watch(department, () => { account.value = '' })
 watch(account, () => {
+  manualLogin.value = !seedPassword
   password.value = ''
   loginError.value = ''
 })
@@ -89,11 +97,11 @@ onMounted(() => {
 })
 
 async function login() {
-  if (authStore.loading || !username.value || !password.value) return
+  if (authStore.loading || !username.value || !loginPassword.value) return
   finishAll()
   loginError.value = ''
   try {
-    const user = await authStore.login({ username: username.value, password: password.value })
+    const user = await authStore.login({ username: username.value, password: loginPassword.value })
     const target = typeof route.query.redirect === 'string' ? route.query.redirect : ''
     const resolved = target.startsWith('/') && !target.startsWith('//') ? router.resolve(target) : null
     if (resolved?.meta.requiresAuth && !user.permissions.includes(ADMIN_ACCOUNTS)) {
@@ -106,7 +114,9 @@ async function login() {
     }
     await router.replace(getDefaultDashboardPath(user))
   } catch (error) {
-    loginError.value = getApiErrorDetail(error)?.message || '用户名或密码不正确'
+    const detail = getApiErrorDetail(error)
+    if (detail?.code === 'http_401') manualLogin.value = true
+    loginError.value = showActionError(error, '用户名或密码不正确')
     password.value = ''
   }
 }
@@ -122,16 +132,16 @@ async function login() {
     </div>
     <section ref="loginPanel" class="login-panel card-motion">
       <div class="login-introduction" data-login-motion="reveal">
-        <span class="intro-label">清晰协同 · 有序生产</span>
-        <h1>从产品资料，<br>到每一道工序。</h1>
-        <p>将工程、订单与部门生产连接起来，<br class="desktop-break">让信息有依据，让流转可追溯。</p>
+        <span class="intro-label">协同生产</span>
+        <h1>从产品资料，<br>到每道工序。</h1>
+        <p>从工程设计到生产交付，<br class="desktop-break">跟踪每笔订单与物料。</p>
         <ol class="workflow-preview" aria-label="业务协作流程">
-          <li><span>01</span><div><strong>建立产品工程</strong><small>产品资料、BOM 与工艺路线</small></div></li>
+          <li><span>01</span><div><strong>建立产品工程</strong><small>产品、BOM 与路线</small></div></li>
           <li><span>02</span><div><strong>安排生产计划</strong><small>客户订单与产品计划数</small></div></li>
-          <li><span>03</span><div><strong>协同部门生产</strong><small>工单、物料交接与生产流水</small></div></li>
+          <li><span>03</span><div><strong>协同部门生产</strong><small>工序任务与物料交接</small></div></li>
         </ol>
         <span class="intro-rule" data-login-motion="scan" aria-hidden="true" />
-        <p class="intro-footnote">统一的工作空间，明确的部门职责。</p>
+        <p class="intro-footnote">按部门分工协作。</p>
       </div>
       <div class="account-directory">
         <div class="login-choices" data-login-motion="reveal">
@@ -152,17 +162,17 @@ async function login() {
             </ElFormItem>
             <ElFormItem label="账户">
               <ElSelect v-model="account" filterable :disabled="!department || optionsLoading || !!optionsError"
-                :placeholder="!department ? '请先选择部门' : '请选择账户'" no-data-text="该部门暂无可登录账户">
+                :placeholder="!department ? '请先选择部门' : '请选择账户'" no-data-text="暂无可登录账户">
                 <ElOption v-for="item in accounts" :key="item.username" :value="item.username" :label="`${item.name} · ${item.username}`" />
               </ElSelect>
             </ElFormItem>
           </template>
-          <ElFormItem label="密码">
+          <ElFormItem v-if="manualLogin" label="密码">
             <ElInput v-model="password" type="password" show-password autocomplete="current-password" maxlength="100"
               placeholder="输入密码" :disabled="!username" />
           </ElFormItem>
           <p v-if="loginError" class="login-error" role="alert">{{ loginError }}</p>
-          <ElButton native-type="submit" type="primary" :loading="authStore.loading" :disabled="!username || !password">登录</ElButton>
+          <ElButton native-type="submit" type="primary" :loading="authStore.loading" :disabled="!username || !loginPassword">登录</ElButton>
         </ElForm>
       </div>
     </section>

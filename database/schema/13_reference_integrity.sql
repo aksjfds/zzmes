@@ -1,30 +1,5 @@
 -- 单职责引用检查；不解析流程图，不累计库存，不选择业务节点。
 
--- Validate a local step reference against the task's actual route.
-CREATE FUNCTION assert_task_step(p_task_id BIGINT, p_step_no INTEGER, p_process_code TEXT DEFAULT NULL, p_require_step BOOLEAN DEFAULT FALSE) RETURNS VOID
-LANGUAGE plpgsql AS $function$
-DECLARE
-    route_key BIGINT;
-    actual_process TEXT;
-BEGIN
-    SELECT processing_route_id INTO route_key FROM operation_task WHERE id = p_task_id FOR SHARE;
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'Missing task %', p_task_id USING ERRCODE = '23503';
-    END IF;
-    IF p_step_no IS NULL THEN
-        IF p_require_step AND route_key IS NOT NULL THEN
-            RAISE EXCEPTION 'A selected route requires an actual step' USING ERRCODE = '23514';
-        END IF;
-        RETURN;
-    END IF;
-    SELECT process_code INTO actual_process FROM processing_route_step
-    WHERE processing_route_id = route_key AND step_no = p_step_no;
-    IF NOT FOUND OR (p_process_code IS NOT NULL AND actual_process <> p_process_code) THEN
-        RAISE EXCEPTION 'Task step and process do not match the selected route' USING ERRCODE = '23514';
-    END IF;
-END;
-$function$;
-
 -- Protect the polymorphic plan-item reference and manual-QC identity.
 CREATE FUNCTION check_task_plan_reference() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
@@ -80,30 +55,22 @@ $function$;
 -- Protect the polymorphic organization scope without interpreting a route.
 CREATE FUNCTION check_processing_scope() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
-DECLARE
-    actual_department TEXT;
 BEGIN
-    CASE NEW.scope_kind
-        WHEN 'department' THEN
-            SELECT code INTO actual_department FROM department WHERE code = NEW.scope_code FOR SHARE;
-        WHEN 'group' THEN
-            SELECT department_code INTO actual_department FROM "group" WHERE code = NEW.scope_code FOR SHARE;
-        WHEN 'workshop' THEN
-            SELECT department_code INTO actual_department FROM workshop WHERE code = NEW.scope_code FOR SHARE;
-        ELSE
-            RAISE EXCEPTION 'Unknown processing-route scope' USING ERRCODE = '23514';
-    END CASE;
+    PERFORM 1 FROM product_operation_node n
+    WHERE n.department_code = NEW.department_code
+      AND n.department_code NOT IN ('qc', 'warehouse')
+      AND n.workshop_code IS NULL
+      AND ((NEW.scope_kind = 'department' AND NEW.scope_code = n.department_code AND n.group_code IS NULL)
+        OR (NEW.scope_kind = 'group' AND NEW.scope_code = n.group_code))
+    FOR SHARE;
     IF NOT FOUND THEN
-        RAISE EXCEPTION 'Missing processing-route scope' USING ERRCODE = '23503';
-    END IF;
-    IF actual_department <> NEW.department_code THEN
-        RAISE EXCEPTION 'Processing-route department differs from scope' USING ERRCODE = '23514';
+        RAISE EXCEPTION 'Process set requires a matching department or group operation' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
 END;
 $function$;
 
--- Reverse protection of processing-route department/group/workshop references.
+-- Reverse protection of process set department/group references.
 CREATE FUNCTION protect_processing_scope_parent() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
 BEGIN
@@ -111,15 +78,15 @@ BEGIN
        (to_jsonb(NEW)->>'department_code') IS NOT DISTINCT FROM (to_jsonb(OLD)->>'department_code') THEN
         RETURN NEW;
     END IF;
-    IF EXISTS (SELECT 1 FROM processing_route WHERE scope_kind = TG_ARGV[0] AND scope_code = OLD.code) THEN
-        RAISE EXCEPTION 'A processing route references this organization scope' USING ERRCODE = '23503';
+    IF EXISTS (SELECT 1 FROM process_set WHERE scope_kind = TG_ARGV[0] AND scope_code = OLD.code) THEN
+        RAISE EXCEPTION 'A process set references this organization scope' USING ERRCODE = '23503';
     END IF;
     IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
     RETURN NEW;
 END;
 $function$;
 
--- Keep QC worker pay and account binding valid when workers change.
+-- Keep QC worker pay valid when workers change.
 CREATE FUNCTION check_worker_inspection_pay() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
 DECLARE
@@ -129,34 +96,11 @@ BEGIN
     IF actual_department = 'qc' AND NEW.pay_type <> 'piece' THEN
         RAISE EXCEPTION 'Inspection workers must be piece-rate workers' USING ERRCODE = '23514';
     END IF;
-    IF actual_department IS DISTINCT FROM 'qc' AND
-       EXISTS (SELECT 1 FROM users WHERE worker_code = NEW.code) THEN
-        RAISE EXCEPTION 'An inspection account references this worker' USING ERRCODE = '23503';
-    END IF;
     RETURN NEW;
 END;
 $function$;
 
--- Validate the real QC-account-to-worker relation.
-CREATE FUNCTION check_account_worker_binding() RETURNS TRIGGER
-LANGUAGE plpgsql AS $function$
-DECLARE
-    actual_department TEXT;
-    actual_pay TEXT;
-BEGIN
-    IF NEW.worker_code IS NULL THEN RETURN NEW; END IF;
-    SELECT w.department_code, worker.pay_type INTO actual_department, actual_pay
-    FROM worker JOIN workshop w ON w.code = worker.workshop_code
-    WHERE worker.code = NEW.worker_code FOR SHARE OF worker, w;
-    IF actual_department IS DISTINCT FROM NEW.department_code OR
-       actual_department IS DISTINCT FROM 'qc' OR actual_pay IS DISTINCT FROM 'piece' THEN
-        RAISE EXCEPTION 'Inspection account and actual worker scope differ' USING ERRCODE = '23514';
-    END IF;
-    RETURN NEW;
-END;
-$function$;
-
--- Reverse account/pay protection when a workshop department changes.
+-- Reverse pay protection when a workshop department changes.
 CREATE FUNCTION protect_workshop_inspection_binding() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
 BEGIN
@@ -164,11 +108,6 @@ BEGIN
     IF NEW.department_code = 'qc' AND
        EXISTS (SELECT 1 FROM worker WHERE workshop_code = OLD.code AND pay_type <> 'piece') THEN
         RAISE EXCEPTION 'A QC workshop cannot contain time-rate workers' USING ERRCODE = '23514';
-    END IF;
-    IF NEW.department_code <> 'qc' AND EXISTS (
-        SELECT 1 FROM worker JOIN users ON users.worker_code = worker.code WHERE worker.workshop_code = OLD.code
-    ) THEN
-        RAISE EXCEPTION 'Inspection accounts reference this workshop' USING ERRCODE = '23503';
     END IF;
     RETURN NEW;
 END;
@@ -217,10 +156,8 @@ BEGIN
        ROW(task_scope.product_code, task_scope.version, task_scope.edition) THEN
         RAISE EXCEPTION 'Operation stock and task editions differ' USING ERRCODE = '23514';
     END IF;
-    PERFORM assert_task_step(NEW.task_id, NEW.current_step_no);
     IF NEW.processing_worker_code IS NOT NULL THEN
-        SELECT shop.department_code INTO worker_department FROM worker
-        JOIN workshop shop ON shop.code = worker.workshop_code WHERE worker.code = NEW.processing_worker_code;
+        SELECT department_code INTO worker_department FROM worker WHERE code = NEW.processing_worker_code;
         IF worker_department IS DISTINCT FROM NEW.department_code THEN
             RAISE EXCEPTION 'Processing worker and custodian department differ' USING ERRCODE = '23514';
         END IF;
@@ -237,25 +174,25 @@ BEGIN
 END;
 $function$;
 
--- Protect assignment task/route/step/process/worker/output references.
+-- Protect assignment task/set/process/worker/output references.
 CREATE FUNCTION check_assignment_reference() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
 DECLARE
-    worker_shop TEXT;
-    process_shop TEXT;
     material RECORD;
     task_scope RECORD;
 BEGIN
-    SELECT processing_route_id, product_code, version, edition INTO task_scope
+    SELECT department_code, process_set_id, product_code, version, edition INTO task_scope
     FROM operation_task WHERE id = NEW.task_id FOR SHARE;
-    IF task_scope IS NULL OR NEW.processing_route_id IS DISTINCT FROM task_scope.processing_route_id THEN
-        RAISE EXCEPTION 'Assignment differs from the selected task route' USING ERRCODE = '23514';
+    IF task_scope IS NULL OR NEW.process_set_id IS DISTINCT FROM task_scope.process_set_id THEN
+        RAISE EXCEPTION 'Assignment differs from the selected task process set' USING ERRCODE = '23514';
     END IF;
-    PERFORM assert_task_step(NEW.task_id, NEW.step_no, NEW.process_code, TRUE);
-    SELECT workshop_code INTO worker_shop FROM worker WHERE code = NEW.worker_code FOR SHARE;
-    SELECT workshop_code INTO process_shop FROM process WHERE code = NEW.process_code FOR SHARE;
-    IF worker_shop IS NULL OR worker_shop IS DISTINCT FROM process_shop THEN
-        RAISE EXCEPTION 'Assignment worker and process workshops differ' USING ERRCODE = '23514';
+    IF NOT EXISTS (
+        SELECT 1 FROM process p JOIN worker w ON w.department_code = p.department_code
+            AND w.workshop_code IS NOT DISTINCT FROM p.workshop_code
+        WHERE w.code = NEW.worker_code AND p.code = NEW.process_code
+            AND p.department_code = task_scope.department_code FOR SHARE OF p, w
+    ) THEN
+        RAISE EXCEPTION 'Assignment worker and process must match task department and workshop' USING ERRCODE = '23514';
     END IF;
     SELECT product_code, version, edition INTO material FROM stock WHERE id = NEW.output_stock_id;
     IF material IS NULL OR
@@ -267,25 +204,33 @@ BEGIN
 END;
 $function$;
 
--- Protect repair root assignment and unchanged process scope.
+-- Bind repairs to the rejected material and cap the sum of split repairs.
 CREATE FUNCTION check_repair_reference() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
 DECLARE
-    original_process TEXT;
-    result_assignment TEXT;
-    actual_shop TEXT;
-    expected_shop TEXT;
+    origin inspection_result%ROWTYPE;
+    expected_assignment TEXT;
 BEGIN
-    SELECT p.assignment_no INTO result_assignment FROM inspection_result r
-    JOIN processing_record p ON p.no = r.processing_record_no WHERE r.no = NEW.source_inspection_result_no;
-    IF result_assignment IS DISTINCT FROM NEW.assignment_no THEN
-        RAISE EXCEPTION 'Repair result does not belong to the original assignment' USING ERRCODE = '23514';
+    SELECT * INTO origin FROM inspection_result WHERE no = NEW.source_inspection_result_no FOR UPDATE;
+    IF NOT FOUND OR origin.task_id <> NEW.task_id OR origin.stock_id <> NEW.output_stock_id OR
+       NEW.quantity + (SELECT COALESCE(sum(quantity), 0) FROM repair
+                       WHERE source_inspection_result_no = origin.no AND reversed_by IS NULL) > origin.repair_quantity THEN
+        RAISE EXCEPTION 'Repair exceeds the rejected material' USING ERRCODE = '23514';
     END IF;
-    SELECT process_code INTO original_process FROM assignment WHERE no = NEW.assignment_no;
-    SELECT workshop_code INTO expected_shop FROM process WHERE code = original_process FOR SHARE;
-    SELECT workshop_code INTO actual_shop FROM worker WHERE code = NEW.worker_code FOR SHARE;
-    IF actual_shop IS NULL OR actual_shop IS DISTINCT FROM expected_shop THEN
-        RAISE EXCEPTION 'Repair worker cannot perform the original process' USING ERRCODE = '23514';
+    SELECT assignment_no INTO expected_assignment FROM processing_record WHERE no = origin.processing_record_no;
+    IF expected_assignment IS DISTINCT FROM NEW.assignment_no OR
+       (NEW.assignment_no IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM assignment WHERE no = NEW.assignment_no AND process_code = NEW.process_code
+       )) THEN
+        RAISE EXCEPTION 'Repair must retain the original process assignment' USING ERRCODE = '23514';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM process p JOIN worker w ON w.department_code = p.department_code
+            AND w.workshop_code IS NOT DISTINCT FROM p.workshop_code
+        JOIN operation_task t ON t.department_code = p.department_code
+        WHERE w.code = NEW.worker_code AND p.code = NEW.process_code AND t.id = NEW.task_id FOR SHARE OF p, w
+    ) THEN
+        RAISE EXCEPTION 'Repair worker and process must match the task department' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
 END;
@@ -298,8 +243,16 @@ DECLARE
     expected_stock BIGINT;
     actual_stock BIGINT;
 BEGIN
-    IF NEW.prior_progress_id IS NOT NULL THEN
+    IF NEW.repair_no IS NOT NULL THEN
+        SELECT output_stock_id INTO expected_stock FROM repair
+        WHERE no = NEW.repair_no AND assignment_no IS NOT DISTINCT FROM NEW.assignment_no;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Record must retain the actual repair identity' USING ERRCODE = '23514';
+        END IF;
+    ELSE
         SELECT output_stock_id INTO expected_stock FROM assignment WHERE no = NEW.assignment_no;
+    END IF;
+    IF NEW.prior_progress_id IS NOT NULL THEN
         SELECT stock_id INTO actual_stock FROM stock_progress WHERE id = NEW.prior_progress_id;
         IF actual_stock IS NULL OR actual_stock IS DISTINCT FROM expected_stock THEN
             RAISE EXCEPTION 'Prior progress belongs to a different target material' USING ERRCODE = '23514';
@@ -309,46 +262,54 @@ BEGIN
 END;
 $function$;
 
--- Validate a completed process against its actual task and optional route.
-CREATE FUNCTION check_progress_process_step() RETURNS TRIGGER
+-- Validate a completed process against the selected set, if any.
+CREATE FUNCTION check_progress_process_member() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
+DECLARE
+    set_key BIGINT;
 BEGIN
-    PERFORM assert_task_step(NEW.task_id, NEW.step_no, NEW.process_code, TRUE);
+    SELECT process_set_id INTO set_key FROM operation_task WHERE id = NEW.task_id FOR SHARE;
+    IF set_key IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM process_set_member WHERE process_set_id = set_key AND process_code = NEW.process_code
+    ) THEN
+        RAISE EXCEPTION 'Completed process is outside the selected set' USING ERRCODE = '23514';
+    END IF;
     RETURN NEW;
 END;
 $function$;
 
--- Validate internal or independent QC references, including manual stocking QC.
+-- Process inspections and main rechecks consume one complete execution.
 CREATE FUNCTION check_inspection_reference() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
-DECLARE
-    origin_task BIGINT;
-    actual_node TEXT;
-    actual_workshop TEXT;
 BEGIN
-    PERFORM 1 FROM processing_record WHERE no = NEW.processing_record_no FOR UPDATE;
-    IF EXISTS (SELECT 1 FROM inspection_result WHERE processing_record_no = NEW.processing_record_no) THEN
-        RAISE EXCEPTION 'A completed processing result cannot acquire an inspection' USING ERRCODE = '23514';
+    IF NEW.processing_record_no IS NOT NULL THEN
+        PERFORM 1 FROM processing_record WHERE no = NEW.processing_record_no FOR UPDATE;
+        IF EXISTS (SELECT 1 FROM inspection_result WHERE processing_record_no = NEW.processing_record_no AND reversed_by IS NULL) THEN
+            RAISE EXCEPTION 'A completed result cannot acquire an inspection' USING ERRCODE = '23514';
+        END IF;
+        IF NOT EXISTS (
+            SELECT 1 FROM processing_record p
+            LEFT JOIN assignment a ON a.no = p.assignment_no
+            LEFT JOIN repair r ON r.no = p.repair_no
+            LEFT JOIN inspection_result prior ON prior.no = r.source_inspection_result_no
+            LEFT JOIN inspection i ON i.no = prior.inspection_no
+            WHERE p.no = NEW.processing_record_no
+              AND COALESCE(r.task_id, a.task_id) = NEW.task_id
+              AND COALESCE(r.output_stock_id, a.output_stock_id) = NEW.stock_id
+              AND COALESCE(r.quantity, a.quantity) = NEW.quantity
+              AND (p.assignment_no IS NULL) = (NEW.inspection_type = 'main')
+              AND (p.repair_no IS NULL OR (i.qc_task_id = NEW.qc_task_id AND i.qc_node_code = NEW.qc_node_code))
+        ) THEN
+            RAISE EXCEPTION 'Inspection differs from its actual execution' USING ERRCODE = '23514';
+        END IF;
     END IF;
-    SELECT a.task_id INTO origin_task FROM processing_record p
-    JOIN assignment a ON a.no = p.assignment_no WHERE p.no = NEW.processing_record_no;
-    IF NEW.qc_step_no IS NOT NULL THEN
-        IF NEW.qc_task_id IS DISTINCT FROM origin_task THEN
-            RAISE EXCEPTION 'Internal inspection must retain its production task' USING ERRCODE = '23514';
-        END IF;
-        PERFORM assert_task_step(NEW.qc_task_id, NEW.qc_step_no);
-        SELECT proc.workshop_code INTO actual_workshop FROM operation_task t
-        JOIN processing_route_step s ON s.processing_route_id = t.processing_route_id AND s.step_no = NEW.qc_step_no
-        JOIN process proc ON proc.code = s.process_code WHERE t.id = NEW.qc_task_id AND proc.department_code = 'qc';
-        IF actual_workshop IS DISTINCT FROM NEW.inspection_workshop_code THEN
-            RAISE EXCEPTION 'Internal QC step and inspection workshop differ' USING ERRCODE = '23514';
-        END IF;
-    ELSE
-        SELECT operation_node_code INTO actual_node FROM operation_task
-        WHERE id = NEW.qc_task_id AND department_code = 'qc' FOR SHARE;
-        IF actual_node IS DISTINCT FROM NEW.qc_node_code THEN
-            RAISE EXCEPTION 'Independent QC task differs from the inspection definition' USING ERRCODE = '23514';
-        END IF;
+    IF NEW.inspection_type = 'main' AND NOT EXISTS (
+        SELECT 1 FROM operation_task q JOIN operation_task t
+          ON t.plan_type = q.plan_type AND t.plan_id = q.plan_id AND t.route_id = q.route_id
+        WHERE t.id = NEW.task_id AND q.id = NEW.qc_task_id AND q.department_code = 'qc'
+          AND q.operation_node_code = NEW.qc_node_code
+    ) THEN
+        RAISE EXCEPTION 'Main inspection must match the QC task' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
 END;
@@ -375,22 +336,30 @@ $function$;
 CREATE FUNCTION check_inspection_result_reference() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
 DECLARE
-    expected_record TEXT;
-    expected_worker TEXT;
-    actor_worker TEXT;
+    expected_quantity BIGINT;
 BEGIN
     PERFORM 1 FROM processing_record WHERE no = NEW.processing_record_no FOR UPDATE;
-    IF NEW.quality_assignment_no IS NULL AND
-       EXISTS (SELECT 1 FROM inspection WHERE processing_record_no = NEW.processing_record_no) THEN
-        RAISE EXCEPTION 'An inspected execution cannot use the non-QC result branch' USING ERRCODE = '23514';
+    IF NEW.inspection_no IS NULL THEN
+        SELECT COALESCE(r.quantity, a.quantity) INTO expected_quantity
+        FROM processing_record p JOIN assignment a ON a.no = p.assignment_no
+        LEFT JOIN repair r ON r.no = p.repair_no
+        LEFT JOIN inspection_result prior ON prior.no = r.source_inspection_result_no
+        WHERE p.no = NEW.processing_record_no AND a.task_id = NEW.task_id AND a.output_stock_id = NEW.stock_id
+          AND prior.inspection_no IS NULL AND NOT EXISTS (
+              SELECT 1 FROM inspection WHERE processing_record_no = p.no AND reversed_by IS NULL
+          );
+    ELSE
+        SELECT i.received_quantity INTO expected_quantity
+        FROM quality_assignment q JOIN inspection i ON i.no = q.inspection_no
+        JOIN users u ON u.id = NEW.created_by AND u.enabled AND u.deleted_at IS NULL
+          AND u.role = 'production' AND u.department_code = 'qc' AND u.position IN ('supervisor', 'clerk')
+        WHERE q.no = NEW.quality_assignment_no AND i.no = NEW.inspection_no
+          AND i.task_id = NEW.task_id AND i.stock_id = NEW.stock_id
+          AND i.processing_record_no IS NOT DISTINCT FROM NEW.processing_record_no FOR SHARE OF u;
     END IF;
-    IF NEW.quality_assignment_no IS NOT NULL THEN
-        SELECT i.processing_record_no, q.inspector_worker_code INTO expected_record, expected_worker
-        FROM quality_assignment q JOIN inspection i ON i.no = q.inspection_no WHERE q.no = NEW.quality_assignment_no;
-        SELECT worker_code INTO actor_worker FROM users WHERE id = NEW.created_by FOR SHARE;
-        IF expected_record IS DISTINCT FROM NEW.processing_record_no OR actor_worker IS DISTINCT FROM expected_worker THEN
-            RAISE EXCEPTION 'QC result must match this inspection and its assigned worker account' USING ERRCODE = '23514';
-        END IF;
+    IF expected_quantity IS DISTINCT FROM
+       NEW.passed_quantity + NEW.repair_quantity + NEW.scrap_quantity + NEW.lost_quantity THEN
+        RAISE EXCEPTION 'Result must match the execution, inspection, operator and full quantity' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
 END;
@@ -407,8 +376,7 @@ BEGIN
     IF TG_TABLE_NAME = 'assignment_item' THEN
         SELECT task_id INTO expected_task FROM assignment WHERE no = NEW.assignment_no;
     ELSE
-        SELECT a.task_id, a.output_stock_id INTO expected_task, expected_stock FROM repair r
-        JOIN assignment a ON a.no = r.assignment_no WHERE r.no = NEW.repair_no;
+        SELECT task_id, output_stock_id INTO expected_task, expected_stock FROM repair WHERE no = NEW.repair_no;
     END IF;
     SELECT task_id, stock_id INTO source_row FROM stock_in_operation WHERE id = NEW.source_stock_in_operation_id;
     IF source_row IS NULL OR source_row.task_id IS DISTINCT FROM expected_task OR
@@ -420,10 +388,10 @@ END;
 $function$;
 
 -- Protect handoff sender, receiver, target edition and per-request-line references.
-CREATE FUNCTION check_handoff_line_reference() RETURNS TRIGGER
+CREATE FUNCTION check_move_line_reference() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
 DECLARE
-    head material_handoff%ROWTYPE;
+    head material_move%ROWTYPE;
     source_department TEXT;
     source_quality TEXT;
     source_material RECORD;
@@ -433,7 +401,7 @@ DECLARE
     material RECORD;
     task_scope RECORD;
 BEGIN
-    SELECT * INTO head FROM material_handoff WHERE no = NEW.handoff_no;
+    SELECT * INTO head FROM material_move WHERE no = NEW.move_no;
     IF NEW.source_stock_in_operation_id IS NOT NULL THEN
         SELECT department_code, quality_status INTO source_department, source_quality FROM stock_in_operation WHERE id = NEW.source_stock_in_operation_id;
     ELSE
@@ -455,7 +423,7 @@ BEGIN
         RAISE EXCEPTION 'Handoff source and target material editions differ' USING ERRCODE = '23514';
     END IF;
     IF NEW.target_stock_id <> NEW.stock_id AND (
-       head.handoff_type <> 'warehouse_in' OR NEW.target_warehouse_code IS NULL OR
+       head.move_type <> 'warehouse_in' OR NEW.target_warehouse_code IS NULL OR
        source_material.item_kind <> 'assembly' OR target_material.item_kind <> 'finished' OR source_quality <> 'passed'
     ) THEN
         RAISE EXCEPTION 'Only qualified final-assembly warehouse receipt can change to finished identity'
@@ -470,9 +438,7 @@ BEGIN
            ROW(material.product_code, material.version, material.edition) THEN
             RAISE EXCEPTION 'Handoff target task has a different edition' USING ERRCODE = '23514';
         END IF;
-        IF head.handoff_type = 'inspection' THEN expected_department := 'qc';
-        ELSE expected_department := task_scope.department_code; END IF;
-        PERFORM assert_task_step(NEW.target_task_id, NEW.target_step_no);
+        expected_department := task_scope.department_code;
     ELSE
         SELECT department_code INTO expected_department FROM warehouse_bin WHERE code = NEW.target_warehouse_code;
     END IF;
@@ -514,42 +480,8 @@ $function$;
 -- Validate transit snapshot references, retaining the dispatched source progress.
 CREATE FUNCTION check_transit_reference() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
-DECLARE
-    line material_handoff_line%ROWTYPE;
-    expected_task BIGINT;
-    expected_step INTEGER;
-    expected_warehouse TEXT;
-    expected_progress BIGINT;
-    expected_quality TEXT;
-    mode TEXT;
 BEGIN
-    SELECT * INTO line FROM material_handoff_line WHERE id = NEW.handoff_line_id;
-    IF NEW.quantity NOT IN (0, line.quantity) THEN
-        RAISE EXCEPTION 'Transit handoff lines must be received in full' USING ERRCODE = '23514';
-    END IF;
-    IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
-    SELECT transfer_mode INTO mode FROM material_handoff WHERE no = line.handoff_no;
-    IF mode IS DISTINCT FROM 'transit' OR NEW.stock_id IS DISTINCT FROM line.stock_id OR
-       NEW.target_task_id IS DISTINCT FROM line.target_task_id OR
-       NEW.target_step_no IS DISTINCT FROM line.target_step_no OR
-       NEW.target_warehouse_code IS DISTINCT FROM line.target_warehouse_code THEN
-        RAISE EXCEPTION 'Transit row differs from its actual handoff line' USING ERRCODE = '23514';
-    END IF;
-    IF line.source_stock_in_operation_id IS NOT NULL THEN
-        SELECT task_id, current_step_no, progress_id, quality_status
-        INTO expected_task, expected_step, expected_progress, expected_quality
-        FROM stock_in_operation WHERE id = line.source_stock_in_operation_id;
-    ELSE
-        SELECT warehouse_code, progress_id, quality_status INTO expected_warehouse, expected_progress, expected_quality
-        FROM stock_in_warehouse WHERE id = line.source_stock_in_warehouse_id;
-    END IF;
-    IF NEW.source_task_id IS DISTINCT FROM expected_task OR NEW.source_step_no IS DISTINCT FROM expected_step OR
-       NEW.source_warehouse_code IS DISTINCT FROM expected_warehouse OR
-       NEW.progress_id IS DISTINCT FROM expected_progress OR NEW.quality_status IS DISTINCT FROM expected_quality OR
-       NEW.quantity > line.quantity THEN
-        RAISE EXCEPTION 'Transit source snapshot or quantity differs from the handoff source' USING ERRCODE = '23514';
-    END IF;
-    RETURN NEW;
+    RAISE EXCEPTION 'Transit postings are disabled' USING ERRCODE = '23514';
 END;
 $function$;
 
@@ -597,10 +529,21 @@ CREATE FUNCTION check_reservation_reference() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
 DECLARE
     source operation_ledger_line%ROWTYPE;
-    line material_handoff_line%ROWTYPE;
+    line material_move_line%ROWTYPE;
 BEGIN
     SELECT * INTO source FROM operation_ledger_line WHERE id = NEW.source_ledger_line_id;
-    SELECT * INTO line FROM material_handoff_line WHERE id = NEW.handoff_line_id;
+    IF NEW.inspection_no IS NOT NULL THEN
+        IF NOT EXISTS (
+            SELECT 1 FROM inspection i JOIN stock_in_operation b ON b.id = source.stock_in_operation_id
+            WHERE i.no = NEW.inspection_no AND i.created_ledger_no = source.ledger_no
+              AND i.task_id = b.task_id AND i.stock_id = b.stock_id
+              AND source.quantity_delta = NEW.quantity AND b.work_status = 'pending_inspection'
+        ) THEN
+            RAISE EXCEPTION 'Invalid inspection reservation' USING ERRCODE = '23514';
+        END IF;
+        RETURN NEW;
+    END IF;
+    SELECT * INTO line FROM material_move_line WHERE id = NEW.move_line_id;
     IF source.quantity_delta IS NULL OR source.quantity_delta <= 0 OR
        source.stock_in_operation_id IS DISTINCT FROM line.source_stock_in_operation_id OR
        source.stock_in_warehouse_id IS DISTINCT FROM line.source_stock_in_warehouse_id OR
@@ -642,10 +585,9 @@ BEGIN
     SELECT * INTO actual_line FROM operation_ledger_line WHERE id = NEW.ledger_line_id;
     SELECT * INTO result_row FROM inspection_result WHERE no = NEW.inspection_result_no;
     SELECT * INTO balance FROM stock_in_operation WHERE id = actual_line.stock_in_operation_id;
-    SELECT a.output_stock_id, COALESCE(i.qc_task_id, a.task_id) INTO expected_stock, expected_task
-    FROM processing_record p JOIN assignment a ON a.no = p.assignment_no
-    LEFT JOIN quality_assignment q ON q.no = result_row.quality_assignment_no
-    LEFT JOIN inspection i ON i.no = q.inspection_no WHERE p.no = result_row.processing_record_no;
+    expected_stock := result_row.stock_id;
+    SELECT qc_task_id INTO expected_task FROM inspection WHERE no = result_row.inspection_no;
+    expected_task := COALESCE(expected_task, result_row.task_id);
     IF actual_line.quantity_delta IS NULL OR actual_line.quantity_delta <= 0 OR
        actual_line.ledger_no IS DISTINCT FROM result_row.created_ledger_no OR
        balance.id IS NULL OR balance.stock_id IS DISTINCT FROM expected_stock OR
@@ -660,23 +602,22 @@ BEGIN
 END;
 $function$;
 
--- Validate inspection and its fully created handoff without choosing a QC node.
-CREATE FUNCTION check_inspection_handoff_reference() RETURNS TRIGGER
+-- Validate the inspection document and its material lines without choosing a QC node.
+CREATE FUNCTION check_inspection_source_reference() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
-DECLARE
-    head material_handoff%ROWTYPE;
-    output_stock BIGINT;
 BEGIN
-    SELECT * INTO head FROM material_handoff WHERE no = NEW.handoff_no;
-    SELECT a.output_stock_id INTO output_stock FROM processing_record p
-    JOIN assignment a ON a.no = p.assignment_no WHERE p.no = NEW.processing_record_no;
-    IF head.no IS NULL OR head.handoff_type <> 'inspection' OR head.transfer_mode <> 'direct' OR
-       NOT EXISTS (SELECT 1 FROM material_handoff_line WHERE handoff_no = NEW.handoff_no) OR EXISTS (
-           SELECT 1 FROM material_handoff_line WHERE handoff_no = NEW.handoff_no AND
-           (target_task_id IS DISTINCT FROM NEW.qc_task_id OR target_step_no IS DISTINCT FROM NEW.qc_step_no OR
-            stock_id IS DISTINCT FROM output_stock OR target_warehouse_code IS NOT NULL)
+    IF NEW.quantity IS DISTINCT FROM (SELECT sum(quantity) FROM inspection_source WHERE inspection_no = NEW.no)
+       OR EXISTS (
+           SELECT 1 FROM inspection_source s
+           JOIN operation_ledger_line l ON l.id = s.source_ledger_line_id
+           JOIN stock_in_operation b ON b.id = s.stock_in_operation_id
+           WHERE s.inspection_no = NEW.no AND (l.stock_in_operation_id IS DISTINCT FROM b.id OR
+                 b.task_id <> NEW.task_id OR b.stock_id <> NEW.stock_id OR l.quantity_delta < s.quantity)
        ) THEN
-        RAISE EXCEPTION 'Inspection must reference its actual full direct handoff' USING ERRCODE = '23514';
+        RAISE EXCEPTION 'Inspection sources do not match the submitted material' USING ERRCODE = '23514';
+    END IF;
+    IF NEW.quantity IS DISTINCT FROM (SELECT sum(quantity) FROM stock_reservation WHERE inspection_no = NEW.no) THEN
+        RAISE EXCEPTION 'Inspection reservation must cover the entire quantity' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
 END;
@@ -689,9 +630,9 @@ BEGIN
     IF NEW.inspection_result_no IS NULL THEN RETURN NEW; END IF;
     PERFORM 1 FROM inspection_result WHERE no = NEW.inspection_result_no FOR UPDATE;
     IF EXISTS (
-        SELECT 1 FROM material_handoff_line
+        SELECT 1 FROM material_move_line
         WHERE inspection_result_no = NEW.inspection_result_no AND result_type = NEW.result_type
-          AND handoff_no <> NEW.handoff_no
+          AND move_no <> NEW.move_no AND reversed_by IS NULL
     ) THEN
         RAISE EXCEPTION 'This complete result category already has another handoff' USING ERRCODE = '23505';
     END IF;
@@ -712,7 +653,7 @@ BEFORE UPDATE OR DELETE ON stocking_plan_item
 FOR EACH ROW EXECUTE FUNCTION protect_plan_item_identity('stocking');
 
 CREATE TRIGGER processing_scope_reference
-BEFORE INSERT OR UPDATE OF scope_kind, scope_code, department_code ON processing_route
+BEFORE INSERT OR UPDATE OF scope_kind, scope_code, department_code ON process_set
 FOR EACH ROW EXECUTE FUNCTION check_processing_scope();
 
 CREATE TRIGGER scope_parent_department
@@ -723,17 +664,9 @@ CREATE TRIGGER scope_parent_group
 BEFORE UPDATE OR DELETE ON "group"
 FOR EACH ROW EXECUTE FUNCTION protect_processing_scope_parent('group');
 
-CREATE TRIGGER scope_parent_workshop
-BEFORE UPDATE OR DELETE ON workshop
-FOR EACH ROW EXECUTE FUNCTION protect_processing_scope_parent('workshop');
-
 CREATE TRIGGER worker_inspection_pay
 BEFORE INSERT OR UPDATE OF workshop_code, pay_type ON worker
 FOR EACH ROW EXECUTE FUNCTION check_worker_inspection_pay();
-
-CREATE TRIGGER account_worker_reference
-BEFORE INSERT OR UPDATE OF worker_code, department_code, position ON users
-FOR EACH ROW EXECUTE FUNCTION check_account_worker_binding();
 
 CREATE TRIGGER workshop_inspection_binding
 BEFORE UPDATE OF department_code ON workshop
@@ -759,9 +692,9 @@ CREATE TRIGGER processing_record_reference
 BEFORE INSERT ON processing_record
 FOR EACH ROW EXECUTE FUNCTION check_processing_record_reference();
 
-CREATE TRIGGER progress_process_step
+CREATE TRIGGER progress_process_member
 BEFORE INSERT ON stock_progress_process
-FOR EACH ROW EXECUTE FUNCTION check_progress_process_step();
+FOR EACH ROW EXECUTE FUNCTION check_progress_process_member();
 
 CREATE TRIGGER inspection_reference
 BEFORE INSERT ON inspection
@@ -783,9 +716,9 @@ CREATE TRIGGER repair_source_reference
 BEFORE INSERT ON repair_source
 FOR EACH ROW EXECUTE FUNCTION check_assignment_source_reference();
 
-CREATE TRIGGER handoff_line_reference
-BEFORE INSERT ON material_handoff_line
-FOR EACH ROW EXECUTE FUNCTION check_handoff_line_reference();
+CREATE TRIGGER move_line_reference
+BEFORE INSERT ON material_move_line
+FOR EACH ROW EXECUTE FUNCTION check_move_line_reference();
 
 CREATE TRIGGER request_item_warehouse
 BEFORE INSERT ON material_request_item
@@ -816,11 +749,11 @@ AFTER INSERT ON inspection_result_output
 DEFERRABLE INITIALLY DEFERRED
 FOR EACH ROW EXECUTE FUNCTION check_result_output_reference();
 
-CREATE CONSTRAINT TRIGGER inspection_handoff_reference
+CREATE CONSTRAINT TRIGGER inspection_source_reference
 AFTER INSERT ON inspection
 DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION check_inspection_handoff_reference();
+FOR EACH ROW EXECUTE FUNCTION check_inspection_source_reference();
 
 CREATE TRIGGER result_transfer_reference
-BEFORE INSERT ON material_handoff_line
+BEFORE INSERT ON material_move_line
 FOR EACH ROW EXECUTE FUNCTION protect_result_transfer_reference();

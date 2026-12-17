@@ -1,16 +1,16 @@
 """System directory changes keep historical actor IDs and invalidate sessions."""
 
 from domain.permissions import DEPARTMENT_NAMES, MANAGEMENT_ROLES
-from domain.production_operations import QC_NODES
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from database import SessionLocal
-from modules.engineering.node_api import operation_nodes, require_inspection_worker
+from modules.engineering.node_api import operation_nodes
 from modules.errors import DomainError
 from modules.identity.authentication import hash_password, serialize_user
 from modules.identity.permissions import (
     account_department,
+    assignable_permissions,
     basic_permission_groups,
     defaults,
     department_permissions,
@@ -21,13 +21,7 @@ from modules.identity.repository import (
     account_workshop_codes,
     delete_user_sessions,
     operation_codes_projection,
-    replace_operation_codes,
-    replace_workshop_codes,
     workshop_codes_projection,
-)
-from modules.organization.planning_catalog import (
-    inspection_worker_choices,
-    worker_reference,
 )
 from modules.organization.read_api import workshop_choices
 
@@ -43,9 +37,6 @@ def account_directory():
             .where(User.deleted_at.is_(None)).order_by(User.id)).all()
         workshops = workshop_choices(session)
         targets = list(operation_nodes(session).values())
-        inspection_workshops = {node['workshop_code'] for node in targets if node['code'] in QC_NODES}
-        inspection_workers = [worker for worker in inspection_worker_choices(session)
-                              if worker['workshop_code'] in inspection_workshops]
         departments = []
         for code, name in DEPARTMENT_NAMES.items():
             catalogue = department_permissions(code)
@@ -56,15 +47,12 @@ def account_directory():
                 'basic_permission_groups': basic_permission_groups(code, catalogue),
                 'supervisor': defaults(code, 'supervisor'),
                 'clerk': defaults(code, 'clerk'),
-                'worker': defaults(code, 'worker'),
-                'worker_permissions': list(department_permissions(code, position='worker').values()),
                 'workshops': [shop for shop in workshops if shop['department_code'] == code],
                 'operation_nodes': [target for target in targets if target['department_code'] == code],
             })
         return {
             'accounts': [managed_account(user, codes, targets) for user, codes, targets in users],
             'departments': departments,
-            'inspection_workers': inspection_workers,
         }
 
 
@@ -101,8 +89,21 @@ def save_account(session, user):
     return managed_account(user, account_workshop_codes(session, user), account_operation_codes(session, user))
 
 
+def assign_clerk_scope(session, user, node_code):
+    if user.position != 'clerk' or not user.department_code:
+        if node_code is not None:
+            raise DomainError('account_scope_role', '只有生产文员需要选择管理范围')
+        return
+    node = operation_nodes(session, lock=True).get(node_code)
+    if not node or node['department_code'] != user.department_code:
+        raise DomainError('account_scope_invalid', '请选择本部门的有效工序范围')
+    user.clerk_group_code = node['group_code']
+    user.clerk_workshop_code = node['workshop_code']
+    user.clerk_scope = 'group' if node['group_code'] else 'workshop' if node['workshop_code'] else 'department'
+
+
 def create_account(payload):
-    if payload.department not in DEPARTMENT_NAMES or payload.position not in {'supervisor', 'clerk', 'worker'}:
+    if payload.department not in DEPARTMENT_NAMES or payload.position not in {'supervisor', 'clerk'}:
         raise DomainError('account_department', '请选择有效的部门和岗位')
     role = MANAGEMENT_ROLES.get(payload.department, 'production')
     with SessionLocal.begin() as session:
@@ -115,7 +116,7 @@ def create_account(payload):
             position=payload.position,
             enabled=True,
         )
-        bind_inspection_worker(session, user, payload.worker_code)
+        assign_clerk_scope(session, user, payload.scope_node_code)
         session.add(user)
         return save_account(session, user)
 
@@ -139,8 +140,6 @@ def update_account(account_id, payload):
     with SessionLocal.begin() as session:
         user = locked_account(session, account_id, payload.revision)
         user.display_name = payload.name
-        if 'worker_code' in payload.model_fields_set:
-            bind_inspection_worker(session, user, payload.worker_code)
         return change_account_details(session, user, payload)
 
 
@@ -159,50 +158,16 @@ def update_account_permissions(account_id, payload):
         department = account_department(user)
         if user.is_system or department is None:
             raise DomainError('account_permission_scope', '系统管理员不参与部门业务授权')
-        if user.position == 'worker':
-            if payload.workshop_codes is not None or payload.operation_node_codes is not None:
-                raise DomainError('inspection_worker_grants', '质检工人不能分配文员节点或车间权限')
-            if payload.permissions is not None and set(payload.permissions) - {'qc:inspect', 'qc:reinspect'}:
-                raise DomainError('inspection_worker_grants', '质检工人只能登记本人检验结果')
-        if (user.position != 'worker' and payload.permissions is not None
-                and set(payload.permissions) & {'qc:inspect', 'qc:reinspect'}):
-            raise DomainError('inspection_result_worker_only', 'QC结果登记权限只适用于质检工人账户')
         if payload.permissions is None:
             user.permissions = None
         else:
-            allowed = department_permissions(department, position=user.position)
-            if set(payload.permissions) - allowed.keys():
-                raise DomainError('account_permission_scope', '权限超出该部门的操作范围')
+            allowed = assignable_permissions(department, user.position)
+            if set(payload.permissions) - allowed:
+                raise DomainError('account_permission_scope', '权限超出该部门或岗位的操作范围')
             user.permissions = ','.join(dict.fromkeys(payload.permissions))
-        if payload.workshop_codes is not None:
-            if user.department_code is None or user.position != 'clerk':
-                raise DomainError('account_workshop_role', '仅生产文员可分配车间权限')
-            codes = set(payload.workshop_codes)
-            choices = workshop_choices(session, department_code=user.department_code, codes=codes)
-            if {shop['code'] for shop in choices} != codes:
-                raise DomainError('account_workshop_scope', '车间必须属于此文员所在部门')
-            replace_workshop_codes(session, user, codes)
-        if payload.operation_node_codes is not None:
-            if user.department_code is None or user.position != 'clerk':
-                raise DomainError('account_target_role', '仅生产文员可分配节点权限')
-            codes = set(payload.operation_node_codes)
-            allowed = {code for code, target in operation_nodes(session).items() if target['department_code'] == user.department_code}
-            if codes - allowed:
-                raise DomainError('account_target_scope', '节点必须属于此文员所在部门')
-            replace_operation_codes(session, user, codes)
+        if payload.scope_node_code is not None:
+            assign_clerk_scope(session, user, payload.scope_node_code)
         return change_account(session, user)
-
-
-def bind_inspection_worker(session, user, worker_code):
-    if user.position != "worker":
-        if worker_code is not None:
-            raise DomainError("account_worker_role", "只有质检工人账户可以绑定工人", path="worker_code")
-        return
-    if user.department_code != "qc" or worker_code is None:
-        raise DomainError("account_worker_required", "质检工人账户须属于品质部并绑定工人", path="worker_code")
-    worker = worker_reference(session, worker_code, lock=True)
-    require_inspection_worker(session, worker)
-    user.worker_code = worker_code
 
 
 def change_account_details(session, user, payload):
@@ -210,7 +175,7 @@ def change_account_details(session, user, payload):
         if user.is_system and len(payload.password) < 12:
             raise DomainError("account_admin_password", "系统管理员密码至少需要12个字符")
         user.password_hash = hash_password(payload.password)
-    if payload.password is None and "worker_code" not in payload.model_fields_set:
+    if payload.password is None:
         user.revision += 1
         return save_account(session, user)
     return change_account(session, user)

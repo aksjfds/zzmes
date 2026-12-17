@@ -11,7 +11,6 @@ import {
   PROCESS_FLOW_NODE_ACTIVE, PROCESS_FLOW_NODE_BORDER, processDepartmentColors, processFlowDisplayLabel,
   processFlowNodeAnchors, processFlowNodeSize, processNodeColors,
 } from './appearance'
-import { qcWarehouseAttachment } from './qcWarehouseNodes'
 import { obstacleAwarePoints } from './routePolyline'
 
 const nodeTextAttributes = {
@@ -60,7 +59,7 @@ class ProcessNodeView extends RectNode {
       ]),
       h('g', { className: 'process-node-label', pointerEvents: 'none' },
         h('text', { ...nodeTextAttributes, x: x + PROCESS_FLOW_ICON_WIDTH / 2, y, fontWeight: PROCESS_FLOW_LABEL_WEIGHT },
-          processFlowDisplayLabel(text.value, properties.partDisplayName, properties.departmentCode, qcWarehouseAttachment(properties)?.warehouse.department_code)),
+          processFlowDisplayLabel(text.value, properties.partDisplayName, properties.departmentCode)),
       ),
     ])
   }
@@ -87,7 +86,7 @@ export function registerProcessNodes(lf: LogicFlow) {
 
     setAttributes() {
       const { partDisplayName, departmentCode } = this.properties
-      const label = processFlowDisplayLabel(this.text.value, partDisplayName, departmentCode, qcWarehouseAttachment(this.properties)?.warehouse.department_code)
+      const label = processFlowDisplayLabel(this.text.value, partDisplayName, departmentCode)
       const { width, height } = processFlowNodeSize(label)
       this.width = width
       this.height = height
@@ -112,7 +111,7 @@ export function registerProcessNodes(lf: LogicFlow) {
 
     initNodeData(data: LogicFlow.NodeConfig) {
       super.initNodeData(data)
-      this.targetRules.push({ message: '配件节点是路线起点，不能连接输入线', validate: () => false })
+      this.targetRules.push({ message: '配件是起点，不能接入连线', validate: () => false })
     }
   }
 

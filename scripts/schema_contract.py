@@ -169,6 +169,7 @@ class TriggerContract:
 
 @dataclass
 class DatabaseContract:
+    views: dict[str, Tokens] = field(default_factory=dict)
     tables: dict[str, TableContract] = field(default_factory=dict)
     indexes: dict[str, Tokens] = field(default_factory=dict)
     sequences: dict[str, Tokens] = field(default_factory=dict)
@@ -282,6 +283,12 @@ def parse_database(sql: str) -> DatabaseContract:
         elif statement[:2] == ("create", "index") or statement[:3] == ("create", "unique", "index"):
             name, contract = index_contract(statement)
             add_unique(result.indexes, name, contract, "index")
+        elif statement == ("create", "schema", "if", "not", "exists", "mes_active"):
+            continue
+        elif statement[:4] == ("create", "view", "mes_active", ".") and statement[5:7] == ("as", "select"):
+            add_unique(result.views, "mes_active." + statement[4], statement[6:], "view")
+        elif statement[:2] == ("create", "view") and statement[3:5] == ("as", "select"):
+            add_unique(result.views, statement[2], statement[4:], "view")
         elif statement[:2] == ("create", "sequence"):
             if statement[3:] != ("as", "bigint"):
                 raise ValueError(f"Unsupported sequence declaration {statement}")

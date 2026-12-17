@@ -1,38 +1,62 @@
-import type { TableQuery } from '@/shared/table/useTableTimeSort'
-import { service } from '@/api/request'
+import type { OrderStatus } from '@/features/customer-orders'
+import type { DocumentData } from './operations'
+import { readRows, type WarehouseStock } from './materials'
 
-export type SalesStock = { product_id: number; stock_location: 'finished'; factory_code: string; product_name: string; version_value: string; available_quantity: string }
-export type SalesStockChoices = { data: SalesStock[]; remaining: Record<number, number> }
-export type SalesDispatchLine = { product_id: number; quantity: number }
-export type SalesFinishedStock = { product: string; version_value: string; available_quantity: string; reserved_quantity: string }
-export type SalesDispatchRecord = {
-  id: number; ticket_no: string; order_no: string; factory_code: string; product_name: string
-  material_no: string; material_name: string; version_value: string; is_finished: boolean
-  quantity: number; shipped_quantity: number; status: 'pending' | 'received' | 'cancelled'
-  created_at: string; issued_at: string | null; note: string
+export type SalesStock = WarehouseStock & { reserved_quantity: number; quantity: number }
+export type ShipmentLine = {
+  id: number
+  line_no: number
+  order_line_no: number
+  customer_product_code: string
+  warehouse_name: string
+  order_item_id: number
+  stock_in_warehouse_id: number
+  product_code: string
+  version: string
+  edition: string
+  quantity: number
+}
+export const shipmentStateLabels = { pending: '待出库', confirmed: '已出库' } as const
+
+export type Shipment = {
+  order_status: OrderStatus
+  no: string
+  order_no: string
+  customer_code: string
+  customer_name: string
+  sender_name: string | null
+  state: keyof typeof shipmentStateLabels
+  created_at: string
+  confirmed_at: string | null
+  lines: ShipmentLine[]
 }
 
-export async function querySalesDispatchRecords(page: number, tableQuery: TableQuery = {}) {
-  return (await service.get<{ data: SalesDispatchRecord[]; total: number }>('/production-plans/sales/dispatches', { params: { ...tableQuery, page } })).data
+export function queryShipments(order_no: string, state?: Shipment['state'], before_no?: string | number, page_number?: number) {
+  return readRows<Shipment>('/sales-shipments', { order_no: order_no.trim() || undefined, state, before_no, page_number })
 }
 
-export async function querySalesStocks(orderId: number, productIds: number[]) {
-  const productLimit = 200
-  const requests: Promise<SalesStockChoices>[] = []
-  for (let offset = 0; offset < productIds.length; offset += productLimit) {
-    requests.push(service.get<SalesStockChoices>(`/production-plans/sales/orders/${orderId}/stocks`, {
-      params: { product_ids: productIds.slice(offset, offset + productLimit) }, paramsSerializer: { indexes: null },
-    }).then(response => response.data))
+export function querySalesStocks(after_id?: string | number, page_number?: number, order_no?: string, order_item_id?: number) {
+  return readRows<SalesStock>('/sales-shipments/stock-options', { after_id, page_number, order_no, order_item_id, limit: 50 })
+}
+
+export function deliveryNote(document: DocumentData) {
+  const { customer_name, order_no, created_at } = document.header
+  const lines = document.sections.lines
+  if (!lines?.length || typeof customer_name !== 'string' || typeof order_no !== 'string'
+    || typeof created_at !== 'string') throw new Error('送货单信息不完整')
+
+  const items = new Map<number, { lineNo: number; code: string; quantity: number }>()
+  for (const { order_line_no, customer_product_code, quantity } of lines) {
+    if (typeof order_line_no !== 'number' || typeof customer_product_code !== 'string'
+      || typeof quantity !== 'number' || !Number.isSafeInteger(quantity) || quantity <= 0) {
+      throw new Error('送货明细不完整')
+    }
+    const item = items.get(order_line_no)
+    if (item) item.quantity += quantity
+    else items.set(order_line_no, { lineNo: order_line_no, code: customer_product_code, quantity })
   }
-  const results = await Promise.all(requests)
-  return { data: results.flatMap(result => result.data), remaining: Object.assign({}, ...results.map(result => result.remaining)) }
-}
-export async function createSalesDispatch(orderId: number, payload: { request_id: string; lines: SalesDispatchLine[]; note: string }) {
-  return (await service.post<{ id: number }>(`/production-plans/sales/orders/${orderId}/dispatch`, payload)).data
-}
-
-export async function querySalesFinishedStocks() {
-  return (await service.get<{ data: SalesFinishedStock[] }>('/production-plans/sales/stocks', {
-    params: { summary: true },
-  })).data.data
+  return {
+    no: document.no, customer: customer_name, orderNo: order_no, createdAt: created_at,
+    items: [...items.values()].sort((a, b) => a.lineNo - b.lineNo),
+  }
 }

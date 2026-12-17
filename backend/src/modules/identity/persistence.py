@@ -25,7 +25,6 @@ class User(Base):
         UniqueConstraint("username", name="uq_users_username"),
         UniqueConstraint("id", "department_code", name="uq_users_id_department_code"),
         ForeignKeyConstraint(["department_code"], ["department.code"], name="fk_users_department_code"),
-        ForeignKeyConstraint(["worker_code"], ["worker.code"], name="fk_users_worker_code"),
         CheckConstraint(
             "role IN ('production', 'engineer', 'business', 'planner', 'system_admin')",
             name="ck_users_role_5",
@@ -33,22 +32,30 @@ class User(Base):
         CheckConstraint("(role = 'production') = (department_code IS NOT NULL)", name="ck_users_role_6"),
         CheckConstraint("(role = 'system_admin') = is_system", name="ck_users_role_7"),
         CheckConstraint(
-            "(is_system AND position = 'administrator') OR (NOT is_system AND position IN "
-            "('supervisor', 'clerk', 'worker'))",
+            "(is_system AND position = 'administrator') OR (NOT is_system AND (position IN "
+            "('supervisor', 'clerk') OR (position = 'archived' AND deleted_at IS NOT NULL "
+            "AND NOT enabled AND password_hash IS NULL AND permissions IS NULL)))",
             name="ck_users_is_system_8",
-        ),
-        CheckConstraint("(position = 'worker') = (worker_code IS NOT NULL)", name="ck_users_position_9"),
-        CheckConstraint(
-            "position <> 'worker' OR (role = 'production' AND department_code = 'qc')",
-            name="ck_users_position_10",
         ),
         CheckConstraint(
             "(deleted_at IS NULL OR NOT enabled) AND (NOT is_system OR enabled)",
             name="ck_users_deleted_at_11",
         ),
         CheckConstraint("revision >= 1", name="ck_users_revision_12"),
+        ForeignKeyConstraint(["clerk_group_code", "department_code"], ["group.code", "group.department_code"],
+                             name="fk_users_clerk_group"),
+        ForeignKeyConstraint(["clerk_workshop_code", "department_code"], ["workshop.code", "workshop.department_code"],
+                             name="fk_users_clerk_workshop"),
+        CheckConstraint(
+            "(clerk_scope IS NOT NULL) = (role = 'production' AND position = 'clerk' AND deleted_at IS NULL) "
+            "AND (clerk_scope IS NULL OR clerk_scope IN ('department', 'group', 'workshop')) "
+            "AND (clerk_group_code IS NOT NULL) = (clerk_scope IS NOT DISTINCT FROM 'group') "
+            "AND (clerk_workshop_code IS NOT NULL) = (clerk_scope IS NOT DISTINCT FROM 'workshop')",
+            name="ck_users_clerk_scope",
+        ),
+        Index("idx_users_clerk_group", "clerk_group_code", "department_code"),
+        Index("idx_users_clerk_workshop", "clerk_workshop_code", "department_code"),
         Index("idx_users_department_code", "department_code"),
-        Index("idx_users_worker_code_active", "worker_code", postgresql_where=text("worker_code IS NOT NULL")),
         Index(
             "uq_users_coalesce_department_code_role_active",
             text("(COALESCE(department_code, role))"),
@@ -69,9 +76,11 @@ class User(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     department_code: Mapped[str | None] = mapped_column(Text, nullable=True)
-    worker_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     permissions: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+    clerk_scope: Mapped[str | None] = mapped_column(Text, nullable=True)
+    clerk_group_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    clerk_workshop_code: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class UserSession(Base):
@@ -91,51 +100,3 @@ class UserSession(Base):
     expires_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
     idle_expires_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
-
-
-class UserWorkshop(Base):
-    __tablename__ = "user_workshop"
-    __table_args__ = (
-        ForeignKeyConstraint(
-            ["user_id","department_code"],
-            ["users.id","users.department_code"],
-            name="fk_user_workshop_user_id_department_code",
-            ondelete="CASCADE",
-        ),
-        ForeignKeyConstraint(
-            ["workshop_code","department_code"],
-            ["workshop.code","workshop.department_code"],
-            name="fk_user_workshop_workshop_code_department_code",
-        ),
-        Index("idx_user_workshop_workshop_code_department_code", "workshop_code", "department_code"),
-    )
-
-    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, nullable=False)
-    workshop_code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
-    department_code: Mapped[str] = mapped_column(Text, nullable=False)
-
-
-class UserOperationNode(Base):
-    __tablename__ = "user_operation_node"
-    __table_args__ = (
-        ForeignKeyConstraint(
-            ["user_id","department_code"],
-            ["users.id","users.department_code"],
-            name="fk_user_operation_node_user_id_department_code",
-            ondelete="CASCADE",
-        ),
-        ForeignKeyConstraint(
-            ["operation_node_code","department_code"],
-            ["product_operation_node.code","product_operation_node.department_code"],
-            name="fk_user_operation_node_operation_node_code_department_code",
-        ),
-        Index(
-            "idx_user_operation_node_operation_node_code_department_code",
-            "operation_node_code",
-            "department_code",
-        ),
-    )
-
-    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, nullable=False)
-    operation_node_code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
-    department_code: Mapped[str] = mapped_column(Text, nullable=False)

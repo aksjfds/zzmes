@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from domain.errors import DomainViolation
-from domain.material_handoffs import warehouse_purpose
+from domain.material_moves import warehouse_purpose
 from domain.material_routes import MaterialEntry, compile_material_routes
 from modules.engineering.node_api import planning_nodes
 from modules.engineering.rebuilt_planning_api import (
@@ -75,7 +75,7 @@ class MaterialPolicy:
                 or target.node_code in progress.completed_operations):
             raise DomainError("material_transfer_progress_denied", "只能将已完成工序物料移至同一计划明细的相邻未完成任务")
         if route.internal_transfer_lanes(source.node_code, stock.item_code, target.node_code, target.item_code) != (None,):
-            raise DomainError("material_transfer_qc_required", "主流程经过独立QC，不能绕过质检内移")
+            raise DomainError("material_transfer_qc_required", "移料前须先完成主流程质检")
 
     def inbound(self, task, inspection, stock, progress, quantity, entry_point_code):
         route = self.route(task)
@@ -83,14 +83,14 @@ class MaterialPolicy:
         quality = next((row for row in context.tasks if row.id == inspection.qc_task_id), None)
         if (quality is None or quality.id == task.id or quality.department_code != "qc"
                 or task.node_code not in progress.completed_operations):
-            raise DomainError("warehouse_independent_qc_required", "须由本计划实际独立QC检验合格后办理入库")
+            raise DomainError("warehouse_independent_qc_required", "本计划须通过主流程质检后才能入库")
         if context.item_kind == "part":
             if entry_point_code != context.entry_point_code:
                 raise DomainError("preparation_entry_mismatch", "配件备料须使用计划确定的入库归组")
             if context.entry_node_code is None:
                 if (quality.node_code is not None or quality.preparation_qc_node_code != context.qc_node_code
                         or task.node_code != context.first_node_code or stock.item_code != context.part_code):
-                    raise DomainError("preparation_qc_mismatch", "必须使用本备料计划选定的实际QC任务")
+                    raise DomainError("preparation_qc_mismatch", "请使用备料计划指定的质检任务")
                 entry = MaterialEntry(context.entry_point_code, "preparation", task.route_id, None,
                                       context.part_code, context.first_node_code)
             else:
@@ -104,7 +104,7 @@ class MaterialPolicy:
             quality_key = quality.node_code, stock.item_code
             if (quality_key not in route.outgoing.get(source_key, ())
                     or (entry.node_code, stock.item_code) not in route.outgoing.get(quality_key, ())):
-                raise DomainError("warehouse_qc_path_mismatch", "本次实际QC节点不通往所选入库节点")
+                raise DomainError("warehouse_qc_path_mismatch", "当前质检工序无法转入所选入库节点")
         amount = route.inbound_amount(entry, task.node_code, stock.item_code, quantity)
         spec = replace(progress, entry_point_code=entry.entry_point_code, entry_node_code=entry.node_code,
                        preparation_first_node_code=entry.first_node_code)

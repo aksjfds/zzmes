@@ -1,0 +1,4 @@
+.workspace-tabs > .el-tabs__header { margin: 0 0 24px; padding: 0 24px; border: 1px solid var(--erp-border); border-radius: 12px; background: var(--erp-surface); }
+.workspace-tabs .el-tabs__nav-wrap::after { display: none; }
+.workspace-tabs .el-tabs__item { height: 56px; }
+@media (max-width: 760px) { .workspace-tabs > .el-tabs__header { padding-inline: 16px; } }

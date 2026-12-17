@@ -1,196 +1,175 @@
 <script setup lang="ts">
-import ResizableTable from '@/shared/table/ResizableTable.vue'
-import { materialIdentity, materialIdentityColumns } from '@/shared/format/materialIdentity'
-import { computed as localComputed } from 'vue'
-import { localFilter } from '@/shared/table/localFilter'
-import DataTableCard from '@/shared/layout/DataTableCard.vue'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { service, getApiErrorDetail } from '@/api/request'
+import { DetailDialog, useDialogRequest } from '@/shared/dialog'
+import { formatTimeCell } from '@/shared/format/dateTime'
+import { computed, ref, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
+import { operationName } from '@/features/process-designer'
+import { departmentNames } from '@/features/production-departments'
+import { readRows, type Bin, type Source, type TransferMaterial, type WarehouseStock } from '../api/materials'
+import { usePage } from '../api/usePage'
+import TransferDialog from '../execution/TransferDialog.vue'
+import PagedTableCard from './PagedTableCard.vue'
 import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
-import { outsourcePermission, outsourceProcessNames } from '@/shared/outsourcing/processes'
-import DepartmentMovementDialog from './DepartmentMovementDialog.vue'
-import WorkshopAssignmentDialog from './WorkshopAssignmentDialog.vue'
-import QcReworkDialog from './QcReworkDialog.vue'
-import OutsourceMaterialDialog from './OutsourceMaterialDialog.vue'
-import OutsourceReworkDialog from './OutsourceReworkDialog.vue'
-import WarehouseDispatchDialog from './WarehouseDispatchDialog.vue'
-import type { OutsourceReceipt, OutsourceDispatch } from '../api/outsourcing'
-import type { DepartmentWorkOrder, WorkshopAssignment, HandoffTicket, WorkOrderComponent } from '../api/plans'
+import { localFilter } from '@/shared/table/localFilter'
+import { kindLabels, qualityStatus, stateColors, stateLabels, workStatus } from '../materialStatus'
 
+type Material = TransferMaterial & {
+  id: number; product_code: string; version: string; edition: string
+  department_code: string | null; operation_node_code: string | null
+  document_type: keyof typeof kindLabels | null; document_sent: boolean | null
+  location_type: string; warehouse_code: string | null; plan_no: string | null
+  source_department_code: string | null; target_department_code: string | null
+  source_warehouse_code: string | null; target_warehouse_code: string | null
+  document_no: string | null; work_status: string | null; quality_status: string; quantity: number; reserved_quantity: number
+  available_quantity: number; completed_processes: { process_name: string }[]
+}
+type MaterialSummary = Pick<Material, 'id' | 'item_code' | 'item_name' | 'product_code' | 'version' | 'edition' | 'quantity'>
 const props = defineProps<{ departmentCode: string }>()
-const emit = defineEmits<{ changed: [] }>()
-type HeldComponent = WorkOrderComponent & { held_quantity: string; transfer_quantity: string }
-type MaterialRow = {
-  order: DepartmentWorkOrder | null; held_quantity: string; repair?: HandoffTicket; can_return?: boolean
-  can_transfer_components?: boolean; components?: HeldComponent[]
-  can_outsource?: boolean; outsource_receipts?: OutsourceReceipt[]; outsource_dispatches?: OutsourceDispatch[]
-  available_quantity?: string
-}
-type TableRow = MaterialRow & {
-  key: string; dispatch?: OutsourceDispatch; assignment?: WorkshopAssignment; component?: HeldComponent; children?: TableRow[]
-}
+const isWarehouse = props.departmentCode === 'warehouse'
 const auth = useAuthStore()
-const canViewOutsourcing = computed(() => auth.hasPermission('outsource:view'))
-const rows = ref<MaterialRow[]>([])
-function materialChildren(row: MaterialRow): TableRow[] {
-  if (props.departmentCode === 'outsource') {
-    return canViewOutsourcing.value ? (row.outsource_dispatches || []).map(dispatch => ({ ...row, dispatch, key: `outsource:${dispatch.id}` })) : []
-  }
-  if ((props.departmentCode === 'assembly' || props.departmentCode === 'laser') && row.components?.length) {
-    return row.components.map(component => ({
-      ...row, component, held_quantity: component.held_quantity, key: `component:${row.order!.id}:${component.material_node_id}`,
-    }))
-  }
-  return (row.order?.assignments || []).filter(assignment => BigInt(assignment.remaining_quantity) > 0n).map(assignment => ({
-    ...row, assignment, held_quantity: assignment.remaining_quantity, key: `assignment:${assignment.id}`,
-  }))
-}
-const tableRows = computed<TableRow[]>(() => rows.value.map(row => ({
-  ...row, key: row.order ? `order:${row.order.id}` : `repair:${row.repair!.id}`, children: materialChildren(row),
-})))
-const page = ref(1), total = ref(0), loading = ref(false), error = ref('')
-const issuing = ref<TableRow>()
-const purchaseDispatch = ref<DepartmentWorkOrder>()
-const assigning = ref<DepartmentWorkOrder>()
-const returning = ref<HandoffTicket>()
-const outsourcing = ref<TableRow>()
-const vendorRework = ref<TableRow>()
-const outsourceContext = computed(() => ({
-  product: outsourcing.value?.order ? `${outsourcing.value.order.factory_code} · ${outsourcing.value.order.product_name}`
-    : `${outsourcing.value?.repair?.factory_code} · ${outsourcing.value?.repair?.product_name}`,
-  material: outsourcing.value?.order?.part_name || outsourcing.value?.repair?.material_name || '',
-  plan_no: outsourcing.value?.order?.plan_no || outsourcing.value?.repair?.plan_no || '',
-  plan_status: outsourcing.value?.order?.plan_status || outsourcing.value?.repair?.plan_status || '',
-}))
-function canDispatch(row: TableRow) {
-  return Boolean(row.can_outsource && (row.repair
-    ? canOperate(row, 'outsource:repair-send')
-    : row.outsource_receipts?.some(receipt => receipt.required_process
-        && canOperate(row, outsourcePermission(receipt.required_process))
-        && BigInt(receipt.quantity) > BigInt(receipt.dispatched_quantity))))
-}
-function outsource(row: TableRow) {
-  if (row.repair && !row.dispatch) vendorRework.value = row
-  else outsourcing.value = row
-}
-const planNo = ref(''), appliedPlanNo = ref('')
-function search() { appliedPlanNo.value = planNo.value.trim(); page.value = 1; refresh() }
-function resetSearch() { planNo.value = ''; search() }
-let request: AbortController | undefined
-function canOperate(row: TableRow, permission: string | string[]) {
-  const department = props.departmentCode === 'purchase' ? 'warehouse' : props.departmentCode
-  return auth.user?.department_code === department && auth.hasPermission(permission)
-    && ['confirmed', 'completed'].includes((row.order?.plan_status || row.repair?.plan_status) || '')
-}
-function canIssue(row: TableRow) {
-  const permission = row.repair ? 'repair:return' : row.component ? 'transfer:component'
-    : row.order?.is_frozen || row.order?.plan_status === 'completed' ? 'transfer:create'
-      : row.assignment ? 'grinding:assignment-issue' : 'handoff:create'
-  return canOperate(row, permission)
-}
-function issue(row: TableRow) {
-  if (props.departmentCode === 'purchase') {
-    if (row.order) purchaseDispatch.value = row.order
-  } else if (row.repair) returning.value = row.repair
-  else issuing.value = row
-}
-async function refresh() {
-  request?.abort()
-  const current = new AbortController()
-  request = current
-  loading.value = true
-  error.value = ''
-  try {
-    const endpoint = props.departmentCode === 'purchase' ? '/production-plans/purchasing/materials' : '/production-plans/department-materials'
-    const { data } = await service.get<{ data: MaterialRow[]; total: number }>(endpoint, {
-      params: { page: page.value, search: appliedPlanNo.value }, signal: current.signal,
+const planner = auth.user?.role === 'planner'
+const locations = [
+  { key: 'operation', label: '工序内', allowed: !isWarehouse && auth.hasPermission(planner ? 'stock:view' : 'material:view') },
+  { key: 'warehouse', label: '在仓', allowed: auth.hasPermission('stock:view') },
+  { key: 'document', label: '在单物料', allowed: !isWarehouse && auth.hasPermission(planner ? 'stock:view' : 'handoff:view') },
+  { key: 'summary', label: '全厂总量', allowed: planner && auth.hasPermission('stock:view') },
+].filter(item => item.allowed)
+const location = ref(locations[0]?.key)
+const searchPlaceholder = computed(() => {
+  if (location.value === 'operation') return '本页搜计划号、厂编或物料'
+  if (location.value === 'document') return '本页搜单号、厂编或物料'
+  if (location.value === 'warehouse') return '本页搜厂编、物料或仓位'
+  return '本页搜厂编或物料'
+})
+const warehouse = ref('')
+const stockId = ref<number>()
+const summary = computed(() => location.value === 'summary')
+const inStock = computed(() => isWarehouse && location.value === 'warehouse')
+const binPage = usePage<Bin>(async () => {
+  if (!isWarehouse || !auth.hasPermission('stock:view')) return { data: [] }
+  const result = await readRows<Bin>('/warehouse-stock/bins')
+  return { data: result.data.filter(bin => bin.department_code === props.departmentCode) }
+})
+const { rows: bins, loading: binsLoading, error: binsError } = binPage
+const page = usePage<MaterialSummary>(async (cursor, page_number) => {
+  if (summary.value) return readRows<MaterialSummary>('/materials/summary', { cursor, page_number })
+  if (inStock.value) {
+    const result = await readRows<WarehouseStock>('/warehouse-stock', {
+      after_id: cursor, page_number, limit: 50, warehouse_code: warehouse.value || undefined,
     })
-    if (current.signal.aborted) return
-    const last = Math.max(1, Math.ceil(data.total / 50))
-    if (page.value > last) { page.value = last; await refresh(); return }
-    rows.value = data.data
-    total.value = data.total
-  } catch (cause) { if (!current.signal.aborted) error.value = getApiErrorDetail(cause)?.message || '在部物料加载失败' }
-  finally { if (!current.signal.aborted) loading.value = false }
+    return { ...result, data: result.data.map(row => ({ ...row, id: row.stock_in_warehouse_id })) }
+  }
+  if (!location.value) return { data: [] }
+  return readRows<Material>('/materials/current', {
+    cursor, page_number, location_type: location.value,
+    warehouse_code: location.value === 'warehouse' ? warehouse.value.trim() || undefined : undefined,
+  })
+}, [location, warehouse])
+const { rows, loading } = page
+const transferring = ref<TransferMaterial>()
+function transferSaved() {
+  transferring.value = undefined
+  void page.refresh()
 }
-function changed() {
-  assigning.value = undefined; returning.value = undefined; outsourcing.value = undefined; vendorRework.value = undefined
-  purchaseDispatch.value = undefined
-  emit('changed'); void refresh()
-}
-defineExpose({ refresh })
-onMounted(refresh)
-onBeforeUnmount(() => request?.abort())
-
-const localRows = localComputed(() => localFilter(tableRows.value, planNo.value, ['plan_no', 'factory_code', 'product_name', 'part_name', 'part_no', 'material_name'], () => true))
-function heldMaterialIdentity(row: TableRow) {
-  if (row.assignment || row.dispatch) return undefined
-  if (row.component && row.order) return { ...row.order, part_no: row.component.part_no, part_name: row.component.part_name }
-  return row.order ?? row.repair
-}
+const startSources = useDialogRequest()
+const sources = usePage(async cursor => {
+  const signal = startSources()
+  if (!stockId.value) return { data: [] }
+  return readRows<Source>('/warehouse-stock/sources', { stock_in_warehouse_id: stockId.value, after_id: cursor, limit: 50 }, signal)
+}, [stockId])
+const sourceRows = sources.rows
+const keyword = ref('')
+watch(location, () => {
+  stockId.value = undefined
+  keyword.value = ''
+})
+const visibleRows = computed(() => localFilter(rows.value, keyword.value, [
+  'plan_no', 'product_code', 'item_code', 'item_name', 'document_no', 'warehouse_name', 'warehouse_code',
+]))
 </script>
 <template>
-  <DataTableCard class="held-materials" v-model:search="planNo" search-placeholder="计划号 / 产品 / 配件" @search="search" @reset-search="resetSearch" :search-loading="loading">
-<template #title>{{ departmentCode === 'purchase' ? '外购在部物料' : '在部物料' }}</template>
-<template #actions><ElButton :loading="loading" @click="refresh">刷新</ElButton></template>
-
-
-
-    <LoadErrorAlert :message="error" :loading="loading" @retry="refresh" />
-    <ResizableTable :width-key="`planning.department-materials.${departmentCode}`" v-loading="loading" :data="localRows" row-key="key" default-expand-all empty-text="暂无在部物料">
-      <ElTableColumn v-for="field in materialIdentityColumns" :key="field.key" :label="field.label" :width="field.width" :min-width="field.minWidth" :class-name="field.className" show-overflow-tooltip>
-        <template #default="{ row: materialRow }">
-          <template v-if="field.key === 'name'">{{ materialIdentity(heldMaterialIdentity(materialRow)).name }}<span v-if="materialRow.dispatch">{{ materialRow.repair ? '返修退货' : '外发' }} #{{ materialRow.dispatch.id }}</span><span v-else-if="materialRow.assignment">派工单 PG-{{ String(materialRow.assignment.id).padStart(8, '0') }}</span><span v-else-if="!materialRow.component && materialRow.order && materialRow.order.department_occurrence > 1"> · 第{{ materialRow.order.department_occurrence }}次</span></template>
-          <template v-else>{{ materialIdentity(heldMaterialIdentity(materialRow))[field.key] }}</template>
+  <PagedTableCard :page="page" :title="isWarehouse ? '库存' : props.departmentCode === 'machining' ? '物料' : '物料与库存'" v-model:search="keyword" :search-placeholder="searchPlaceholder">
+    <template #filters>
+      <ElRadioGroup v-if="locations.length > 1" v-model="location"><ElRadioButton v-for="item in locations" :key="item.key" :value="item.key">{{ item.label }}</ElRadioButton></ElRadioGroup>
+      <ElFormItem v-if="inStock">
+        <ElSelect v-model="warehouse" :loading="binsLoading" clearable filterable placeholder="全部仓位">
+          <ElOption v-for="bin in bins" :key="bin.code" :value="bin.code" :label="bin.name + ' · ' + bin.code" />
+        </ElSelect>
+      </ElFormItem>
+      <ElInput v-else-if="location === 'warehouse'" v-model="warehouse" clearable placeholder="仓位编号" />
+    </template>
+    <LoadErrorAlert v-if="inStock" title="仓位筛选加载失败" :message="binsError" :loading="binsLoading" @retry="binPage.refresh" />
+    <ElTable :data="visibleRows" v-loading="loading" row-key="id" empty-text="无匹配物料">
+      <ElTableColumn v-if="inStock" label="仓位" min-width="145">
+        <template #default="{ row }">
+          <strong>{{ row.warehouse_name }}</strong>
+          <div class="erp-muted">{{ row.warehouse_code }}</div>
         </template>
       </ElTableColumn>
-
-      <ElTableColumn label="计划号" width="160"><template #default="{ row }">{{ row.assignment || row.component || row.dispatch ? '' : row.order?.plan_no || row.repair?.plan_no }}</template></ElTableColumn>
-      <ElTableColumn label="工序" min-width="90"><template #default="{ row }">{{ !row.assignment && !row.component && !row.dispatch ? row.order?.department_name : '' }}</template></ElTableColumn>
-      <ElTableColumn label="上下游" min-width="200"><template #default="{ row }">
-        <span v-if="row.dispatch">{{ outsourceProcessNames[row.dispatch.process as OutsourceDispatch['process']] }}/{{ row.dispatch.vendor }}</span>
-        <span v-else-if="row.assignment">{{ row.assignment.workshop_name }} · 工人{{ row.assignment.worker_name }} · 工艺{{ row.assignment.process_name }}</span>
-        <span v-else-if="row.component">{{ row.component.upstream_departments.join('、') || '—' }}</span>
-        <span v-else-if="row.components?.length">{{ row.order.downstream_departments.join('、') || '—' }}</span>
-        <span v-else-if="row.repair">QC / QC（返修）</span>
-        <span v-else>{{ row.order.upstream_departments.join('、') || '—' }} / {{ row.order.downstream_departments.join('、') || '—' }}</span>
-      </template></ElTableColumn>
-      <ElTableColumn label="在部数量" width="90"><template #default="{ row }">
-        <span v-if="row.dispatch" class="batch-quantity"><b>{{ row.dispatch.quantity }}</b><span>/</span><b class="completed">{{ row.dispatch.returned_quantity }}</b></span>
-        <span v-else>{{ row.held_quantity }}<template v-if="row.component"> 件<span v-if="row.can_transfer_components"> · 可转仓 {{ row.component.transfer_quantity }} 件</span></template><template v-else-if="row.components?.length"> 套</template></span><ElTag v-if="row.can_transfer_components" type="warning" size="small">{{ row.order?.plan_status === 'completed' ? '计划已完成' : '已冻结' }}</ElTag>
-      </template></ElTableColumn>
-      <ElTableColumn label="操作" width="190"><template #default="{ row }">
-        <ElButton v-if="row.dispatch" link type="primary" :disabled="loading || !canOperate(row, row.repair ? 'outsource:repair-receive' : 'outsource:return') || BigInt(row.dispatch.returned_quantity) >= BigInt(row.dispatch.quantity)" @click="outsource(row)">登记外发到料</ElButton>
-        <ElButton v-else-if="departmentCode === 'outsource' && canViewOutsourcing && (row.order?.plan_status || row.repair?.plan_status) === 'confirmed'" link type="primary" :disabled="loading || !canDispatch(row)" @click="outsource(row)">{{ row.repair ? '退货到原厂商' : '外发' }}</ElButton>
-        <ElButton v-if="row.order && !row.component && !row.assignment && row.order.supports_workshop_assignment && row.order.plan_status === 'confirmed'" link type="primary" :disabled="loading || row.order.is_frozen || !canOperate(row, 'grinding:assign')" @click="assigning = row.order">派工</ElButton>
-        <ElButton v-if="departmentCode === 'purchase'" link type="primary"
-          :disabled="loading || !canOperate(row, 'purchase:issue') || row.order?.plan_status !== 'confirmed' || row.order.is_frozen || BigInt(row.available_quantity ?? '0') <= 0n"
-          @click="issue(row)">出料</ElButton>
-        <ElButton v-else-if="!row.dispatch" link type="primary" :title="row.component && !row.can_transfer_components ? '计划产品冻结或计划完成后才可转入半成品仓' : undefined" :disabled="loading || !canIssue(row) || (row.repair ? !row.can_return : row.component ? !row.can_transfer_components || BigInt(row.component.transfer_quantity) <= 0n : !row.order?.can_issue)" @click="issue(row)">{{ row.repair ? (row.repair.plan_status === 'completed' || row.repair.frozen_product) ? '转入仓库' : '回交QC' : '出料' }}</ElButton>
-      </template></ElTableColumn>
-    </ResizableTable>
-    <ElPagination v-model:current-page="page" :total="total" :page-size="50"
-      @current-change="refresh"
-      layout="prev, pager, next, total"  />
-    <WarehouseDispatchDialog v-if="purchaseDispatch" :purchase-order="purchaseDispatch" @close="purchaseDispatch = undefined" @saved="changed" />
-    <OutsourceMaterialDialog v-if="outsourcing" :context="outsourceContext" :receipts="outsourcing.outsource_receipts || []" :dispatch="outsourcing.dispatch"
-      @close="outsourcing = undefined" @saved="changed" />
-    <OutsourceReworkDialog v-if="vendorRework?.repair" :ticket="vendorRework.repair" :can-return="!!vendorRework.can_return"
-      @close="vendorRework = undefined" @changed="changed" @qc-return="returning = vendorRework?.repair; vendorRework = undefined" />
-    <WorkshopAssignmentDialog v-if="assigning" :order="assigning" @close="assigning = undefined" @saved="changed" />
-    <DepartmentMovementDialog v-if="issuing?.order" :order="issuing.order" :assignment="issuing.assignment" :component="issuing.component"
-      direction="issue" @close="issuing = undefined" @changed="changed" />
-    <QcReworkDialog v-if="returning" :ticket="returning" @close="returning = undefined" @saved="changed" />
-
-</DataTableCard>
+      <ElTableColumn v-if="location === 'operation'" prop="plan_no" label="计划号" min-width="145" />
+      <ElTableColumn v-if="location === 'document'" label="单据" min-width="145">
+        <template #default="{ row }">
+          {{ kindLabels[row.document_type as keyof typeof kindLabels] }}单
+          <div class="erp-muted">{{ row.document_no }}</div>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn label="厂编 / 版本 / 版号" min-width="175">
+        <template #default="{ row }">{{ row.product_code }} / {{ row.version }} / {{ row.edition }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="物料" min-width="155">
+        <template #default="{ row }">{{ row.item_code }} · {{ row.item_name }}</template>
+      </ElTableColumn>
+      <ElTableColumn v-if="planner && location === 'operation'" label="部门" min-width="110">
+        <template #default="{ row }">{{ departmentNames[row.department_code] }}</template>
+      </ElTableColumn>
+      <ElTableColumn v-if="location === 'operation'" label="工序" min-width="95">
+        <template #default="{ row }">{{ operationName(row.operation_node_code) }}</template>
+      </ElTableColumn>
+      <ElTableColumn v-if="location === 'warehouse' && !inStock" prop="warehouse_code" label="仓位" min-width="125" />
+      <ElTableColumn v-if="location === 'document'" label="流向" min-width="190">
+        <template #default="{ row }">
+          {{ row.source_warehouse_code || departmentNames[row.source_department_code] }}
+          → {{ row.target_warehouse_code || departmentNames[row.target_department_code] }}
+        </template>
+      </ElTableColumn>
+      <ElTableColumn prop="quantity" label="数量" min-width="85" align="right" />
+      <ElTableColumn v-if="inStock" prop="available_quantity" label="可用" min-width="85" align="right" />
+      <ElTableColumn v-if="location === 'operation' || (location === 'warehouse' && !inStock)" label="已加工" min-width="125">
+        <template #default="{ row }">{{ (row as Material).completed_processes.map(p => p.process_name).join('、') || '—' }}</template>
+      </ElTableColumn>
+      <ElTableColumn v-if="location === 'operation'" label="状态" min-width="105">
+        <template #default="{ row }">
+          <ElTag :type="row.work_status === 'idle' ? 'info' : 'primary'">{{ workStatus[row.work_status] }}</ElTag>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn v-if="location === 'document'" label="状态" min-width="100">
+        <template #default="{ row }">
+          <ElTag :type="stateColors[row.document_sent ? 'pending' : 'unsent']">
+            {{ stateLabels[row.document_sent ? 'pending' : 'unsent'] }}
+          </ElTag>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn v-if="location === 'warehouse' && !inStock" label="质量" min-width="95">
+        <template #default="{ row }">{{ qualityStatus[row.quality_status] }}</template>
+      </ElTableColumn>
+      <ElTableColumn v-if="location === 'warehouse' && !isWarehouse && !planner" label="来源"><template #default="{ row }"><ElButton link type="primary" @click="stockId = row.id">查看</ElButton></template></ElTableColumn>
+      <ElTableColumn v-if="location === 'operation' && !planner && auth.hasPermission('handoff:create')" label="操作" width="90" fixed="right">
+        <template #default="{ row }">
+          <ElButton v-if="row.transfer_batches.length" link type="primary" :disabled="loading" @click="transferring = row">移料</ElButton>
+          <span v-else>—</span>
+        </template>
+      </ElTableColumn>
+    </ElTable>
+  </PagedTableCard>
+  <TransferDialog v-if="transferring" :material="transferring" @close="transferring = undefined" @saved="transferSaved" />
+  <DetailDialog :model-value="!!stockId" title="库存明细" @closed="stockId = undefined" size="lg">
+    <PagedTableCard embedded :page="sources" title="库存来源">
+      <ElTable :data="sourceRows" row-key="source_ledger_line_id">
+        <ElTableColumn prop="received_at" label="入仓时间" :formatter="formatTimeCell" min-width="165" />
+        <ElTableColumn prop="quantity" label="剩余" />
+        <ElTableColumn prop="reserved_quantity" label="在单" />
+        <ElTableColumn prop="available_quantity" label="可用" />
+      </ElTable>
+    </PagedTableCard>
+  </DetailDialog>
 </template>
-<style scoped>
-
-h2 { margin: 0; font-size: 20px; }
-.batch-quantity { display: inline-flex; gap: 8px; align-items: baseline; font-size: 16px; font-variant-numeric: tabular-nums; }
-.batch-quantity > span { color: var(--erp-text-muted); }
-.completed { color: var(--erp-success-strong); }
-.el-pagination { margin-top: 16px; }
-
-</style>

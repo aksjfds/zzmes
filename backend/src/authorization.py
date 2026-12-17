@@ -12,8 +12,6 @@ CsrfUser = Annotated[dict, Depends(require_csrf)]
 
 def production_scope(user):
     department = user['department_code']
-    if department and user['position'] == 'worker':
-        return ProductionScope(department, (), ())
     if department and user['position'] == 'clerk':
         return ProductionScope(department, user['operation_node_codes'], user['workshop_codes'])
     return department

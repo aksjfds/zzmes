@@ -6,7 +6,6 @@ import { registerProcessNodes } from '@/shared/process-flow/registerNodes'
 import { fromLogicFlowData, toLogicFlowData } from '@/shared/process-flow/adapter'
 import { processRouteNumbers } from '@/shared/process-flow/routeNumbers'
 import { PROCESS_FLOW_GRID_SIZE } from '@/shared/process-flow/appearance'
-import { projectQcWarehouseNodes, qcWarehouseAttachment } from '@/shared/process-flow/qcWarehouseNodes'
 import { inspectionType } from '@/shared/process-flow/types'
 import { updateProcessCanvasScale } from '@/shared/process-flow/nodeTextScale'
 import { PROCESS_FLOW_MIN_CANVAS_SCALE, refreshProcessEdgeEndpoints } from '@/shared/process-flow/canvasDisplay'
@@ -19,10 +18,9 @@ import { currentNodeChoice, nodeChoices, type NodeChoiceKind } from './processDe
 
 type Callbacks = {
   initialFlow: () => ProcessFlow
-  partNames: () => ReadonlyMap<number, string>
+  partNames: () => ReadonlyMap<string, string>
   departmentNodes: () => readonly ProductionOperation[]
   readonly?: () => boolean
-  mergeQcWarehouse: () => boolean
   onChange: (flow: ProcessFlow) => void
   onConnectionError: (message: string) => void
   onChooseNode: (nodeId: string, kind: NodeChoiceKind, value?: string) => void
@@ -100,8 +98,8 @@ export function useLogicFlowInstance(container: Ref<HTMLDivElement | undefined>,
     updateDisplayProperties(() => {
       const changedNodes = new Set<string>()
       for (const node of lf.graphModel.nodes) {
-        const id = node.properties.bomItemId
-        if (typeof id !== 'number') continue
+        const id = node.properties.partCode
+        if (typeof id !== 'string') continue
         const partDisplayName = names.get(id) ?? null
         if (node.properties.partDisplayName === partDisplayName) continue
         lf.setProperties(node.id, { partDisplayName })
@@ -200,7 +198,7 @@ export function useLogicFlowInstance(container: Ref<HTMLDivElement | undefined>,
     if (!choice || current?.kind !== kind || current.value === value) return
     editGraph(() => {
       if (kind === 'qc') lf.setProperties(nodeId, { inspectionType: inspectionType(value) })
-      if (kind === 'warehouse') lf.setProperties(nodeId, { departmentCode: value, requiresWarehouseReceipt: value === 'warehouse' })
+      if (kind === 'warehouse') lf.setProperties(nodeId, { departmentCode: value })
       lf.updateText(nodeId, kind === 'warehouse' && value === 'warehouse' ? '入库' : choice.label)
       node.setAttributes()
       refreshProcessEdgeEndpoints(lf, new Set([nodeId]))
@@ -212,9 +210,7 @@ export function useLogicFlowInstance(container: Ref<HTMLDivElement | undefined>,
     const flow = currentFlow()
     const lf = instance.value
     if (lf && updateRouteNumbers) {
-      const projection = projectQcWarehouseNodes(flow, callbacks.mergeQcWarehouse())
-      updateGraphProjection(lf, flow, projection)
-      const routeNumbers = processRouteNumbers(projection.flow)
+      const routeNumbers = processRouteNumbers(flow)
       updateDisplayProperties(() => {
         for (const node of lf.graphModel.nodes) {
           const routeNumber = routeNumbers.get(node.id) ?? null
@@ -224,36 +220,6 @@ export function useLogicFlowInstance(container: Ref<HTMLDivElement | undefined>,
     }
     callbacks.onChange(flow)
   }
-
-  function updateGraphProjection(lf: LogicFlow, flow: ProcessFlow, projection: ReturnType<typeof projectQcWarehouseNodes>) {
-    const { attachments, visibleNodeIds } = projection
-    const currentNodes = lf.graphModel.nodes
-    if (currentNodes.length === projection.flow.nodes.length && currentNodes.every(node =>
-      qcWarehouseAttachment(node.properties)?.warehouse.id === attachments.get(node.id)?.warehouse.id)) return
-
-    const selected = lf.getSelectElements(true)
-    const combinedEdgeIds = new Map([...attachments].map(([id, attachment]) => [attachment.edge.id, id]))
-    const selectedIds = new Set([
-      ...selected.nodes.map(node => visibleNodeIds.get(node.id) ?? node.id),
-      ...selected.edges.map(edge => combinedEdgeIds.get(edge.id) ?? edge.id),
-    ])
-    updateDisplayProperties(() => {
-      lf.clearSelectElements()
-      lf.graphModel.graphDataToModel(toLogicFlowData(flow, callbacks.partNames(), projection))
-      refreshProcessEdgeEndpoints(lf)
-      for (const id of selectedIds) {
-        if (lf.getModelById(id)) lf.selectElementById(id, true, false)
-      }
-    })
-  }
-
-  watch(callbacks.mergeQcWarehouse, merge => {
-    const lf = instance.value
-    if (!lf) return
-    const flow = currentFlow()
-    updateGraphProjection(lf, flow, projectQcWarehouseNodes(flow, merge))
-    refreshNodeReadability(lf)
-  })
 
   function queueGraphChange(updateRouteNumbers: boolean) {
     routeNumbersDirty ||= updateRouteNumbers
@@ -275,7 +241,7 @@ export function useLogicFlowInstance(container: Ref<HTMLDivElement | undefined>,
     keyboard.reset()
     const lf = instance.value
     if (lf) {
-      lf.renderRawData(toLogicFlowData(flow, callbacks.partNames(), projectQcWarehouseNodes(flow, callbacks.mergeQcWarehouse())))
+      lf.renderRawData(toLogicFlowData(flow, callbacks.partNames()))
       refreshProcessEdgeEndpoints(lf)
       refreshNodeReadability(lf)
     }
@@ -341,7 +307,7 @@ export function useLogicFlowInstance(container: Ref<HTMLDivElement | undefined>,
       if (!applyingDisplayProperties && !editingGraph) queueGraphChange(false)
     })
     lf.on('connection:not-allowed', ({ msg }) => {
-      callbacks.onConnectionError(msg || '该连线不符合流程规则')
+      callbacks.onConnectionError(msg || '连线不符合流程规则')
     })
     lf.on('graph:transform', ({ type, transform }) => {
       if (container.value) updateProcessCanvasScale(container.value, transform.SCALE_X)

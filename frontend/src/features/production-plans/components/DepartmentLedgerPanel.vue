@@ -1,163 +1,213 @@
 <script setup lang="ts">
-import ResizableTable from '@/shared/table/ResizableTable.vue'
-import { materialIdentity, materialIdentityColumns } from '@/shared/format/materialIdentity'
-import { computed as localComputed } from 'vue'
-import { localFilter } from '@/shared/table/localFilter'
-import { useTableTimeSort } from '@/shared/table/useTableTimeSort'
-const { timeQuery, onTimeSort } = useTableTimeSort(() => { page.value = 1; void load() })
-import { HandoffTraceDialog } from '@/features/handoff-documents'
-const traceNumber = ref<string>()
-import DataTableCard from '@/shared/layout/DataTableCard.vue'
-import type { MaterialHistoryFilters } from '../api/plans'
+import { DetailDialog, useDialogRequest } from '@/shared/dialog'
+import { departmentNames } from '@/features/production-departments'
+import { computed, ref, watch } from 'vue'
+import { service } from '@/api/request'
 import { formatBusinessDateTime, formatTimeCell } from '@/shared/format/dateTime'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useAuthStore } from '@/stores/auth'
-import { getApiErrorDetail } from '@/api/request'
-import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
-import { queryDepartmentLedger, type DepartmentLedgerMovement, type DepartmentLedgerRecord } from '../api/plans'
-import ProductionDocumentPrintDialog from './ProductionDocumentPrintDialog.vue'
-import IssuedDocumentsDialog from './IssuedDocumentsDialog.vue'
-import { revokeOperation } from '../api/operations'
-import type { DialogInstance } from 'element-plus'
+import { actionLabel, actionOptions, type LedgerRow, type LedgerContext, ledgerKinds, type Operation, type Line, type MaterialEdge } from '../api/operations'
+import { readRows } from '../api/materials'
+import { usePage } from '../api/usePage'
+import PagedTableCard from './PagedTableCard.vue'
+import ReversalButton from './ReversalButton.vue'
+import { operationName } from '@/features/process-designer'
 
-const modalDialog = ref<DialogInstance>()
-
-const props = defineProps<{ departmentCode?: string; active?: boolean; queryLedger?: typeof queryDepartmentLedger; workOrderId?: number; readonly?: boolean }>()
-const emit = defineEmits<{ changed: [] }>()
-const auth = useAuthStore()
-const revokePermissions = {
-  cleanup_receipt: 'revoke:transfer-receipt', frozen_receipt: 'revoke:transfer-receipt',
-  qc_receipt: 'revoke:qc-receipt', qc_assignment: 'revoke:qc-assignment', assignment: 'revoke:grinding-assignment',
-  manual_stock: 'revoke:manual-stock', inspection: 'revoke:inspection', rework: 'revoke:repair',
-  warehouse: 'revoke:warehouse-issue', outsource: 'revoke:outsource', outsource_return: 'revoke:outsource-return',
-  purchase: 'revoke:purchase', purchase_receipt: 'revoke:purchase-receipt', sales: '',
-}
-function canRevoke(row: DepartmentLedgerRecord) {
-  const grant = row.kind === 'movement' ? `revoke:${row.movement?.direction}` : revokePermissions[row.kind]
-  return !props.readonly && !!auth.user?.department_code && !!grant && auth.hasPermission(grant)
-}
-const rows = ref<DepartmentLedgerRecord[]>([])
-const printRecord = ref<DepartmentLedgerMovement>()
-const documentsVisible = ref(false)
-const total = ref(0), page = ref(1), loading = ref(false), error = ref('')
-const selected = ref<DepartmentLedgerRecord>(), reason = ref(''), saving = ref(false), saveError = ref('')
-const planNo = ref('')
-const appliedFilters = ref<MaterialHistoryFilters>({})
-function search() {
-  appliedFilters.value = { search: planNo.value.trim() }
-  page.value = 1; void load()
-}
-function resetSearch() { planNo.value = ''; search() }
-let active = true, revision = 0
-defineExpose({ refresh: () => load() })
-function print(row: DepartmentLedgerRecord) { if (row.movement && !row.revoked_at) printRecord.value = row.movement }
-function rowKey(row: DepartmentLedgerRecord) { return `${row.kind}:${row.id}` }
-function openRevoke(row: DepartmentLedgerRecord) {
-  if (!canRevoke(row) || !row.can_revoke || saving.value) return
-  selected.value = row; reason.value = ''; saveError.value = ''
-}
-function closeRevoke() { if (!saving.value) selected.value = undefined }
-function visibilityChanged(value: boolean) { if (!value) closeRevoke() }
-async function saveRevoke() {
-  if (!selected.value || !selected.value.can_revoke || saving.value) return
-  if (!reason.value.trim()) { saveError.value = '请填写撤回原因'; return }
-  saving.value = true; saveError.value = ''
-  try {
-    await revokeOperation(selected.value, reason.value.trim())
-    if (!active) return
-    selected.value = undefined; emit('changed'); await load()
-  } catch (cause) {
-    if (active) {
-      const detail = getApiErrorDetail(cause)
-      saveError.value = detail?.message || '撤回失败'
-      if (selected.value && ['operation_has_followup', 'revoke_plan_closed', 'revoke_department_denied', 'revoke_operator_required'].includes(detail?.code || '')) {
-        selected.value.can_revoke = false; selected.value.revoke_blocker = saveError.value
-        await load()
-      }
+const emit = defineEmits<{ reversed: [] }>()
+const keyword = ref('')
+const operator = ref('')
+const action = ref('')
+const dates = ref<[string, string] | null>(null)
+const query = ref({})
+watch([keyword, operator, action, dates], (_, __, cleanup) => {
+  const timer = window.setTimeout(() => {
+    query.value = {
+      keyword: keyword.value.trim() || undefined, actor_name: operator.value.trim() || undefined,
+      ...actionOptions.get(action.value)?.filters, date_from: dates.value?.[0], date_to: dates.value?.[1],
     }
-  }
-  finally { if (active) saving.value = false }
+  }, 250)
+  cleanup(() => window.clearTimeout(timer))
+})
+const page = usePage((cursor, page_number) => readRows<LedgerRow>('/operations', { ...query.value, cursor, page_number }), [query])
+const { rows, loading } = page
+const selected = ref<LedgerRow>()
+const context = ref<LedgerContext>()
+const settlement = ref(false)
+const detailNo = computed(() => settlement.value ? context.value?.settlement_no : selected.value?.no)
+function closeDetail() {
+  selected.value = undefined
+  settlement.value = false
+  context.value = undefined
 }
-async function load() {
-  const current = ++revision
-  loading.value = true; error.value = ''
-  try {
-    const result = await (props.queryLedger ?? queryDepartmentLedger)(page.value, props.departmentCode, undefined, props.workOrderId, { ...appliedFilters.value, ...timeQuery.value })
-    if (!active || current !== revision) return
-    if (!result.data.length && page.value > 1 && result.total <= (page.value-1)*50) {
-      page.value = Math.max(1,Math.ceil(result.total/50)); await load(); return
-    }
-    rows.value = result.data; total.value = result.total
-  } catch (cause) {
-    if (active && current === revision) error.value = getApiErrorDetail(cause)?.message || '部门流水加载失败'
-  } finally { if (active && current === revision) loading.value = false }
-}
-onMounted(load)
-watch(() => props.active, value => { if (value) void load() })
-onBeforeUnmount(() => { active = false; revision += 1 })
 
-const selectedType = ref<string>()
-const typeFilters = computed(() => Array.from(new Set(rows.value.map(row => row.label)), label => ({ text: label, value: label })))
-function filterType(filters: Record<string, string[]>) { selectedType.value = filters['类型']?.[0] }
-const localRows = localComputed(() => localFilter(rows.value, planNo.value, ['order_no', 'plan_no', 'product', 'material'],
-  row => !selectedType.value || row.label === selectedType.value))
+function singleValue(row: LedgerRow, key: 'plan_no' | 'product_code') {
+  const values = new Set(row.materials.map(item => item[key]).filter(Boolean))
+  if (values.size > 1) return values.size + (key === 'plan_no' ? ' 个计划' : ' 个产品')
+  return [...values][0] || ''
+}
+
+const lineId = ref<number>()
+const direction = ref<'sources' | 'consumers'>('sources')
+const startLines = useDialogRequest()
+const startRecords = useDialogRequest()
+const startEdges = useDialogRequest()
+const lines = usePage<Line>(async cursor => {
+  const signal = startLines()
+  if (!detailNo.value) return { data: [] }
+  const { data } = await service.get<{ data: { context: LedgerContext; lines: Line[]; next_line_no: number | null } }>('/operations/detail', {
+    signal, params: { ledger_no: detailNo.value, after_line_no: cursor },
+  })
+  if (!signal.aborted && !settlement.value) context.value = data.data.context
+  return { data: data.data.lines, next_after_id: data.data.next_line_no }
+}, [detailNo])
+const records = usePage(async cursor => {
+  const signal = startRecords()
+  if (!selected.value) return { data: [] }
+  return readRows<Operation>('/operations/trace', {
+    record_kind: selected.value.record_kind, record_no: selected.value.record_no, cursor,
+  }, signal)
+}, [selected])
+const edges = usePage<MaterialEdge>(async cursor => {
+  const signal = startEdges()
+  if (!lineId.value) return { data: [] }
+  return (await service.get<{data: MaterialEdge[]; next_after_edge_id: number | null}>('/operations/material-trace', {
+    signal, params: { ledger_line_id: lineId.value, direction: direction.value, after_edge_id: cursor },
+  })).data
+}, [lineId, direction])
+const lineRows = lines.rows
+const recordRows = records.rows
+const edgeRows = edges.rows
+watch(detailNo, () => { lineId.value = undefined })
+function trace(id: number, target: 'sources' | 'consumers') {
+  lineId.value = id
+  direction.value = target
+}
 </script>
 <template>
-  <DataTableCard class="ledger-card" v-model:search="planNo" search-placeholder="订单号 / 计划号 / 产品 / 配件" @search="search" @reset-search="resetSearch" :search-loading="loading">
-<template #title>{{ workOrderId ? '工单物料与派工流水' : '部门物料流水' }}</template>
-<template #actions><ElButton v-if="!workOrderId && auth.hasPermission('document:print')" @click="documentsVisible = true">交接单据</ElButton>
-<ElButton :loading="loading" @click="load">刷新</ElButton></template>
-
-<template #before-filters>
-
-    <LoadErrorAlert :message="error" :loading="loading" @retry="load" />
+  <PagedTableCard :page="page" title="操作流水" v-model:search="keyword" search-placeholder="计划号 / 厂编 / 物料编码 / 单号">
+    <template #filters>
+      <ElSelect v-model="action" clearable filterable placeholder="操作类型" style="width: 150px">
+        <ElOption v-for="[key, option] in actionOptions" :key="key" :value="key" :label="option.label" />
+      </ElSelect>
+      <ElInput v-model="operator" placeholder="操作人" clearable maxlength="200" style="width: 150px" />
+      <ElDatePicker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" />
     </template>
-
-
-    <ResizableTable :width-key="`planning.ledger.${workOrderId ? 'work-order' : 'department'}`" @sort-change="onTimeSort" @filter-change="filterType" v-loading="loading" :data="localRows" :row-key="rowKey" empty-text="暂无部门流水">
-      <ElTableColumn label="类型" column-key="类型" width="120" :filters="typeFilters" :filter-multiple="false">
-        <template #default="{ row }"><span>{{ row.label }}</span><ElTag v-if="row.revoked_at" class="revoked-tag" type="info" size="small">已撤回</ElTag></template>
-      </ElTableColumn>
-      <ElTableColumn label="交接" min-width="190">
-        <template #default="{ row }">{{ row.handoff }}</template>
-      </ElTableColumn>
-      <ElTableColumn class-name="data-metric" prop="quantity" label="数量" width="90" />
-      <ElTableColumn v-for="field in materialIdentityColumns" :key="field.key" :label="field.label" :width="field.width" :min-width="field.minWidth" :class-name="field.className" show-overflow-tooltip>
-        <template #default="{ row: materialRow }">
-          {{ materialIdentity(materialRow)[field.key] }}
+    <ElTable :data="rows" v-loading="loading" row-key="no" empty-text="暂无操作流水">
+      <ElTableColumn prop="operated_at" label="操作时间" :formatter="formatTimeCell" min-width="165" />
+      <ElTableColumn prop="actor_name" label="操作人" min-width="118" />
+      <ElTableColumn label="计划号 / 厂编" min-width="150">
+        <template #default="{ row }">
+          {{ singleValue(row, 'plan_no') || singleValue(row, 'product_code') || '—' }}
+          <div v-if="singleValue(row, 'plan_no')" class="erp-muted">{{ singleValue(row, 'product_code') }}</div>
         </template>
       </ElTableColumn>
-
-      <ElTableColumn class-name="data-reference" label="订单号 / 计划号" min-width="160"><template #default="{ row }">{{ row.order_no || row.plan_no }}</template></ElTableColumn>
-      <ElTableColumn prop="actor_username" label="操作人" width="120" />
-      <ElTableColumn sortable class-name="data-secondary" prop="created_at" label="时间" width="160"  :formatter="formatTimeCell" />
-      <ElTableColumn label="关联单号" width="180"><template #default="{ row }"><ElButton v-for="number in row.ticket_nos" :key="number" link type="primary" @click="traceNumber = number">{{ number }}</ElButton></template></ElTableColumn>
-      <ElTableColumn label="操作" width="130"><template #default="{ row }">
-        <ElButton v-if="auth.hasPermission('document:print') && !row.revoked_at && row.movement?.direction === 'issue' && (row.movement.ticket_no || row.movement.quality_status === 'scrap')" link type="primary" @click="print(row)">打印</ElButton>
-        <ElButton v-else-if="auth.hasPermission('document:print') && row.kind === 'sales'" link type="primary" @click="traceNumber = row.ticket_nos[0]">打印</ElButton>
-        <span v-if="canRevoke(row)" :title="row.revoke_blocker || ''"><ElButton link type="danger" :disabled="saving || !row.can_revoke" @click="openRevoke(row)">撤回</ElButton></span>
-      </template></ElTableColumn>
-      <ElTableColumn class-name="data-secondary" label="备注" min-width="240"><template #default="{ row }">{{ row.note }}<div v-if="row.revoked_at" class="revocation-meta"><strong>撤回：{{ row.revoke_reason }}</strong><div>{{ row.revoked_by }} · {{ formatBusinessDateTime(row.revoked_at) }}</div></div></template></ElTableColumn>
-    </ResizableTable>
-    <ElPagination v-model:current-page="page" :total="total" @current-change="load" :page-size="50" layout="prev, pager, next, total" />
-    <ProductionDocumentPrintDialog v-if="printRecord" :document="{ kind: 'issue', record: printRecord }" @close="printRecord = undefined" />
-    <IssuedDocumentsDialog v-if="documentsVisible" :department-code="departmentCode" @close="documentsVisible = false" />
-    <ElDialog ref="modalDialog" :model-value="!!selected" title="撤回操作" width="min(480px, 94vw)" align-center :show-close="!saving" :close-on-click-modal="!saving" :close-on-press-escape="!saving" @update:model-value="visibilityChanged">
-      <template v-if="selected"><div class="revoke-context"><strong>{{ selected.label }} · {{ selected.quantity }}</strong><div>{{ selected.product }}</div><div>{{ selected.material }} · {{ selected.plan_no }}</div></div>
-        <ElForm label-position="top" :disabled="saving" @submit.prevent="saveRevoke"><ElFormItem label="撤回原因" required><ElInput v-model="reason" type="textarea" :rows="3" maxlength="1000" /></ElFormItem></ElForm>
-        <ElAlert v-if="saveError" :title="saveError" type="error" :closable="false" show-icon />
+      <ElTableColumn label="物料" min-width="140">
+        <template #default="{ row }">
+          <template v-if="row.materials.length === 1">
+            {{ row.materials[0].item_code }}
+            <div class="erp-muted">{{ row.materials[0].item_name }}</div>
+          </template>
+          <template v-else>{{ row.materials.length ? row.materials.length + ' 种物料' : '—' }}</template>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn label="操作内容" min-width="175">
+        <template #default="{ row }">
+          <ElSpace :size="4">
+            <ElTag :type="row.reversal_ledger_no ? 'info' : 'primary'">{{ actionLabel(row) }}</ElTag>
+            <ElTag v-if="row.original_ledger_no === row.no" type="info">已撤回</ElTag>
+          </ElSpace>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn label="数量" align="right" min-width="85">
+        <template #default="{ row }">{{ row.quantity ?? '—' }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="操作" width="126" fixed="right">
+        <template #default="{ row }">
+          <ElButton link type="primary" @click="selected = row">详情</ElButton>
+          <ReversalButton v-if="row.can_reverse" :operation="row" @reversed="page.refresh(); emit('reversed')" />
+        </template>
+      </ElTableColumn>
+    </ElTable>
+  </PagedTableCard>
+  <DetailDialog :model-value="!!selected" :title="selected ? actionLabel(selected) + '详情' : '流水详情'" @closed="closeDetail" size="xl">
+    <ElDescriptions v-if="selected" :column="3">
+      <ElDescriptionsItem label="业务单号">{{ selected.record_no }}</ElDescriptionsItem>
+      <ElDescriptionsItem label="单据类型">{{ ledgerKinds[selected.record_kind] }}</ElDescriptionsItem>
+      <ElDescriptionsItem label="流水号">{{ selected.no }}</ElDescriptionsItem>
+      <ElDescriptionsItem v-if="selected.department_code" label="部门">{{ departmentNames[selected.department_code] }}</ElDescriptionsItem>
+      <ElDescriptionsItem label="操作人">{{ selected.actor_name }}</ElDescriptionsItem>
+      <ElDescriptionsItem label="操作时间">{{ formatBusinessDateTime(selected.operated_at) }}</ElDescriptionsItem>
+      <ElDescriptionsItem v-if="context?.worker" :label="selected.department_code === 'outsource' ? '加工商' : '工人'">{{ context.worker }}</ElDescriptionsItem>
+      <ElDescriptionsItem v-if="context?.process" label="工艺">{{ context.process }}</ElDescriptionsItem>
+      <ElDescriptionsItem v-if="context?.inspector" label="质检工人">{{ context.inspector }}</ElDescriptionsItem>
+      <ElDescriptionsItem v-if="context?.inspection_no" label="送检单">{{ context.inspection_no }}</ElDescriptionsItem>
+      <ElDescriptionsItem v-if="context?.request_no" label="领料申请">{{ context.request_no }}</ElDescriptionsItem>
+      <ElDescriptionsItem v-if="context?.processing_no" label="加工记录">{{ context.processing_no }}</ElDescriptionsItem>
+      <ElDescriptionsItem v-if="context?.settlement_no" label="结算流水">{{ context.settlement_no }}</ElDescriptionsItem>
+      <ElDescriptionsItem v-if="selected.action_kind.endsWith('_receive')" label="实收数量">{{ selected.quantity }}</ElDescriptionsItem>
+      <ElDescriptionsItem v-if="context?.target_operation" label="流向">
+        {{ context.source_bin || operationName(context.source_operation || '') }} → {{ operationName(context.target_operation) }}
+      </ElDescriptionsItem>
+      <ElDescriptionsItem v-if="context?.passed != null" label="结果" :span="3">
+        合格 {{ context.passed }}　返修 {{ context.repair }}　报废 {{ context.scrap }}　遗失 {{ context.lost }}
+      </ElDescriptionsItem>
+    </ElDescriptions>
+    <ElTable v-if="selected?.materials.length && !context?.flows.length" :data="selected.materials">
+      <ElTableColumn prop="plan_no" label="计划号" />
+      <ElTableColumn prop="product_code" label="厂编" />
+      <ElTableColumn prop="item_code" label="物料编码" />
+      <ElTableColumn prop="item_name" label="物料名称" />
+      <ElTableColumn v-if="selected.quantity != null" prop="quantity" label="单据数量" />
+    </ElTable>
+    <ElTable v-if="context?.flows.length" :data="context.flows">
+      <ElTableColumn prop="item_code" label="物料" />
+      <ElTableColumn label="发出">
+        <template #default="{ row }">{{ row.source_bin || (row.source_operation ? operationName(row.source_operation) : departmentNames[context.source || '']) }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="接收">
+        <template #default="{ row }">{{ row.target_bin || (row.target_operation ? operationName(row.target_operation) : departmentNames[context.destination || '']) }}</template>
+      </ElTableColumn>
+      <ElTableColumn prop="quantity" label="数量" />
+    </ElTable>
+    <p v-if="selected?.receipt_note">接收备注　{{ selected.receipt_note }}</p>
+    <p v-if="selected?.reversal_reason">原流水 {{ selected.original_ledger_no }} · 撤回流水 {{ selected.reversal_ledger_no }} · 撤回原因 {{ selected.reversal_reason }}</p>
+    <PagedTableCard v-if="lineRows.length || lines.error.value || lines.loading.value || context?.settlement_no" embedded :page="lines" title="数量变化">
+      <template #actions>
+        <ElRadioGroup v-if="context?.settlement_no" v-model="settlement">
+          <ElRadioButton :value="false">本次操作</ElRadioButton>
+          <ElRadioButton :value="true">加工结算</ElRadioButton>
+        </ElRadioGroup>
       </template>
-      <template #footer><ElButton :disabled="saving" @click="modalDialog?.handleClose()">取消</ElButton><ElButton type="danger" :loading="saving" :disabled="!selected?.can_revoke" @click="saveRevoke">确认撤回</ElButton></template>
-    </ElDialog>
-
-</DataTableCard>
-<HandoffTraceDialog v-if="traceNumber" :key="traceNumber" :number="traceNumber" @close="traceNumber = undefined" />
+      <ElTable :data="lineRows" row-key="id" v-loading="lines.loading.value">
+        <ElTableColumn label="位置">
+          <template #default="{ row }">{{ row.stock_in_operation_id ? '工序内' : row.stock_in_warehouse_id ? '在仓' : '—' }}</template>
+        </ElTableColumn>
+        <ElTableColumn prop="quantity_delta" label="实物变化" />
+        <ElTableColumn v-if="lineRows.some(line => line.receipt_lost_quantity)" prop="receipt_lost_quantity" label="接收遗失" />
+        <ElTableColumn v-if="lineRows.some(line => line.reserved_quantity_delta)" prop="reserved_quantity_delta" label="预占变化" />
+        <ElTableColumn v-if="lineRows.some(line => line.delivered_quantity_delta)" prop="delivered_quantity_delta" label="已交货变化" />
+        <ElTableColumn label="追溯" width="118"><template #default="{ row }">
+          <ElButton v-if="row.quantity_delta" link type="primary" @click="trace(row.id, 'sources')">来源</ElButton>
+          <ElButton v-if="row.quantity_delta" link type="primary" @click="trace(row.id, 'consumers')">去向</ElButton>
+        </template></ElTableColumn>
+      </ElTable>
+    </PagedTableCard>
+    <section v-if="lineId">
+      <PagedTableCard embedded :page="edges" :title="direction === 'sources' ? '物料来源' : '物料去向'">
+        <ElTable :data="edgeRows" row-key="id" v-loading="edges.loading.value">
+          <ElTableColumn label="来源行"><template #default="{ row }"><ElButton link @click="trace(row.source_ledger_line_id, 'sources')">查看来源</ElButton></template></ElTableColumn>
+          <ElTableColumn label="产出行"><template #default="{ row }"><ElButton v-if="row.output_ledger_line_id" link @click="trace(row.output_ledger_line_id, 'consumers')">查看去向</ElButton></template></ElTableColumn>
+          <ElTableColumn prop="quantity" label="数量" />
+        </ElTable>
+      </PagedTableCard>
+    </section>
+    <PagedTableCard v-if="recordRows.length > 1 || records.error.value || records.current.value > 1" embedded :page="records" title="同单操作">
+      <ElTable :data="recordRows" row-key="no">
+        <ElTableColumn prop="no" label="流水号" />
+        <ElTableColumn label="操作内容">
+          <template #default="{ row }">{{ actionLabel({ ...row, move_type: selected?.move_type }) }}</template>
+        </ElTableColumn>
+        <ElTableColumn prop="actor_name" label="操作人" />
+        <ElTableColumn prop="operated_at" label="时间" :formatter="formatTimeCell" />
+      </ElTable>
+    </PagedTableCard>
+  </DetailDialog>
 </template>
-<style scoped>
-
-p { color: var(--erp-text-secondary); font-size: 14px; }
-.el-pagination { margin-top: 16px; justify-content: flex-end; }
-.revoked-tag { margin-left: 6px; }
-.revocation-meta { color: var(--erp-text-secondary); font-size: 12px; margin-top: 6px; }
-.revoke-context { display: grid; gap: 8px; margin-bottom: 20px; }
-</style>

@@ -17,8 +17,8 @@ MODULE = ModuleDescriptor(
         "product_route",
         "product_route_node",
         "product_route_edge",
-        "processing_route",
-        "processing_route_step",
+        "process_set",
+        "process_set_member",
     ),
     collaborates_with=(
         "sales",

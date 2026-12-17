@@ -1,5 +1,5 @@
 from config import get_settings
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 settings = get_settings()
@@ -18,3 +18,9 @@ SessionLocal = sessionmaker(
     autoflush=False,
     bind=engine
 )
+
+
+@event.listens_for(SessionLocal, "after_begin")
+def select_business_schema(session, transaction, connection):
+    if not transaction.nested and not session.info.get("ledger_history"):
+        connection.exec_driver_sql("SET LOCAL search_path TO mes_active, public")

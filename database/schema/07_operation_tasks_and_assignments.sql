@@ -16,50 +16,48 @@ CREATE TABLE operation_task (
     item_code TEXT NOT NULL,
     task_quantity BIGINT NOT NULL,
     due_date DATE,
-    processing_route_id BIGINT,
+    process_set_id BIGINT,
     PRIMARY KEY (id),
     CONSTRAINT ck_operation_task_plan_type_1 CHECK (plan_type IN ('production', 'stocking')),
     CONSTRAINT ck_operation_task_plan_id_2 CHECK (plan_id > 0),
     CONSTRAINT uq_operation_task_id_product_code_version_edition UNIQUE (id, product_code, version, edition),
-    CONSTRAINT uq_operation_task_id_processing_route_id UNIQUE (id, processing_route_id),
+    CONSTRAINT uq_operation_task_id_process_set_id UNIQUE (id, process_set_id),
     CONSTRAINT uq_operation_task_plan_type_plan_id_node_code_preparat_f271783d UNIQUE NULLS NOT DISTINCT (plan_type, plan_id, node_code, preparation_qc_node_code, item_code),
     CONSTRAINT ck_operation_task_task_quantity_13 CHECK (task_quantity BETWEEN 1 AND 9007199254740991),
     CONSTRAINT ck_operation_task_node_code_14 CHECK ((node_code IS NOT NULL AND preparation_qc_node_code IS NULL) OR (node_code IS NULL AND plan_type = 'stocking' AND preparation_qc_node_code IS NOT NULL AND preparation_qc_node_code = operation_node_code AND department_code = 'qc')),
-    CONSTRAINT ck_operation_task_processing_route_id_15 CHECK (processing_route_id IS NULL OR processing_route_id > 0)
+    CONSTRAINT ck_operation_task_process_set_id_15 CHECK (process_set_id IS NULL OR process_set_id > 0)
 );
 
 CREATE INDEX idx_operation_task_plan_type_plan_id_id ON operation_task (plan_type, plan_id, id);
 CREATE INDEX idx_operation_task_department_code_due_date_id ON operation_task (department_code, due_date, id);
 CREATE INDEX idx_operation_task_route_id_node_code ON operation_task (route_id, node_code);
-CREATE INDEX idx_operation_task_processing_route_id_active ON operation_task (processing_route_id) WHERE processing_route_id IS NOT NULL;
+CREATE INDEX idx_operation_task_process_set_id_active ON operation_task (process_set_id) WHERE process_set_id IS NOT NULL;
 CREATE INDEX idx_operation_task_operation_node_code_department_code ON operation_task (operation_node_code, department_code);
 CREATE INDEX idx_operation_task_product_code_reference ON operation_task (product_code);
 CREATE INDEX idx_operation_task_preparation_qc_node_code_reference ON operation_task (preparation_qc_node_code) WHERE preparation_qc_node_code IS NOT NULL;
 
 CREATE TABLE assignment (
+    reversed_by TEXT,
     no TEXT NOT NULL,
     created_by BIGINT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,
     created_ledger_no TEXT NOT NULL,
     task_id BIGINT NOT NULL,
-    processing_route_id BIGINT,
+    process_set_id BIGINT,
     process_code TEXT NOT NULL,
-    step_no INTEGER,
     worker_code TEXT NOT NULL,
     output_stock_id BIGINT NOT NULL,
     quantity BIGINT NOT NULL,
     PRIMARY KEY (no),
     CONSTRAINT ck_assignment_btrim_1 CHECK (btrim(no) <> ''),
-    CONSTRAINT ck_assignment_quantity_8 CHECK (quantity BETWEEN 1 AND 9007199254740991),
-    CONSTRAINT ck_assignment_processing_route_id_9 CHECK ((processing_route_id IS NULL) = (step_no IS NULL)),
-    CONSTRAINT ck_assignment_step_no_10 CHECK (step_no IS NULL OR step_no > 0)
+    CONSTRAINT ck_assignment_quantity_8 CHECK (quantity BETWEEN 1 AND 9007199254740991)
 );
 
 CREATE INDEX idx_assignment_task_id_no ON assignment (task_id, no);
 CREATE INDEX idx_assignment_worker_code_created_at_no ON assignment (worker_code, created_at, no);
 CREATE INDEX idx_assignment_process_code ON assignment (process_code);
 CREATE INDEX idx_assignment_output_stock_id ON assignment (output_stock_id);
-CREATE INDEX idx_assignment_processing_route_id_step_no_process_code ON assignment (processing_route_id, step_no, process_code);
+CREATE INDEX idx_assignment_process_set_id_process_code ON assignment (process_set_id, process_code);
 CREATE INDEX idx_assignment_created_by_reference ON assignment (created_by);
 CREATE INDEX idx_assignment_created_ledger_no_reference ON assignment (created_ledger_no);
 
@@ -80,21 +78,28 @@ CREATE TABLE assignment_item (
 CREATE INDEX idx_assignment_item_source_stock_in_operation_id ON assignment_item (source_stock_in_operation_id);
 
 CREATE TABLE repair (
+    reversed_by TEXT,
     no TEXT NOT NULL,
     created_by BIGINT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,
     created_ledger_no TEXT NOT NULL,
-    assignment_no TEXT NOT NULL,
+    assignment_no TEXT,
     source_inspection_result_no TEXT NOT NULL,
     worker_code TEXT NOT NULL,
     quantity BIGINT NOT NULL,
+    task_id BIGINT NOT NULL,
+    process_code TEXT NOT NULL,
+    output_stock_id BIGINT NOT NULL,
     PRIMARY KEY (no),
     CONSTRAINT ck_repair_btrim_1 CHECK (btrim(no) <> ''),
-    CONSTRAINT uq_repair_source_inspection_result_no UNIQUE (source_inspection_result_no),
     CONSTRAINT uq_repair_no_assignment_no UNIQUE (no, assignment_no),
     CONSTRAINT ck_repair_quantity_7 CHECK (quantity BETWEEN 1 AND 9007199254740991)
 );
-
+CREATE INDEX idx_repair_task_id ON repair (task_id);
+CREATE INDEX idx_repair_process_code ON repair (process_code);
+CREATE INDEX idx_repair_output_stock_id ON repair (output_stock_id);
+CREATE INDEX idx_repair_result ON repair (source_inspection_result_no);
+CREATE UNIQUE INDEX uq_repair_process_result ON repair (source_inspection_result_no) WHERE assignment_no IS NOT NULL AND reversed_by IS NULL;
 CREATE INDEX idx_repair_assignment_no_no ON repair (assignment_no, no);
 CREATE INDEX idx_repair_worker_code_created_at_no ON repair (worker_code, created_at, no);
 CREATE INDEX idx_repair_created_by_reference ON repair (created_by);
@@ -115,21 +120,23 @@ CREATE TABLE repair_item (
 CREATE INDEX idx_repair_item_stock_id ON repair_item (stock_id);
 
 CREATE TABLE processing_record (
+    reversed_by TEXT,
     no TEXT NOT NULL,
     created_by BIGINT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,
     created_ledger_no TEXT NOT NULL,
-    assignment_no TEXT NOT NULL,
+    assignment_no TEXT,
     repair_no TEXT,
     prior_progress_id BIGINT,
     actual_work_hours NUMERIC(12, 4),
     PRIMARY KEY (no),
     CONSTRAINT ck_processing_record_btrim_1 CHECK (btrim(no) <> ''),
-    CONSTRAINT uq_processing_record_repair_no UNIQUE (repair_no),
-    CONSTRAINT ck_processing_record_actual_work_hours_6 CHECK (actual_work_hours >= 0)
+    CONSTRAINT ck_processing_record_actual_work_hours_6 CHECK (actual_work_hours >= 0),
+    CONSTRAINT ck_processing_record_execution CHECK (assignment_no IS NOT NULL OR repair_no IS NOT NULL)
 );
 
-CREATE UNIQUE INDEX uq_processing_record_assignment_no_active ON processing_record (assignment_no) WHERE repair_no IS NULL;
+
+CREATE UNIQUE INDEX uq_processing_record_assignment_no_active ON processing_record (assignment_no) WHERE repair_no IS NULL AND reversed_by IS NULL;
 CREATE INDEX idx_processing_record_assignment_no_no ON processing_record (assignment_no, no);
 CREATE INDEX idx_processing_record_prior_progress_id ON processing_record (prior_progress_id);
 CREATE INDEX idx_processing_record_created_by_reference ON processing_record (created_by);
@@ -148,3 +155,11 @@ CREATE TABLE repair_source (
 );
 
 CREATE INDEX idx_repair_source_source_stock_in_operation_id ON repair_source (source_stock_in_operation_id);
+
+CREATE INDEX idx_assignment_reversed_by ON assignment (reversed_by) WHERE reversed_by IS NOT NULL;
+
+CREATE INDEX idx_repair_reversed_by ON repair (reversed_by) WHERE reversed_by IS NOT NULL;
+
+CREATE INDEX idx_processing_record_reversed_by ON processing_record (reversed_by) WHERE reversed_by IS NOT NULL;
+CREATE UNIQUE INDEX uq_processing_record_repair_no ON processing_record (repair_no) WHERE reversed_by IS NULL;
+CREATE INDEX idx_processing_record_repair_no_history ON processing_record (repair_no);

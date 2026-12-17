@@ -24,6 +24,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 class OperationLedger(Base):
     __tablename__ = "operation_ledger"
     __table_args__ = (
+        CheckConstraint("receipt_note IS NULL OR (action_kind IN ('inspection_receive', 'qc_direct_transfer_receive', 'material_move_receive') AND length(btrim(receipt_note)) BETWEEN 1 AND 1000)", name="ck_operation_ledger_receipt_note"),
         CheckConstraint("btrim(no) <> ''", name="ck_operation_ledger_btrim_1"),
         ForeignKeyConstraint(["actor_id"], ["users.id"], name="fk_operation_ledger_actor_id"),
         ForeignKeyConstraint(
@@ -55,6 +56,8 @@ class OperationLedger(Base):
         ),
     )
 
+    receipt_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     no: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
     action_kind: Mapped[str] = mapped_column(Text, nullable=False)
     record_kind: Mapped[str] = mapped_column(Text, nullable=False)
@@ -70,6 +73,7 @@ class OperationLedger(Base):
 class OperationLedgerLine(Base):
     __tablename__ = "operation_ledger_line"
     __table_args__ = (
+        CheckConstraint("receipt_lost_quantity = 0 OR (reservation_id IS NOT NULL AND receipt_lost_quantity BETWEEN 1 AND -reserved_quantity_delta)", name="ck_operation_ledger_line_receipt_lost_quantity"),
         ForeignKeyConstraint(
             ["ledger_no"],
             ["operation_ledger.no"],
@@ -160,6 +164,8 @@ class OperationLedgerLine(Base):
         ),
     )
 
+    receipt_lost_quantity: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, nullable=False)
     ledger_no: Mapped[str] = mapped_column(Text, nullable=False)
     line_no: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -230,3 +236,24 @@ class MaterialStockConsumption(Base):
 operation_ledger_no_sequence = Sequence(
     "operation_ledger_no_seq", metadata=Base.metadata, data_type=BigInteger(),
 )
+
+
+class OperationReversal(Base):
+    __tablename__ = "operation_reversal"
+    __table_args__ = (
+        ForeignKeyConstraint(["original_ledger_no"], ["operation_ledger.no"], name="fk_operation_reversal_original"),
+        ForeignKeyConstraint(
+            ["reversal_ledger_no", "operator_id", "reversed_at"],
+            ["operation_ledger.no", "operation_ledger.actor_id", "operation_ledger.operated_at"],
+            name="fk_operation_reversal_ledger", deferrable=True, initially="DEFERRED",
+        ),
+        UniqueConstraint("reversal_ledger_no", name="uq_operation_reversal_ledger"),
+        CheckConstraint("original_ledger_no <> reversal_ledger_no", name="ck_operation_reversal_different"),
+        CheckConstraint("length(btrim(reason)) BETWEEN 1 AND 500", name="ck_operation_reversal_reason"),
+    )
+
+    original_ledger_no: Mapped[str] = mapped_column(Text, primary_key=True)
+    reversal_ledger_no: Mapped[str] = mapped_column(Text, nullable=False)
+    operator_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    reversed_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)

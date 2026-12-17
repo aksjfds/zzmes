@@ -37,24 +37,28 @@ CREATE INDEX idx_workshop_group_code_department_code ON workshop (group_code, de
 CREATE TABLE worker (
     code TEXT NOT NULL,
     name TEXT NOT NULL,
-    workshop_code TEXT NOT NULL,
+    department_code TEXT NOT NULL,
+    workshop_code TEXT,
     pay_type TEXT NOT NULL,
     enabled BOOLEAN NOT NULL DEFAULT TRUE,
     PRIMARY KEY (code),
+    CONSTRAINT ck_worker_placement CHECK ((department_code = 'outsource') = (workshop_code IS NULL)),
     CONSTRAINT ck_worker_btrim_1 CHECK (btrim(code) <> ''),
     CONSTRAINT uq_worker_code_workshop_code UNIQUE (code, workshop_code),
     CONSTRAINT ck_worker_pay_type_4 CHECK (pay_type IN ('piece', 'time'))
 );
 
+CREATE INDEX idx_worker_department_code_code ON worker (department_code, code);
 CREATE INDEX idx_worker_workshop_code_code ON worker (workshop_code, code);
 
 CREATE TABLE process (
     code TEXT NOT NULL,
     name TEXT NOT NULL,
     department_code TEXT NOT NULL,
-    workshop_code TEXT NOT NULL,
+    workshop_code TEXT,
     enabled BOOLEAN NOT NULL DEFAULT TRUE,
     PRIMARY KEY (code),
+    CONSTRAINT ck_process_placement CHECK ((department_code = 'outsource') = (workshop_code IS NULL)),
     CONSTRAINT ck_process_btrim_1 CHECK (btrim(code) <> ''),
     CONSTRAINT uq_process_code_workshop_code UNIQUE (code, workshop_code)
 );
@@ -74,24 +78,31 @@ CREATE TABLE users (
     deleted_at TIMESTAMPTZ,
     revision INTEGER NOT NULL DEFAULT 1,
     department_code TEXT,
-    worker_code TEXT,
     permissions TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    clerk_scope TEXT,
+    clerk_group_code TEXT,
+    clerk_workshop_code TEXT,
     PRIMARY KEY (id),
     CONSTRAINT uq_users_username UNIQUE (username),
     CONSTRAINT uq_users_id_department_code UNIQUE (id, department_code),
     CONSTRAINT ck_users_role_5 CHECK (role IN ('production', 'engineer', 'business', 'planner', 'system_admin')),
     CONSTRAINT ck_users_role_6 CHECK ((role = 'production') = (department_code IS NOT NULL)),
     CONSTRAINT ck_users_role_7 CHECK ((role = 'system_admin') = is_system),
-    CONSTRAINT ck_users_is_system_8 CHECK ((is_system AND position = 'administrator') OR (NOT is_system AND position IN ('supervisor', 'clerk', 'worker'))),
-    CONSTRAINT ck_users_position_9 CHECK ((position = 'worker') = (worker_code IS NOT NULL)),
-    CONSTRAINT ck_users_position_10 CHECK (position <> 'worker' OR (role = 'production' AND department_code = 'qc')),
+    CONSTRAINT ck_users_is_system_8 CHECK ((is_system AND position = 'administrator') OR (NOT is_system AND (position IN ('supervisor', 'clerk') OR (position = 'archived' AND deleted_at IS NOT NULL AND NOT enabled AND password_hash IS NULL AND permissions IS NULL)))),
     CONSTRAINT ck_users_deleted_at_11 CHECK ((deleted_at IS NULL OR NOT enabled) AND (NOT is_system OR enabled)),
+    CONSTRAINT ck_users_clerk_scope CHECK (
+        (clerk_scope IS NOT NULL) = (role = 'production' AND position = 'clerk' AND deleted_at IS NULL)
+        AND (clerk_scope IS NULL OR clerk_scope IN ('department', 'group', 'workshop'))
+        AND (clerk_group_code IS NOT NULL) = (clerk_scope IS NOT DISTINCT FROM 'group')
+        AND (clerk_workshop_code IS NOT NULL) = (clerk_scope IS NOT DISTINCT FROM 'workshop')
+    ),
     CONSTRAINT ck_users_revision_12 CHECK (revision >= 1)
 );
 
+CREATE INDEX idx_users_clerk_group ON users (clerk_group_code, department_code);
+CREATE INDEX idx_users_clerk_workshop ON users (clerk_workshop_code, department_code);
 CREATE INDEX idx_users_department_code ON users (department_code);
-CREATE INDEX idx_users_worker_code_active ON users (worker_code) WHERE worker_code IS NOT NULL;
 CREATE UNIQUE INDEX uq_users_coalesce_department_code_role_active ON users ((COALESCE(department_code, role))) WHERE enabled AND position = 'supervisor';
 CREATE UNIQUE INDEX uq_users_role_active ON users (role) WHERE is_system;
 
@@ -110,21 +121,3 @@ CREATE TABLE user_sessions (
 
 CREATE INDEX idx_user_sessions_user_id ON user_sessions (user_id);
 CREATE INDEX idx_user_sessions_idle_expires_at ON user_sessions (idle_expires_at);
-
-CREATE TABLE user_workshop (
-    user_id BIGINT NOT NULL,
-    workshop_code TEXT NOT NULL,
-    department_code TEXT NOT NULL,
-    PRIMARY KEY (user_id, workshop_code)
-);
-
-CREATE INDEX idx_user_workshop_workshop_code_department_code ON user_workshop (workshop_code, department_code);
-
-CREATE TABLE user_operation_node (
-    user_id BIGINT NOT NULL,
-    operation_node_code TEXT NOT NULL,
-    department_code TEXT NOT NULL,
-    PRIMARY KEY (user_id, operation_node_code)
-);
-
-CREATE INDEX idx_user_operation_node_operation_node_code_department_code ON user_operation_node (operation_node_code, department_code);

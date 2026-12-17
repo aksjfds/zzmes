@@ -5,7 +5,7 @@ from domain.permissions import PLAN_VIEW, PRODUCT_ADD, PRODUCT_EDIT, PRODUCT_VIE
 from fastapi import APIRouter, Depends, Query, status
 from modules.sales.api import create_customer, list_rebuilt_customers
 from schemas.customers import (
-    RebuiltCustomer,
+    CustomerCreate,
     RebuiltCustomerEnvelope,
     RebuiltCustomerListEnvelope,
 )
@@ -24,5 +24,5 @@ def rebuilt_customer_list(
 
 
 @rebuilt_router.post('', response_model=RebuiltCustomerEnvelope, status_code=status.HTTP_201_CREATED)
-def rebuilt_customer_create(payload: RebuiltCustomer, *, _user: CustomerWriter):
+def rebuilt_customer_create(payload: CustomerCreate, *, _user: CustomerWriter):
     return {'data': create_customer(payload.code, payload.name)}

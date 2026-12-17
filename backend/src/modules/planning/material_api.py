@@ -1,5 +1,9 @@
-"""Declared warehouse/request/transit boundary; direct QC handoffs use execution_api."""
+"""Declared warehouse/request/document boundary; direct QC handoffs use execution_api."""
 
+from modules.planning.rebuilt_document_send import send_document, send_task_ids
+from modules.planning.rebuilt_quality_materials import list_quality_materials
+from modules.planning.rebuilt_reversal import cancel_document
+from modules.planning.rebuilt_handoff_queries import list_material_documents, read_material_document
 from modules.planning.rebuilt_inbound import (
     create_inbound_handoff,
     create_internal_handoff,
@@ -11,23 +15,21 @@ from modules.planning.rebuilt_material_facts import (
 )
 from modules.planning.rebuilt_material_queries import (
     list_bins,
-    list_handoffs,
+    list_request_tasks,
     list_requests,
     list_warehouse_stock,
-    read_handoff,
     read_request,
     warehouse_source_options,
 )
 from modules.planning.rebuilt_outbound import (
     create_material_request,
     create_outbound_handoff,
-    issue_handoff,
     receive_handoff,
 )
 
 __all__ = [
-    "create_inbound_handoff", "create_internal_handoff", "create_material_request", "create_outbound_handoff",
-    "discover_material", "issue_handoff", "list_bins", "list_handoffs", "list_requests", "list_warehouse_stock",
-    "read_handoff", "read_request", "receive_handoff", "result_destination_options", "stock_edition_keys",
-    "warehouse_source_options",
+    "cancel_document", "create_inbound_handoff", "create_internal_handoff", "create_material_request", "create_outbound_handoff",
+    "discover_material", "list_bins", "list_material_documents", "list_request_tasks", "list_requests", "list_warehouse_stock",
+    "read_material_document", "read_request", "receive_handoff", "result_destination_options", "stock_edition_keys",
+    "list_quality_materials", "send_document", "send_task_ids", "warehouse_source_options",
 ]

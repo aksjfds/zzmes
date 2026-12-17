@@ -28,7 +28,7 @@ class TaskReference:
     department_code: str
     item_kind: str
     item_code: str
-    processing_route_id: int | None
+    process_set_id: int | None
 
 
 def discover_task_references(session, task_ids):

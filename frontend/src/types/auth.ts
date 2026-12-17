@@ -4,10 +4,9 @@ export type UserProfile = {
   name: string
   is_system: boolean
   role: string
-  department_code?: string | null
-  operation_codes: string[]
+  department_code: string | null
   workshop_codes: string[] | null
-  execution_target_codes: string[] | null
+  operation_node_codes: string[] | null
   account_department: string | null
   position: 'administrator' | 'supervisor' | 'clerk'
   permissions: string[]

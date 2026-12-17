@@ -5,7 +5,8 @@ from authorization import require_any_permission
 from domain import permissions as p
 from fastapi import APIRouter, Depends, Query, status
 from schemas.customer_orders import (
-    CustomerOrderClose,
+    OrderDraftUpdate,
+    OrderRevision,
     RebuiltOrderCreate,
     RebuiltOrderEnvelope,
     RebuiltOrderFilters,
@@ -26,7 +27,7 @@ def rebuilt_orders(filters: Annotated[RebuiltOrderFilters, Depends()], *, _user:
 
 @rebuilt_router.post('', response_model=RebuiltOrderEnvelope, status_code=status.HTTP_201_CREATED)
 def rebuilt_order_create(payload: RebuiltOrderCreate, *, user: Writer):
-    return {'data': customer_orders_rebuilt.create_order(payload, actor_user_id=user['id'])}
+    return {'data': customer_orders_rebuilt.save_order(payload, actor_user_id=user['id'])}
 
 
 @rebuilt_router.get('/detail', response_model=RebuiltOrderEnvelope)
@@ -34,10 +35,24 @@ def rebuilt_order_detail(order_no: Annotated[str, Query(min_length=1, max_length
     return {'data': customer_orders_rebuilt.get_order(order_no.strip())}
 
 
+@rebuilt_router.put('', response_model=RebuiltOrderEnvelope)
+def update_order(payload: OrderDraftUpdate, *, user: Writer):
+    return {'data': customer_orders_rebuilt.save_order(payload, actor_user_id=user['id'])}
+
+
+OrderNumber = Annotated[str, Query(min_length=1, max_length=200)]
+
+
+@rebuilt_router.post('/publish', response_model=RebuiltOrderEnvelope)
+def publish_order(order_no: OrderNumber, payload: OrderRevision, *, user: Writer):
+    return {'data': customer_orders_rebuilt.change_status(order_no.strip(), 'publish', payload, user['id'])}
+
+
+@rebuilt_router.post('/cancel', response_model=RebuiltOrderEnvelope)
+def cancel_order(order_no: OrderNumber, payload: OrderRevision, *, user: Closer):
+    return {'data': customer_orders_rebuilt.change_status(order_no.strip(), 'cancel', payload, user['id'])}
+
+
 @rebuilt_router.post('/close', response_model=RebuiltOrderEnvelope)
-def rebuilt_order_close(
-    order_no: Annotated[str, Query(min_length=1, max_length=200)], payload: CustomerOrderClose, *, user: Closer,
-):
-    return {'data': customer_orders_rebuilt.close_order(
-        order_no.strip(), expected_revision=payload.expected_revision, actor_user_id=user['id'],
-    )}
+def close_order(order_no: OrderNumber, payload: OrderRevision, *, user: Closer):
+    return {'data': customer_orders_rebuilt.change_status(order_no.strip(), 'close', payload, user['id'])}

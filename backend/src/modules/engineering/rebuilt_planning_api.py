@@ -1,4 +1,4 @@
-"""Published graph, material and immutable processing-route references."""
+"""Published graph, material and immutable process-set references."""
 
 from collections import defaultdict
 
@@ -7,12 +7,12 @@ from domain.material_routes import MaterialEntry
 from domain.plan_routes import RouteDesign
 from domain.production_operations import ENTRY_NODES
 from schemas.engineering_rebuilt import RouteGraphPayload
-from sqlalchemy import and_, func, select, tuple_
+from sqlalchemy import and_, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 
 from modules.engineering.persistence_rebuilt import (
-    ProcessingRoute,
-    ProcessingRouteStep,
+    ProcessSet,
+    ProcessSetMember,
     Product,
     ProductAssembly,
     ProductAssemblyBom,
@@ -46,9 +46,11 @@ def material_labels_projection():
     )).subquery()
 
 
-def processing_step_references():
-    return select(ProcessingRouteStep.processing_route_id, ProcessingRouteStep.step_no,
-                  ProcessingRouteStep.process_code).subquery()
+def part_first_operations():
+    edge, origin = ProductRouteEdge, ProductRouteNode
+    return select(edge.route_id, edge.target_node_code, origin.part_code).join_from(
+        edge, origin, and_(origin.route_id == edge.route_id, origin.code == edge.source_node_code),
+    ).where(origin.part_code.is_not(None)).subquery()
 
 
 def route_edge_references():
@@ -60,6 +62,13 @@ def customer_product_mappings(session, customer_code, codes):
             for row in session.scalars(select(ProductMapping).where(
                 ProductMapping.customer_code == customer_code, ProductMapping.customer_product_code.in_(set(codes)),
             ))}
+
+
+def published_editions(product_code, version):
+    return select(ProductEdition.edition).where(
+        ProductEdition.product_code == product_code, ProductEdition.version == version,
+        ProductEdition.state == "published",
+    )
 
 
 def read_published_designs(session, keys):
@@ -125,41 +134,87 @@ def read_published_design(session, key):
     return read_published_designs(session, {key})[key]
 
 
-def processing_routes(session, product_code, department_code, *, lock=False):
-    statement = select(ProcessingRoute).where(
-        ProcessingRoute.product_code == product_code, ProcessingRoute.department_code == department_code,
-    ).order_by(ProcessingRoute.id)
+def process_set_members_projection():
+    return select(ProcessSetMember.process_set_id, ProcessSetMember.process_code).subquery()
+
+
+def process_set_summary_projection():
+    return select(ProcessSet.id, ProcessSet.set_version, ProcessSetMember.process_code).join(
+        ProcessSetMember, ProcessSetMember.process_set_id == ProcessSet.id,
+    ).subquery()
+
+
+def process_sets(session, product_code, department_code, *, scope_key=None, lock=False):
+    statement = select(ProcessSet).where(
+        ProcessSet.product_code == product_code, ProcessSet.department_code == department_code,
+    ).order_by(ProcessSet.id)
+    if scope_key is not None:
+        kind, code = scope_key
+        statement = statement.where(ProcessSet.scope_kind == kind, ProcessSet.scope_code == code)
     if lock:
         statement = statement.with_for_update(read=True)
-    records = list(session.scalars(statement))
+    return _process_set_rows(session, list(session.scalars(statement)))
+
+
+def _process_set_rows(session, records):
     if not records:
         return []
-    steps = defaultdict(list)
-    for step in session.scalars(select(ProcessingRouteStep).where(
-        ProcessingRouteStep.processing_route_id.in_([row.id for row in records]),
-    ).order_by(ProcessingRouteStep.processing_route_id, ProcessingRouteStep.step_no)):
-        steps[step.processing_route_id].append({
-            "step_no": step.step_no, "process_code": step.process_code, "unit_price": step.unit_price,
+    members = defaultdict(list)
+    for member in session.scalars(select(ProcessSetMember).where(
+        ProcessSetMember.process_set_id.in_([row.id for row in records]),
+    ).order_by(ProcessSetMember.process_set_id, ProcessSetMember.process_code)):
+        members[member.process_set_id].append({
+            "process_code": member.process_code, "unit_price": member.unit_price,
         })
     return [{
-        "id": row.id, "route_version": row.route_version, "scope_kind": row.scope_kind,
-        "scope_code": row.scope_code, "steps": steps[row.id],
+        "id": row.id, "set_version": row.set_version, "scope_kind": row.scope_kind,
+        "scope_code": row.scope_code, "members": members[row.id],
     } for row in records]
 
 
-def create_processing_route(session, product_code, payload):
-    route_id = session.scalar(insert(ProcessingRoute).values(
+def list_process_sets(session, department, scopes, processes, *, keyword, before_id, limit):
+    if not scopes:
+        return {"data": [], "next_before_id": None}
+    allowed = or_(*(and_(
+        ProcessSet.scope_kind == kind, ProcessSet.scope_code == code, processes.c.workshop_code.in_(shops),
+    ) for (kind, code), shops in scopes.items()))
+    query = select(ProcessSet, Product.product_name).select_from(ProcessSet).join(
+        Product, Product.code == ProcessSet.product_code,
+    ).join(ProcessSetMember, ProcessSetMember.process_set_id == ProcessSet.id).join(
+        processes, processes.c.code == ProcessSetMember.process_code,
+    ).where(ProcessSet.department_code == department).group_by(
+        ProcessSet.id, Product.product_name,
+    ).having(func.bool_and(allowed))
+    if before_id is not None:
+        query = query.where(ProcessSet.id < before_id)
+    if keyword:
+        query = query.having(or_(
+            ProcessSet.product_code.icontains(keyword, autoescape=True),
+            Product.product_name.icontains(keyword, autoescape=True),
+            ProcessSet.set_version.icontains(keyword, autoescape=True),
+            func.bool_or(processes.c.name.icontains(keyword, autoescape=True)),
+        ))
+    rows = session.execute(query.order_by(ProcessSet.id.desc()).limit(limit + 1)).all()
+    page = rows[:limit]
+    data = _process_set_rows(session, [record for record, _ in page])
+    for item, (record, name) in zip(data, page, strict=True):
+        item.update(product_code=record.product_code, product_name=name)
+    return {"data": data, "next_before_id": data[-1]["id"] if len(rows) > limit else None}
+
+
+def create_process_set(session, product_code, payload):
+    set_id = session.scalar(insert(ProcessSet).values(
         product_code=product_code, department_code=payload.department_code, scope_kind=payload.scope_kind,
-        scope_code=payload.scope_code, route_version=payload.route_version,
-    ).on_conflict_do_nothing().returning(ProcessingRoute.id))
-    if route_id is None:
-        raise DomainError("processing_route_version_exists", "该范围已配置此版本，请创建新版本", status_code=409)
-    steps = [{"step_no": index, "process_code": step.process_code, "unit_price": step.unit_price}
-             for index, step in enumerate(payload.steps, start=1)]
-    session.add_all(ProcessingRouteStep(processing_route_id=route_id, **step) for step in steps)
+        scope_code=payload.scope_code, set_version=payload.set_version,
+    ).on_conflict_do_nothing().returning(ProcessSet.id))
+    if set_id is None:
+        raise DomainError("process_set_version_exists", "该范围已配置此版本，请创建新版本", status_code=409)
+    members = [{"process_code": member.process_code, "unit_price": member.unit_price}
+             for member in payload.members]
+    session.add_all(ProcessSetMember(process_set_id=set_id, **member) for member in members)
     session.flush()
-    return {"id": route_id, "route_version": payload.route_version, "scope_kind": payload.scope_kind,
-            "scope_code": payload.scope_code, "steps": steps}
+    return {"id": set_id, "set_version": payload.set_version, "scope_kind": payload.scope_kind,
+            "scope_code": payload.scope_code, "members": members}
 
 
 def read_material_entries(session, key):
@@ -172,10 +227,10 @@ def read_material_entries(session, key):
     ) for node in graph.nodes if node.operation_node_code in ENTRY_NODES}
 
 
-def lock_processing_routes(session, route_ids):
-    ids = {route_id for route_id in route_ids if route_id is not None}
-    found = set(session.scalars(select(ProcessingRoute.id).where(
-        ProcessingRoute.id.in_(ids),
-    ).order_by(ProcessingRoute.id).with_for_update(read=True)))
+def lock_process_sets(session, set_ids):
+    ids = {set_id for set_id in set_ids if set_id is not None}
+    found = set(session.scalars(select(ProcessSet.id).where(
+        ProcessSet.id.in_(ids),
+    ).order_by(ProcessSet.id).with_for_update(read=True)))
     if found != ids:
-        raise DomainError("processing_route_missing", "内部路线版本已变化，请刷新后重试", status_code=409)
+        raise DomainError("process_set_missing", "工艺集合版本已变化，请刷新后重试", status_code=409)
