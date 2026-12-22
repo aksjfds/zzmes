@@ -84,7 +84,7 @@ class ReportColumn(PlanContract):
 class ReportPage(PlanContract):
     title: str
     columns: list[ReportColumn]
-    data: list[dict[str, str | int | None]]
+    data: list[dict[str, str | int | bool | None]]
     next_cursor: str | None
     total: int | None
 

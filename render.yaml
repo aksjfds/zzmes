@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: zzerp-api-v5
+    name: zzmes-api-v5
     runtime: python
     region: singapore
     plan: free

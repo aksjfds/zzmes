@@ -1,4 +1,4 @@
-const STORAGE_PREFIX = 'zzerp.tableColumnWidths.'
+const STORAGE_PREFIX = 'zzmes.tableColumnWidths.'
 
 export function readColumnWidths(tableKey: string): Record<string, number> {
   try {

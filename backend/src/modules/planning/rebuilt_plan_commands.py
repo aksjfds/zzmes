@@ -20,6 +20,7 @@ from modules.planning.persistence_rebuilt_execution import (
 from modules.planning.persistence_rebuilt_inventory import (
     MaterialMoveLine,
     MaterialRequest,
+    PurchaseOrder,
     StockInOperation,
     StockInTransit,
     StockProgress,
@@ -107,11 +108,11 @@ class TaskPlanState(Protocol):
 
 
 def require_task_plan_available(
-    plan: TaskPlanState, *, frozen: bool, allows_cleanup: bool = False, allows_completed: bool = False,
+    plan: TaskPlanState, *, frozen: bool, allows_cleanup: bool = False,
 ) -> None:
     if plan.status == "published" and (allows_cleanup or not frozen):
         return
-    if plan.status == "completed" and (allows_cleanup or allows_completed):
+    if plan.status == "completed" and allows_cleanup:
         return
     if frozen and plan.status == "published":
         raise DomainError("plan_item_frozen", "计划明细已冻结", status_code=409)
@@ -230,7 +231,7 @@ def _plan_tasks(kind: PlanKind, plan_no: str):
 def _has_material_history(session: Session, kind: PlanKind, plan_no: str) -> bool:
     task_ids = select(OperationTask.id).where(_plan_tasks(kind, plan_no))
     references = (
-        Assignment.task_id, Inspection.qc_task_id, StockInOperation.task_id,
+        PurchaseOrder.task_id, Assignment.task_id, Inspection.qc_task_id, StockInOperation.task_id,
         StockInTransit.source_task_id, StockInTransit.target_task_id, StockProgress.process_task_id,
         MaterialRequest.target_task_id, MaterialMoveLine.target_task_id,
     )

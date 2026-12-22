@@ -26,6 +26,7 @@ SCHEMA_FILES = _files("schema", (
     "13_reference_integrity.sql",
     "14_immutable_facts.sql",
     "15_active_business_views.sql",
+    "16_purchase_receipts.sql",
 ))
 
 BASE_DATA_FILES = _files("seed/base", (

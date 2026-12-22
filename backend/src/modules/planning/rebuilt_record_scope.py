@@ -137,6 +137,8 @@ def record_visibility(session, actor, kind, number):
             SalesShipment.no == number, shipment_visibility(actor),
         ).exists())
     conditions = []
+    if actor.department_code == "warehouse":
+        conditions.append(kind.in_(("purchase_receipt", "manual_stock")))
     if actor.department_code == "stamp":
         inputs = stamp_input_lines()
         conditions.append(and_(kind == "stamp_input", select(inputs.c.task_id).join(

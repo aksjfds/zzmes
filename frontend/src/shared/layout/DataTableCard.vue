@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import SearchFilters from './SearchFilters.vue'
+
 defineProps<{ embedded?: boolean; search?: string; searchPlaceholder?: string; searchLoading?: boolean; searchDisabled?: boolean; searchMaxlength?: number }>()
 defineEmits<{ 'update:search': [value: string]; search: []; 'reset-search': [] }>()
 </script>
@@ -10,10 +12,10 @@ defineEmits<{ 'update:search': [value: string]; search: []; 'reset-search': [] }
       <div v-if="$slots.actions" class="data-table-card__actions"><slot name="actions" /></div>
     </header>
     <slot name="before-filters" />
-    <ElForm v-if="search !== undefined" class="data-table-card__filters" :disabled="searchDisabled" role="search" @submit.prevent>
-      <ElInput :model-value="search" :placeholder="searchPlaceholder" :aria-label="searchPlaceholder || '搜索'" clearable :maxlength="searchMaxlength ?? 200" @update:model-value="$emit('update:search', $event)" />
+    <SearchFilters v-if="search !== undefined" :search="search" :placeholder="searchPlaceholder"
+      :maxlength="searchMaxlength" :disabled="searchDisabled" @update:search="$emit('update:search', $event)">
       <slot name="filters" />
-    </ElForm>
+    </SearchFilters>
     <slot v-else name="filters" />
     <div class="data-table-card__body"><slot /></div>
   </section>
@@ -28,14 +30,8 @@ h2 { margin: 0; color: var(--erp-text); font-size: 20px; font-weight: 700; line-
 .data-table-card__actions :deep(.el-button) { margin: 0; }
 .data-table-card__heading :deep(.result-count) { color: var(--erp-text-secondary); font-size: 13px; }
 .data-table-card__body { min-width: 0; }
-.data-table-card__filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
-.data-table-card__filters > .el-input { flex: 0 1 420px; min-width: 220px; }
-.data-table-card__filters :deep(.el-form-item) { flex: 0 1 180px; margin: 0; min-width: 0; }
-.data-table-card__filters :deep(.el-select) { width: 100%; }
-.data-table-card__filters :deep(.el-select__wrapper) { min-height: var(--el-component-size); }
 .data-table-card__body :deep(.el-table .cell) { padding-inline: 10px; line-height: 1.5; }
 .data-table-card__body :deep(.el-table__cell) { padding-block: 8px; }
-@media (max-width: 600px) { .data-table-card__filters > .el-input { flex-basis: 100%; min-width: 0; }.data-table-card__search-actions { margin-left: 0; } }
 .data-table-card__body > :deep(.el-pagination) { margin-top: 20px; max-width: 100%; overflow-x: auto; }
 .data-table-card.is-embedded { padding: 0; border: 0; border-radius: 0; background: transparent; }
 @media (max-width: 760px) { .data-table-card { padding: 16px; }.data-table-card.is-embedded { padding: 0; } }

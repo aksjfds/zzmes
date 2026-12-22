@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from domain import permissions as p
 from domain.material_posting import SourceRef
 from sqlalchemy import select
 
@@ -22,7 +23,7 @@ from modules.planning.persistence_rebuilt_inventory import (
     StockInOperation,
     StockSourceBalance,
 )
-from modules.planning.persistence_rebuilt_ledger import OperationLedgerLine
+from modules.planning.persistence_rebuilt_ledger import OperationLedger, OperationLedgerLine
 from modules.planning.rebuilt_operation_locks import DocumentKey
 from modules.planning.rebuilt_stock_keys import BalanceRef, OperationKey
 
@@ -155,26 +156,6 @@ def operation_key(row, **changes):
     return OperationKey(**fields)
 
 
-def selected_sources(session, selections):
-    ids = [item.source_ledger_line_id for item in selections]
-    if not ids or len(set(ids)) != len(ids):
-        raise DomainError("execution_sources_required", "请选择不重复的实际物料来源")
-    rows = {source.source_ledger_line_id: (source, balance) for source, balance in session.execute(
-        select(StockSourceBalance, StockInOperation).select_from(StockSourceBalance).join(
-            StockInOperation, StockInOperation.id == StockSourceBalance.stock_in_operation_id,
-        ).where(StockSourceBalance.source_ledger_line_id.in_(ids))
-    )}
-    if rows.keys() != set(ids):
-        raise DomainError("execution_sources_invalid", "选定来源不是有效的工序内物料")
-    result = []
-    for selection in selections:
-        source, balance = rows[selection.source_ledger_line_id]
-        if balance.id != selection.stock_in_operation_id or selection.quantity > source.remaining_quantity:
-            raise DomainError("execution_source_quantity_invalid", "实际来源余额或数量已变化", status_code=409)
-        result.append(HeldSource(source.source_ledger_line_id, selection.quantity, balance))
-    return tuple(result)
-
-
 def live_sources(session, ledger_no, *, task_id=None, stock_id=None, worker_code=None, inspector_code=None,
                  quality_status=None):
     statement = select(StockSourceBalance, StockInOperation).select_from(StockSourceBalance).join(
@@ -199,3 +180,19 @@ def stock_rows(session, stock_ids):
     return {row.id: row for row in session.scalars(select(Stock).where(Stock.id.in_(set(stock_ids))))}
 
 
+
+
+def inspection_action(*actions):
+    return select(OperationLedger.no).where(
+        OperationLedger.no == Inspection.created_ledger_no, OperationLedger.action_kind.in_(actions),
+    ).correlate(Inspection).exists()
+
+
+def has_inspection_action(session, number, *actions):
+    return session.scalar(select(inspection_action(*actions)).select_from(Inspection).where(Inspection.no == number))
+
+
+def quality_result_permission(session, binding):
+    if binding.repair_no or has_inspection_action(session, binding.inspection_no, "stamp_reinspect"):
+        return p.QC_REINSPECT
+    return p.QC_INSPECT

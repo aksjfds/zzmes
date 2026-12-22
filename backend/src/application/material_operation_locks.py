@@ -18,20 +18,20 @@ class MaterialLocks:
 
 def lock_material_subjects(
     session, tasks, *, documents=(), products=(), delivery_item_ids=(),
-    allows_cleanup=False, allows_completed=False, write_task_ids=frozenset(),
+    allows_cleanup=False, write_task_ids=frozenset(),
 ):
     """Discover complete sets first; normal operations read-lock parent state."""
     references = tuple(tasks)
     deliveries = lock_delivery_items(session, delivery_item_ids) if delivery_item_ids else None
     locked = lock_task_configuration(
-        session, references, products=products, allows_cleanup=allows_cleanup, allows_completed=allows_completed,
+        session, references, products=products, allows_cleanup=allows_cleanup,
         write_task_ids=write_task_ids,
     )
     return MaterialLocks({row.id: row for row in locked}, lock_material_documents(session, documents), deliveries)
 
 
 def lock_task_configuration(
-    session, references, *, products=(), allows_cleanup=False, allows_completed=False, write_task_ids=frozenset(),
+    session, references, *, products=(), allows_cleanup=False, write_task_ids=frozenset(),
 ):
     """Protect route parents before task state; writers choose task lock strength at entry."""
     references = tuple(references)
@@ -39,5 +39,5 @@ def lock_task_configuration(
         lock_rebuilt_product(session, product_code, shared=True)
     lock_process_sets(session, {row.process_set_id for row in references})
     return lock_task_states(
-        session, references, allows_cleanup=allows_cleanup, allows_completed=allows_completed, write_task_ids=write_task_ids,
+        session, references, allows_cleanup=allows_cleanup, write_task_ids=write_task_ids,
     )

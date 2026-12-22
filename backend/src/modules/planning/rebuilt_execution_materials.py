@@ -4,13 +4,15 @@ from domain.material_posting import MaterialLine, SourceTake
 
 
 def move_sources(sources, targets):
-    lines, outputs = [], []
+    # Several inputs can fund the same credit without losing any consumption edge.
+    totals = {}
     for source, target in zip(sources, targets, strict=True):
-        credit_no = len(lines) + 2
-        lines += [MaterialLine(source.ref, -source.quantity, (SourceTake(source.source, source.quantity, credit_no),)),
-                  MaterialLine(target, source.quantity)]
-        outputs.append((credit_no, target, source.quantity))
-    return tuple(lines), tuple(outputs)
+        totals[target] = totals.get(target, 0) + source.quantity
+    numbers = {target: index for index, target in enumerate(totals, len(sources) + 1)}
+    lines = [MaterialLine(source.ref, -source.quantity, (SourceTake(source.source, source.quantity, numbers[target]),))
+             for source, target in zip(sources, targets, strict=True)]
+    lines.extend(MaterialLine(target, quantity) for target, quantity in totals.items())
+    return tuple(lines), tuple((numbers[target], target, quantity) for target, quantity in totals.items())
 
 
 def convert_components(sources, target, quantity):

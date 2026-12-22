@@ -35,6 +35,7 @@ def _serialize(session, orders):
         })
     return [{
         'no': order.no,
+        'upstream_no': order.upstream_no,
         'customer_code': order.customer_code,
         'order_date': order.order_date,
         'delivery_date': order.delivery_date,
@@ -138,6 +139,8 @@ def update_draft(session, payload):
     order.customer_code = payload.customer_code
     order.order_date = payload.order_date
     order.delivery_date = payload.delivery_date
+    if 'upstream_no' in payload.model_fields_set:
+        order.upstream_no = payload.upstream_no
     order.note = payload.note
     order.revision += 1
     session.execute(delete(CustomerOrderItem).where(CustomerOrderItem.order_no == order.no))

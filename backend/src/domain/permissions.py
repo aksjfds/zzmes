@@ -30,6 +30,7 @@ REQUEST_REJECT = 'material-request:reject'
 REQUEST_TICKET = 'material-request:ticket'
 TRANSFER_CONFIRM = 'transfer:confirm'
 REPAIR_RECEIVE = 'repair:receive'
+REPAIR_ASSIGN = 'repair:assign'
 REPAIR_RETURN = 'repair:return'
 REPORT_VIEW = 'department-report:view'
 REPORT_EXPORT = 'department-report:export'
@@ -41,21 +42,20 @@ QC_REINSPECT = 'qc:reinspect'
 QC_REPAIR_ORIGINAL = 'qc:repair-original'
 QC_GOOD = 'qc:good-issue'
 QC_SCRAP = 'qc:scrap-issue'
-QC_SCRAP_BATCH = 'qc:scrap-batch'
-QC_SCRAP_CONFIRM = 'qc:scrap-confirm'
 QC_HISTORY = 'qc:history'
-QC_WORKER_STATS = 'qc:workers:statistics'
+
+INSPECTION_READ = (QC_HISTORY, QC_RECEIVE, QC_ASSIGN, QC_INSPECT, QC_REINSPECT, QC_GOOD, QC_REPAIR_ORIGINAL)
 
 STAMP_INPUT = 'stamp:input'
+STAMP_OUTPUT = 'stamp:output'
+ROUTE_VIEW = 'process-route:view'
+ROUTE_CREATE = 'process-route:create'
+ROUTE_CONFIGURE = 'process-route:configure'
 GRIND_ASSIGN = 'grinding:assign'
 GRIND_ISSUE = 'grinding:assignment-issue'
-GRIND_STATS = 'grinding:statistics'
-WORKSHOP_CATALOG_VIEW = 'workshop:catalog:view'
 GRIND_WORKER_MANAGE = 'grinding:workers:manage'
 GRIND_PROCESS_MANAGE = 'grinding:processes:manage'
 
-WAREHOUSE_TRANSFER_RECEIVE = 'warehouse:transfer-receive'
-WAREHOUSE_FINISHED_RECEIVE = 'warehouse:finished-receive'
 WAREHOUSE_MANUAL = 'warehouse:manual-stock'
 WAREHOUSE_SALE_CONFIRM = 'warehouse:sales-confirm'
 WAREHOUSE_SALE_CANCEL = 'warehouse:sales-cancel'
@@ -67,6 +67,7 @@ PLAN_UNCONFIRM = 'plan:unconfirm'
 PLAN_COMPLETE = 'plan:complete'
 PLAN_FREEZE = 'plan:freeze'
 PLAN_UNFREEZE = 'plan:unfreeze'
+PLAN_REPORT_VIEW = 'plan:report-view'
 PLAN_REPORT = 'plan:report-export'
 PREPARATION_ADD = 'preparation:add'
 PREPARATION_EDIT = 'preparation:edit'
@@ -76,6 +77,51 @@ PRODUCT_BOM = 'engineering:product:bom'
 PRODUCT_ASSEMBLY_BOM = 'engineering:product:assembly-bom'
 PRODUCT_FLOW_EDIT = 'engineering:product:flow-edit'
 
+GRIND_RESULT = 'grinding:result'
+MAIN_INSPECTION = 'grinding:main-inspection'
+REPAIR_RESULT = 'repair:result'
+STAMP_REINSPECT = 'stamp:reinspect'
+DISPATCH_READ = (GRIND_ASSIGN, GRIND_RESULT, GRIND_ISSUE, MAIN_INSPECTION,
+                 REPAIR_ASSIGN, REPAIR_RESULT, REPAIR_RETURN, STAMP_REINSPECT)
+
+HANDOFF_SEND = 'handoff:send'
+SCRAP_IN = 'handoff:scrap-in'
+QC_IN = 'qc:good-in'
+MOVE_RECEIVE = 'handoff:move-receive'
+STOCK_RECEIVE = 'handoff:stock-receive'
+SCRAP_RECEIVE = 'handoff:scrap-receive'
+PURCHASE_RECEIVE = 'warehouse:purchase-receive'
+ORDINARY_RECEIVE = {
+    'requisition': HANDOFF_RECEIVE, 'operation_transfer': MOVE_RECEIVE,
+    'warehouse_in': STOCK_RECEIVE, 'scrap_in': SCRAP_RECEIVE,
+}
+
+PRODUCT_ROUTE_CREATE = 'engineering:product:route-create'
+PRODUCT_EDITION = 'engineering:product:edition'
+PRODUCT_CODES = 'engineering:product:codes'
+CUSTOMER_ADD = 'customer:add'
+PREPARATION_VIEW = 'preparation:view'
+PREPARATION_CONFIRM = 'preparation:confirm'
+PREPARATION_UNCONFIRM = 'preparation:unconfirm'
+PREPARATION_CANCEL = 'preparation:cancel'
+PREPARATION_COMPLETE = 'preparation:complete'
+PREPARATION_PROGRESS = 'preparation:progress'
+ORDER_PROGRESS = 'order:progress'
+TASK_VIEW = 'plan:tasks'
+ORDER_EDIT = 'order:edit'
+ORDER_PUBLISH = 'order:publish'
+ORDER_CANCEL = 'order:cancel'
+SALES_STOCK = 'sales:stock'
+SALES_RECORDS = 'sales:records'
+SALES_LEDGER = 'sales:ledger'
+DOCUMENT_MATERIAL = 'material:document'
+STOCK_SUMMARY = 'stock:summary'
+WORKER_ADD = 'grinding:workers:add'
+PROCESS_ADD = 'grinding:processes:add'
+WORKER_VIEW = 'grinding:workers:view'
+PROCESS_VIEW = 'grinding:processes:view'
+LEDGER_REVERSE = 'ledger:reverse'
+
 REVOKE_PERMISSIONS = {
     'receipt': 'revoke:receipt', 'issue': 'revoke:issue', 'assignment': 'revoke:grinding-assignment',
     'qc_receipt': 'revoke:qc-receipt', 'inspection': 'revoke:inspection',
@@ -83,6 +129,8 @@ REVOKE_PERMISSIONS = {
 }
 
 REPORT_PERMISSIONS = {
+    'assignments': ('assignment-report:view', 'assignment-report:export'),
+    'quality': ('quality-report:view', 'quality-report:export'),
     'issues': (REPORT_VIEW, REPORT_EXPORT),
     'grinding_workers': ('grinding:report:view', 'grinding:report:export'),
     'qc_workers': ('qc:report:view', 'qc:report:export'),

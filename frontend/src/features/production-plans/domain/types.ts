@@ -9,13 +9,23 @@ export type PlanItemInput = ProductEditionKey & { quantity: number } & (
   | { item_kind: 'finished' }
   | { item_kind: 'part'; part_code: string; first_node_code: string; entry_node_code: string | null; qc_node_code: string | null }
 )
-export type PlanItem = PlanItemInput & { id: number; completed_quantity: number; frozen?: boolean }
+export type PlanItem = PlanItemInput & {
+  id: number
+  product_name: string | null
+  part_name?: string | null
+  first_due_date: string | null
+  last_due_date: string | null
+  completed_quantity: number
+  frozen?: boolean
+}
 
 export type ProductionPlan = {
   kind: PlanKind
   no: string
   order_no?: string
   order_status?: OrderStatus
+  order_date?: string
+  delivery_date?: string
   note: string
   revision: number
   status: PlanStatus
@@ -31,7 +41,7 @@ export type PreparationOptions = {
     first_node_code: string
     operation_node_code: string
     department_code: string
-    entry_points: { entry_node_code: string; qc_node_code: string; operation_node_code: string }[]
+    entry_points: { entry_node_code: string; qc_node_code: string | null; operation_node_code: string }[]
   }[]
   qc_options: string[]
 }

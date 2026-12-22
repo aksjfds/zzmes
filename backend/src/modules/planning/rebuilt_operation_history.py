@@ -4,6 +4,8 @@ from sqlalchemy import func, or_, select
 
 from modules.errors import DomainError
 from modules.organization.planning_catalog import staff_labels_projection
+from modules.planning.rebuilt_manual_stock import manual_stock_bin
+from modules.planning.rebuilt_purchase_facts import purchase_lines
 from modules.planning.persistence_rebuilt_execution import (
     Assignment, Inspection, InspectionResult, OperationTask, ProcessingRecord, QualityAssignment, Repair,
 )
@@ -33,6 +35,15 @@ def _staff_name(session, catalog, code):
 def _operation_context(session, header):
     kind, number = header["record_kind"], header["record_no"]
     info = {}
+    if kind == "manual_stock":
+        location = manual_stock_bin(session, number)
+        return {"warehouse_code": location.code, "warehouse_name": location.name}
+    if kind == "purchase_receipt":
+        lines = purchase_lines().c
+        return dict(session.execute(select(
+            lines.purchase_no, lines.quantity.label("purchased"), lines.received,
+            lines.quantity_delta.label("accepted"), lines.returned, lines.warehouse_code, lines.note,
+        ).where(lines.ledger_no == number)).mappings().one())
     if kind == "material_move":
         move = session.get(MaterialMove, number)
         info.update(source=move.from_department_code, destination=move.to_department_code, request_no=move.request_no)

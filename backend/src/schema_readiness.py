@@ -61,6 +61,8 @@ REQUIRED_GUARDS = (
     ("operation_ledger", "immutable_operation_ledger", "reject_fact_change", False),
     ("operation_ledger_line", "immutable_operation_ledger_line", "reject_fact_change", False),
     ("material_stock_consumption", "immutable_material_stock_consumption", "reject_fact_change", False),
+    ("purchase_order", "immutable_purchase_order", "reject_fact_change", False),
+    ("purchase_receipt", "immutable_purchase_receipt", "reject_fact_change", False),
     ("stock_progress", "immutable_stock_progress", "reject_fact_change", False),
     ("stock_progress_operation", "immutable_stock_progress_operation", "reject_fact_change", False),
     ("stock_progress_process", "immutable_stock_progress_process", "reject_fact_change", False),

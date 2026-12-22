@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from database import engine
 
-app = FastAPI(title="zzerp")
+app = FastAPI(title="ZZMES")
 settings = get_settings()
 logger = logging.getLogger(__name__)
 
@@ -195,7 +195,7 @@ app.include_router(rebuilt.router)
 
 @app.get("/")
 def root():
-    return {"message": "zzerp backend running"}
+    return {"message": "ZZMES backend running"}
 
 
 @app.get("/health", include_in_schema=False)

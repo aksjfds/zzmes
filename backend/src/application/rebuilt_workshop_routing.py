@@ -31,16 +31,17 @@ def execution_configuration(session, task_id):
     actual_qc = {(row.node_code, row.item_code): row.operation_node_code for row in main_qc}
     if actual_qc != expected_qc or len(main_qc) != len(expected_qc):
         raise DomainError("execution_qc_task_missing", "主流程质检任务不完整，不能跳过检验")
-    members = frozenset()
+    members = ()
     if task.process_set_id is not None:
         selected = next((row for row in process_sets(session, task.product_code, task.department_code)
                          if row["id"] == task.process_set_id), None)
         if selected is None or not selected["members"]:
-            raise DomainError("execution_set_missing", "已选工艺集合版本不存在或为空")
-        members = frozenset(row["process_code"] for row in selected["members"])
-        places = process_locations(session, members, active_only=False)
-        if places.keys() != members or any(place.department_code != task.department_code for place in places.values()):
-            raise DomainError("execution_process_missing", "集合内的工艺归属不完整")
+            raise DomainError("execution_set_missing", "已选工艺路线版本不存在或为空")
+        members = tuple(row["process_code"] for row in selected["members"])
+        codes = set(members)
+        places = process_locations(session, codes, active_only=False)
+        if places.keys() != codes or any(place.department_code != task.department_code for place in places.values()):
+            raise DomainError("execution_process_missing", "路线内的工艺归属不完整")
     targets = [InspectionTarget(task.id, "process", code, place.workshop_code)
                for code, place in nodes.items() if place.department_code == "qc" and place.workshop_code]
     for qc in main_qc:

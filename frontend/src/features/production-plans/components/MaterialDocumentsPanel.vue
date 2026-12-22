@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { quantityIssue } from '@/shared/feedback/quantityMessage'
 import { computed, inject, ref, watch } from 'vue'
-import { DetailDialog, FormDialog } from '@/shared/dialog'
+import { DocumentDialog } from '@/shared/dialog'
 import { useAuthStore } from '@/stores/auth'
 import { HANDOFF_LIST_PERMISSIONS } from '@/permission/constants'
 import { useCommand } from '@/api/command'
@@ -55,6 +56,12 @@ if (scanned) {
   }, { immediate: true })
 }
 
+function receiptIssue(index: number, expected: number) {
+  const count = quantities.value[index]
+  return quantityIssue('实收数量', count, 0)
+    || (count != null && count > expected ? `实收数量不能超过应收数 ${expected} 件` : '')
+}
+
 const receiptTotals = computed(() => {
   const row = receiving.value
   if (!row) return
@@ -62,7 +69,8 @@ const receiptTotals = computed(() => {
   let lost = 0
   for (const [index, line] of row.lines.entries()) {
     const count = quantities.value[index]
-    if (count == null || !Number.isSafeInteger(count) || count < 0 || count > line.quantity) return
+    const issue = receiptIssue(index, line.quantity)
+    if (count == null || issue) return { error: `第 ${line.line_no} 行，${issue}` }
     received += count
     lost += line.quantity - count
   }
@@ -70,9 +78,10 @@ const receiptTotals = computed(() => {
 })
 const receiptError = computed(() => {
   const totals = receiptTotals.value
-  if (!totals) return '实收须为整数，范围为 0 至应收数'
+  if (!totals) return ''
+  if (totals.error) return totals.error
   if (!totals.received) return '整单至少实收 1 件'
-  if (totals.lost && !note.value.trim()) return '少收须填备注'
+  if (totals.lost && !note.value.trim()) return '请在备注中填写少收原因'
   return ''
 })
 
@@ -103,33 +112,76 @@ function cancelDocument() {
 
 </script>
 <template>
-  <FormDialog v-if="sending" title="确认发出" size="md" cancel-text="返回"
+  <DocumentDialog v-if="sending" :title="'确认发出 · ' + kindLabels[sending.document_type] + '单'" cancel-text="返回"
     :submit="sendDocument" submit-text="发出"
     :success-message="kindLabels[sending.document_type] + '单已发出 · ' + sending.no"
     @success="refresh" @closed="sending = undefined">
-    <MaterialDocumentSheet mode="send" :document="sending" />
-  </FormDialog>
-  <FormDialog v-if="receiving" title="确认接收" size="md" cancel-text="返回"
+    <ElAlert v-if="sending.lines.some(line => line.frozen)" type="warning" :closable="false" title="计划明细已冻结，本单可继续办理" />
+    <MaterialDocumentSheet :document="sending" />
+  </DocumentDialog>
+  <DocumentDialog v-if="receiving" :title="'确认接收 · ' + kindLabels[receiving.document_type] + '单'" cancel-text="返回"
     :submit="receiveDocument" :disabled="!!receiptError" submit-text="确认接收"
     :success-message="kindLabels[receiving.document_type] + '单已接收 · ' + receiving.no"
     @success="refresh" @closed="receiving = undefined">
-    <MaterialDocumentSheet mode="receive" :document="receiving" v-model:quantities="quantities" v-model:note="note" />
-    <ElAlert v-if="receiptTotals?.lost" type="warning" :closable="false" show-icon
-      :title="'确认后，差额 ' + receiptTotals.lost + ' 件将记为遗失，请填写备注。'" />
-    <ElText v-if="receiptError" type="danger" role="alert">{{ receiptError }}</ElText>
-    <template #leading>
-      <strong v-if="receiptTotals">实收 {{ receiptTotals.received }} 件 · 遗失 {{ receiptTotals.lost }} 件</strong>
+    <ElAlert v-if="receiving.lines.some(line => line.frozen)" type="warning" :closable="false" title="计划明细已冻结，本单可继续办理" />
+    <MaterialDocumentSheet :document="receiving" class="receipt-sheet">
+      <template #received="{ line, index }">
+        <!-- 由接收表单校验原值，避免输入框自动截断或取整后直接提交。 -->
+        <ElInputNumber v-model="quantities[index]" class="receipt-quantity" :controls="false"
+          :aria-label="line.item_code + ' 实收数量'" :aria-invalid="!!receiptIssue(index, line.quantity)" />
+      </template>
+      <template #lost="{ line, index }">
+        <template v-if="receiptIssue(index, line.quantity)">—</template>
+        <ElText v-else-if="quantities[index] !== line.quantity" type="warning">{{ line.quantity - quantities[index]! }}</ElText>
+        <template v-else>0</template>
+      </template>
+      <template #note>
+        <ElForm class="receipt-note" @submit.prevent>
+          <ElFormItem label="接收备注" :required="!!receiptTotals?.lost">
+            <ElInput v-model="note" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" maxlength="1000" show-word-limit
+              :placeholder="receiptTotals?.lost ? '请填写少收原因' : '选填'" />
+          </ElFormItem>
+        </ElForm>
+      </template>
+    </MaterialDocumentSheet>
+    <template v-if="receiptError || receiptTotals?.lost" #operation>
+      <ElAlert v-if="receiptTotals?.lost" type="warning" :closable="false" show-icon
+        :title="'确认后，差额 ' + receiptTotals.lost + ' 件将记为遗失'" />
+      <ElText v-if="receiptError" type="danger" role="alert">{{ receiptError }}</ElText>
     </template>
-  </FormDialog>
-  <FormDialog v-if="cancelling" title="取消单据" size="md"
+    <template #leading>
+      <strong v-if="receiptTotals && !receiptTotals.error">实收 {{ receiptTotals.received }} 件 · 遗失 {{ receiptTotals.lost }} 件</strong>
+    </template>
+  </DocumentDialog>
+  <DocumentDialog v-if="cancelling" :title="'取消单据 · ' + kindLabels[cancelling.document_type] + '单'"
     :submit="cancelDocument" :disabled="!reason.trim()" submit-text="确认取消" cancel-text="返回"
     success-message="单据已取消，物料已恢复" @success="refresh" @closed="cancelling = undefined; reason = ''">
-    <MaterialDocumentSheet mode="cancel" :document="cancelling" v-model:note="reason" />
-  </FormDialog>
-  <DetailDialog v-if="viewing" :title="kindLabels[viewing.document_type] + '单'" size="md" @closed="viewing = undefined">
-    <ProductionDocumentPrintDialog :kind="viewing.document_type === 'inspection' ? 'inspection' : 'material_move'"
-      :number="viewing.no" />
-  </DetailDialog>
+    <ElAlert v-if="cancelling.lines.some(line => line.frozen)" type="warning" :closable="false" title="计划明细已冻结，本单可继续办理" />
+    <MaterialDocumentSheet :document="cancelling" />
+    <template #operation>
+      <ElForm label-position="top" @submit.prevent>
+        <ElFormItem label="取消原因" required>
+          <ElInput v-model="reason" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="请输入取消原因" />
+        </ElFormItem>
+      </ElForm>
+    </template>
+  </DocumentDialog>
+  <ProductionDocumentPrintDialog v-if="viewing" :title="kindLabels[viewing.document_type] + '单'" @closed="viewing = undefined"
+    :kind="viewing.document_type === 'inspection' ? 'inspection' : 'material_move'" :number="viewing.no" />
   <MaterialDocumentCards v-if="canRead" ref="cards" :include-qc="includeQc" :include-sales="includeSales" :kinds="kinds"
     @view="viewing = $event" @send="sending = $event" @receive="openReceipt" @cancel="cancelling = $event" />
 </template>
+
+<style scoped>
+.receipt-quantity { width: clamp(76px, 13cqw, 112px); }
+.receipt-quantity[aria-invalid="true"] :deep(.el-input__wrapper) { box-shadow: 0 0 0 1px var(--erp-danger) inset; }
+.receipt-sheet :deep(.el-input-number.is-without-controls .el-input__wrapper) { padding-inline: 5px; }
+@container (max-width: 700px) {
+  .receipt-sheet :deep(article) { padding-inline: 2cqw; font-size: 12px; }
+  .receipt-sheet :deep(th), .receipt-sheet :deep(header) { font-size: 12px; }
+  .receipt-sheet :deep(h1) { font-size: max(16px, 3.1cqw); }
+  .receipt-sheet :deep(.qr) { min-width: 48px; min-height: 48px; }
+}
+.receipt-note { padding: 12px 0; }
+.receipt-note :deep(.el-form-item) { margin-bottom: 0; }
+</style>

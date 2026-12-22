@@ -1,3 +1,4 @@
+import { quantityIssue } from '@/shared/feedback/quantityMessage'
 import { computed, reactive, ref, shallowRef } from 'vue'
 import type { AssemblyBomItem, CreateProductPayload, ProcessFlow, ProductEditionDetail } from '../domain/types'
 import { PROCESS_FLOW_SCHEMA_VERSION } from '@/shared/process-flow/types'
@@ -42,18 +43,22 @@ export function useProductEditorForm() {
     const codes = new Set<string>()
     return form.bom_items.map(({ part_code, part_name, usage_quantity, remark }, index) => {
       const code = part_code.trim()
-      if (!code || !part_name.trim() || !Number.isSafeInteger(usage_quantity) || usage_quantity < 1) {
-        throw new Error(`请检查第 ${index + 1} 行的配件厂编、名称和用量`)
-      }
-      if (codes.has(code)) throw new Error(`配件厂编重复：${code}`)
+      const row = `配件第 ${index + 1} 行`
+      if (!code) throw new Error(`${row}，请填写厂编`)
+      if (!part_name.trim()) throw new Error(`${row}，请填写名称`)
+      const issue = quantityIssue('用量', usage_quantity)
+      if (issue) throw new Error(`${row}，${issue}`)
+      if (codes.has(code)) throw new Error(`${row}，厂编 ${code} 重复`)
       codes.add(code)
       return { part_code: code, part_name: part_name.trim(), usage_quantity, remark: remark?.trim() || null }
     })
   }
 
   function validatedMappings() {
-    return form.customer_codes.map(({ customer_code, customer_product_code }) => {
-      if (!customer_code || !customer_product_code.trim()) throw new Error('请补全客户和客编，或删除空行')
+    return form.customer_codes.map(({ customer_code, customer_product_code }, index) => {
+      const row = `客编第 ${index + 1} 行`
+      if (!customer_code) throw new Error(`${row}，请选择客户或删除空行`)
+      if (!customer_product_code.trim()) throw new Error(`${row}，请填写客编`)
       return { customer_code, customer_product_code: customer_product_code.trim() }
     })
   }
@@ -61,9 +66,10 @@ export function useProductEditorForm() {
   function save() {
     const current = product.value
     if (!current) {
-      if (!form.product_code.trim() || !form.product_name.trim() || !form.version.trim() || !/^\d{2,}$/.test(form.edition)) {
-        throw new Error('请填写厂编、品名、版本和版号（至少两位数字）')
-      }
+      if (!form.product_code.trim()) throw new Error('请填写厂编')
+      if (!form.product_name.trim()) throw new Error('请填写品名')
+      if (!form.version.trim()) throw new Error('请填写版本')
+      if (!/^\d{2,}$/.test(form.edition)) throw new Error('版号须为至少两位数字')
       return createProduct({ ...form, customer_codes: validatedMappings(), bom_items: validatedBom() })
     }
     switch (section.value) {
@@ -79,7 +85,7 @@ export function useProductEditorForm() {
           const original = current.assembly_bom_items[index]!
           const assembly_name = item.assembly_name.trim()
           const code = item.assembly_code.trim()
-          if (!assembly_name || !code) throw new Error('请填写装配体厂编和名称')
+          if (!assembly_name || !code) throw new Error(!code ? '请填写装配体厂编' : '请填写装配体名称')
           if (original.assembly_code === code && original.assembly_name === assembly_name) return []
           return [{
             assembly_code: original.assembly_code,

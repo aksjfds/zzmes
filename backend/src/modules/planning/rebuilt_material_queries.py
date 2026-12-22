@@ -51,13 +51,17 @@ def require_material_reader(actor, *permissions):
 
 
 def list_bins(session, actor):
-    require_material_reader(actor, p.STOCK_VIEW, p.REQUEST_VIEW, p.QC_GOOD, p.QC_SCRAP, p.HANDOFF_CREATE, "sales:view")
+    require_material_reader(actor, p.STOCK_VIEW, p.REQUEST_CREATE, p.WAREHOUSE_MANUAL,
+                            p.QC_IN, p.QC_SCRAP, p.SCRAP_IN, p.SALES_STOCK)
+    bins = select(WarehouseBin).order_by(WarehouseBin.code)
+    if actor.department_code == "warehouse":
+        bins = bins.where(WarehouseBin.department_code == actor.department_code)
     return {"data": [{"code": row.code, "name": row.name, "department_code": row.department_code}
-                     for row in session.scalars(select(WarehouseBin).order_by(WarehouseBin.code))]}
+                     for row in session.scalars(bins)]}
 
 
-def _stock_row(balance, stock, department, progress, warehouse_name, item_name):
-    return {"warehouse_name": warehouse_name, "item_name": item_name,
+def _stock_row(balance, stock, department, progress, warehouse_name, item_name, product_name):
+    return {"warehouse_name": warehouse_name, "product_name": product_name, "item_name": item_name,
             "stock_in_warehouse_id": balance.id, "stock_id": stock.id, "warehouse_code": balance.warehouse_code,
             "department_code": department, "product_code": stock.product_code, "version": stock.version,
             "edition": stock.edition, "item_code": stock.item_code, "progress_id": balance.progress_id,
@@ -71,9 +75,15 @@ def _stock_row(balance, stock, department, progress, warehouse_name, item_name):
 
 def list_warehouse_stock(session, actor, *, page_number=None, after_id, limit, warehouse_code=None, task=None, eligible=None,
                          finished=False, sale_product=None):
-    require_material_reader(actor, p.STOCK_VIEW, p.REQUEST_VIEW, "sales:view", "sales:add")
+    if task is not None:
+        require_task_access(session, actor, task, p.REQUEST_CREATE)
+    elif actor.actor_role == "business":
+        require_material_reader(actor, "sales:add" if sale_product is not None else p.SALES_STOCK)
+    else:
+        require_material_reader(actor, p.STOCK_VIEW)
     labels = material_labels_projection()
-    query = select(StockInWarehouse, Stock, WarehouseBin.department_code, WarehouseBin.name, labels.c.item_name).join(
+    query = select(StockInWarehouse, Stock, WarehouseBin.department_code, WarehouseBin.name,
+                   labels.c.item_name, labels.c.product_name).join(
         Stock, Stock.id == StockInWarehouse.stock_id,
     ).join(labels, and_(
         labels.c.product_code == Stock.product_code, labels.c.version == Stock.version,
@@ -82,7 +92,6 @@ def list_warehouse_stock(session, actor, *, page_number=None, after_id, limit, w
         StockInWarehouse.quantity > 0,
     )
     if task is not None:
-        require_task_access(session, actor, task, p.REQUEST_VIEW)
         query = query.where(Stock.product_code == task.product_code, Stock.version == task.version,
                             Stock.edition == task.edition, StockInWarehouse.quality_status == "passed")
     elif actor.actor_role == "production":
@@ -103,25 +112,30 @@ def list_warehouse_stock(session, actor, *, page_number=None, after_id, limit, w
     rows = list(session.execute(query.where(StockInWarehouse.id > after_id).order_by(StockInWarehouse.id).limit(limit + 1)))
     page = rows[:limit]
     progress = read_stock_progress(session, [row[0].progress_id for row in page])
-    data = [_stock_row(balance, stock, department, progress[balance.progress_id], warehouse_name, item_name)
-            for balance, stock, department, warehouse_name, item_name in page
+    data = [_stock_row(balance, stock, department, progress[balance.progress_id], warehouse_name, item_name, product_name)
+            for balance, stock, department, warehouse_name, item_name, product_name in page
             if task is None or eligible(stock, progress[balance.progress_id], task)]
     return {"data": data, "total": total, "next_after_id": page[-1][0].id if len(rows) > limit else None}
 
 
-def warehouse_source_options(session, actor, balance_id, *, after_id, limit, task=None, eligible=None):
+def warehouse_source_options(session, actor, balance_id, *, after_id, limit, task=None, eligible=None, summary_only=False):
+    if task is not None:
+        require_task_access(session, actor, task, p.REQUEST_CREATE)
+    else:
+        require_material_reader(actor, p.SALES_STOCK if actor.actor_role == "business" else p.STOCK_VIEW)
     balance, stock = warehouse_stocks(session, [balance_id])[balance_id]
     if task is not None:
-        require_task_access(session, actor, task, p.REQUEST_VIEW)
         if balance.quality_status != "passed":
             raise DomainError("request_source_not_passed", "领料只能选择合格物料来源")
         eligible(stock, read_stock_progress(session, [balance.progress_id])[balance.progress_id], task)
     elif actor.actor_role == "business":
-        require_material_reader(actor, "sales:view", "sales:add")
         if balance.warehouse_code not in FINISHED_WAREHOUSES or balance.quality_status != "passed":
             raise DomainError("sales_stock_denied", "仅能查看合格成品来源", status_code=403)
     else:
         require_warehouse_access(session, actor, balance.warehouse_code, p.STOCK_VIEW)
+    available = balance.quantity - balance.reserved_quantity
+    if summary_only:
+        return {"available_quantity": available, "data": [], "next_after_id": None}
     rows = read_source_availability(session, [BalanceRef("warehouse", balance_id)], after_id=after_id, limit=limit)
     line = OperationLedgerLine
     receipts = select(line.id, OperationLedger.operated_at).join_from(
@@ -132,7 +146,7 @@ def warehouse_source_options(session, actor, balance_id, *, after_id, limit, tas
             MaterialMove.no.label("inbound_no"), line.quantity_delta.label("inbound_quantity"),
         )
     details = {entry.id: entry for entry in session.execute(receipts).mappings()}
-    return {"data": [{"source_ledger_line_id": row.source_ledger_line_id, "quantity": row.remaining_quantity,
+    return {"available_quantity": available, "data": [{"source_ledger_line_id": row.source_ledger_line_id, "quantity": row.remaining_quantity,
                       "received_at": details[row.source_ledger_line_id]["operated_at"],
                       "inbound_no": details[row.source_ledger_line_id].get("inbound_no"),
                       "inbound_quantity": details[row.source_ledger_line_id].get("inbound_quantity"),
@@ -159,11 +173,11 @@ def list_request_tasks(session, actor, *, after_id, limit, keyword):
         ).label("occurrence"),
     ).join(labels, and_(
         labels.c.product_code == task.product_code, labels.c.version == task.version, labels.c.item_code == task.item_code,
-    )).where(_task_scope(session, actor), task.department_code.notin_(("qc", "warehouse"))).subquery()
+    )).where(_task_scope(session, actor), task.department_code.notin_(("qc", "warehouse", "purchase"))).subquery()
     c = candidates.c
     query = select(c.id, c.plan_no, c.product_code, c.version, c.edition, c.item_code, c.item_name,
-                   c.operation_node_code, c.due_date, c.occurrence).where(
-        c.status == "published", c.frozen.is_(False), c.id > after_id,
+                   c.operation_node_code, c.due_date, c.occurrence, c.frozen).where(
+        c.status == "published", c.id > after_id,
     )
     if term := keyword.strip():
         query = query.where(or_(*(col.icontains(term, autoescape=True) for col in (
@@ -191,9 +205,9 @@ def _request_rows(session, actor, heads):
     numbers = [row.no for row in heads]
     if not numbers:
         return []
-    bins = dict(session.execute(select(WarehouseBin.code, WarehouseBin.name).where(
+    bins = {row.code: row for row in session.scalars(select(WarehouseBin).where(
         WarehouseBin.code.in_({row.warehouse_code for row in heads}),
-    )).all())
+    ))}
     tasks = task_plan_statement(OperationTask.id, OperationTask.operation_node_code, OperationTask.department_code).where(
         OperationTask.id.in_({row.target_task_id for row in heads}),
     )
@@ -221,8 +235,10 @@ def _request_rows(session, actor, heads):
     )
     tickets = {move.request_no: move for move in session.execute(moves)}
     return [{"no": row.no, "warehouse_code": row.warehouse_code, "target_task_id": row.target_task_id,
-             "department_code": targets[row.target_task_id].department_code, "warehouse_name": bins[row.warehouse_code],
-             "plan_no": targets[row.target_task_id].plan_no,
+             "department_code": targets[row.target_task_id].department_code, "warehouse_name": bins[row.warehouse_code].name,
+             "can_issue": (row.no not in tickets and p.REQUEST_TICKET in actor.permissions
+                           and bins[row.warehouse_code].department_code == actor.department_code),
+             "plan_no": targets[row.target_task_id].plan_no, "frozen": targets[row.target_task_id].frozen,
              "operation_node_code": targets[row.target_task_id].operation_node_code,
              "created_at": row.created_at, "items": items[row.no],
              "move_no": tickets[row.no].no if row.no in tickets else None,
@@ -230,7 +246,7 @@ def _request_rows(session, actor, heads):
 
 
 def read_request(session, actor, number):
-    require_material_reader(actor, p.REQUEST_VIEW, p.REQUEST_TICKET)
+    require_material_reader(actor, p.REQUEST_VIEW)
     row = session.scalar(select(MaterialRequest).where(MaterialRequest.no == number, request_scope(session, actor)))
     if row is None:
         raise DomainError("material_request_missing", "领料申请不存在或无权查看", status_code=404)
@@ -238,13 +254,19 @@ def read_request(session, actor, number):
 
 
 def list_requests(session, actor, *, page_number=None, before_no, limit, pending_only=False):
-    require_material_reader(actor, p.REQUEST_VIEW, p.REQUEST_TICKET)
-    if actor.actor_role == "production" and actor.department_code == "warehouse":
+    if pending_only:
+        require_material_reader(actor, p.REQUEST_VIEW, p.REQUEST_TICKET)
+    else:
+        require_material_reader(actor, p.REQUEST_VIEW)
+    ticket_only = p.REQUEST_VIEW not in actor.permissions
+    if ticket_only or (actor.actor_role == "production" and actor.department_code == "warehouse"):
         query = select(MaterialRequest).join(
             WarehouseBin, WarehouseBin.code == MaterialRequest.warehouse_code,
         ).join(OperationTask, OperationTask.id == MaterialRequest.target_task_id).where(
-            WarehouseBin.department_code == actor.department_code, OperationTask.department_code != actor.department_code,
+            WarehouseBin.department_code == actor.department_code,
         )
+        if actor.department_code == "warehouse":
+            query = query.where(OperationTask.department_code != actor.department_code)
     else:
         query = select(MaterialRequest).where(request_scope(session, actor))
     if pending_only:

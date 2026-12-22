@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SearchFilters from '@/shared/layout/SearchFilters.vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { getApiErrorDetail } from '@/api/request'
 import { queryReportPlanChoices, type ReportPlan, type ProductionScope } from '../api/reports'
@@ -53,18 +54,18 @@ async function search(more: boolean) {
 }
 </script>
 <template>
-  <div class="selection">
+  <SearchFilters aria-label="计划筛选">
     <span>计划筛选</span>
-    <ElRadioGroup v-if="!scope" v-model="kind">
-      <ElRadioButton value="production">生产</ElRadioButton>
-      <ElRadioButton value="stocking">备料</ElRadioButton>
-    </ElRadioGroup>
+    <ElSelect v-if="!scope" v-model="kind" aria-label="计划类型">
+      <ElOption value="production" label="生产" />
+      <ElOption value="stocking" label="备料" />
+    </ElSelect>
     <ElInput v-model.trim="keyword" maxlength="200" :placeholder="scope ? '搜索计划号' : '完整计划号'" clearable
       @keyup.enter="scope ? search(false) : add({ kind, plan_no: keyword })" />
     <ElButton v-if="scope" :loading="loading" @click="search(false)">查找计划</ElButton>
     <ElButton v-else :disabled="!keyword" @click="add({ kind, plan_no: keyword })">加入筛选</ElButton>
     <ElText v-if="error" type="warning">{{ error }}</ElText>
-  </div>
+  </SearchFilters>
   <div v-if="choices.length" class="selection choices">
     <ElButton v-for="item in choices" :key="planKey(item)" link @click="add(item)">＋ {{ label(item) }}</ElButton>
     <ElButton v-if="cursor" :loading="loading" link type="primary" @click="search(true)">更多计划</ElButton>
@@ -80,5 +81,4 @@ async function search(more: boolean) {
 <style scoped>
 .selection { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .choices { max-height: 170px; overflow: auto; }
-.el-input { width: min(100%, 248px); }
 </style>

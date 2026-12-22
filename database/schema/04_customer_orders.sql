@@ -3,6 +3,7 @@
 CREATE TABLE customer_order (
     no TEXT NOT NULL,
     customer_code TEXT NOT NULL,
+    upstream_no TEXT,
     order_date DATE NOT NULL,
     delivery_date DATE NOT NULL,
     note TEXT NOT NULL DEFAULT '',

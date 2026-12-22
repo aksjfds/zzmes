@@ -1,4 +1,4 @@
-export const dialogWidths = { xs: 420, sm: 520, md: 720, lg: 960, xl: 1200 } as const
+export const dialogWidths = { xs: 420, sm: 520, md: 720, complex: 760, lg: 960, xl: 1200 } as const
 
 export interface DialogProps {
   modelValue?: boolean

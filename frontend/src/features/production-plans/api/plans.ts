@@ -4,6 +4,7 @@ import type { ProductEditionKey } from '@/features/process-designer'
 import type { PlanAction, PlanKind, PlanStatus, PreparationOptions, ProductionPlan, PlanItemInput } from '../domain/types'
 
 export type OrderPlanLink = ProductEditionKey & {
+  frozen: boolean
   order_no: string
   order_item_id: number
   plan_no: string

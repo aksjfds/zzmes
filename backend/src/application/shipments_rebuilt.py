@@ -75,10 +75,6 @@ def _read_shipments(perform):
     return _read(with_names)
 
 
-def read_shipment(number, *, actor):
-    return _read_shipments(lambda session: api.get_sales_shipment(session, actor, number))
-
-
 def list_shipments(actor, **filters):
     return _read_shipments(lambda session: api.list_sales_shipments(session, actor, **filters))
 
@@ -95,6 +91,8 @@ def finished_stock_options(actor, *, order_no=None, order_item_id=None, **filter
             if not product:
                 raise DomainError("sales_mapping_missing", "该客编未关联工程产品")
             sale_product = (*product, published_editions(*product))
+        elif actor.actor_role == "business":
+            api.require_sales_access(actor, "sales:stock")
         return api.list_warehouse_stock(session, actor, finished=True, sale_product=sale_product, **filters)
     return _read(read)
 

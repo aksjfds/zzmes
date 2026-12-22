@@ -3,14 +3,25 @@ import { showActionError } from '@/shared/feedback/actionMessage'
 import { ElMessage } from 'element-plus'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { getApiErrorDetail } from '@/api/request'
+import { factoryCodeFields, hasProductEdition } from '@/shared/format/factoryCode'
 import DataTableCard from '@/shared/layout/DataTableCard.vue'
 import ResizableTable from '@/shared/table/ResizableTable.vue'
+import ProductionProgressTable from './ProductionProgressTable.vue'
 import { exportReport, queryReport, type ReportPage, type ReportRequest } from '../api/reports'
 
 const props = defineProps<{ request: ReportRequest; title: string; canPreview: boolean; canExport: boolean }>()
 const result = shallowRef<ReportPage>()
-const visibleColumns = computed(() => result.value?.columns.filter(column =>
-  !column.key.endsWith('_id') && !column.key.endsWith('node_code')))
+const previewTable = computed(() => {
+  const { columns = [], data = [] } = result.value ?? {}
+  const keys = new Set(columns.map(column => column.key))
+  const combined = ['product_code', 'version', 'edition'].every(key => keys.has(key))
+    && data.every(hasProductEdition)
+  return {
+    columns: columns.filter(({ key }) => !key.endsWith('_id') && !key.endsWith('node_code')
+      && !(combined && (key === 'version' || key === 'edition'))),
+    rows: combined ? data.map(factoryCodeFields) : data,
+  }
+})
 const loading = ref(false)
 const exporting = ref(false)
 const error = ref('')
@@ -78,7 +89,7 @@ async function save() {
       window.setTimeout(() => URL.revokeObjectURL(url), 1000)
     }
   } catch (cause) {
-    if (!controller.signal.aborted) error.value = showActionError(cause, cause instanceof Error ? cause.message : '报表导出失败')
+    if (!controller.signal.aborted) error.value = showActionError(cause, '报表导出失败')
   } finally {
     if (download === controller) exporting.value = false
   }
@@ -94,9 +105,12 @@ async function save() {
     <slot />
     <ElAlert v-if="error" :title="error" type="error" :closable="false" />
     <template v-if="result && canPreview">
-      <ResizableTable :key="request.filters.report_type" :width-key="'reports.' + request.filters.report_type"
-        :data="result.data" v-loading="loading" empty-text="无匹配记录" max-height="560">
-        <ElTableColumn v-for="column in visibleColumns" :key="column.key" :prop="column.key" :label="column.label"
+      <ProductionProgressTable v-if="request.department === undefined"
+        :key="request.filters.report_type" :type="request.filters.report_type" :data="result.data" v-loading="loading" />
+      <ResizableTable v-else :key="request.filters.report_type" :width-key="'reports.' + request.filters.report_type"
+        :data="previewTable.rows" v-loading="loading" empty-text="无匹配记录" max-height="560">
+        <ElTableColumn v-for="column in previewTable.columns" :key="column.key" :prop="column.key" :label="column.label"
+          :class-name="column.numeric ? 'data-metric' : ['plan_no', 'product_code', 'item_code'].includes(column.key) ? 'data-reference' : ''"
           :align="column.numeric ? 'right' : 'left'" :min-width="column.numeric ? 126 : 160" show-overflow-tooltip />
       </ResizableTable>
       <ElPagination :current-page="current" :page-count="cursors.length" layout="prev, next"

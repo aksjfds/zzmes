@@ -107,11 +107,13 @@ def _eligible_sets(session, context, scope, *, lock=False):
     return key, candidates
 
 
-def process_set_options(task_id, *, scope):
+def process_set_options(task_id, *, scope, selected_only):
     with SessionLocal() as session:
         session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         context = api.read_schedule_context(session, task_id, scope=scope)
         key, candidates = _eligible_sets(session, context, scope)
+        if selected_only:
+            candidates = [row for row in candidates if row["id"] == context.task.process_set_id]
         department = context.task.department_code
         required = key is not None and requires_process_set(session, context.task.operation_node_code, department)
         task_scope = None
@@ -133,7 +135,7 @@ def select_process_set(task_id, payload, *, request_id, actor):
     selected_id = payload.process_set_id
 
     def perform(session, journal):
-        p.require_grant(actor.permissions, p.GRIND_ASSIGN)
+        p.require_grant(actor.permissions, p.ROUTE_CONFIGURE)
         original = api.read_schedule_context(session, task_id, scope=actor.scope)
         lock_rebuilt_product(session, original.product_code, shared=True)
         _, candidates = _eligible_sets(session, original, actor.scope, lock=True)
@@ -142,7 +144,7 @@ def select_process_set(task_id, payload, *, request_id, actor):
         def validate(context):
             if selected_id not in eligible:
                 raise DomainError(
-                    "process_set_not_eligible", "该工艺集合不适用于当前工序或车间", status_code=409,
+                    "process_set_not_eligible", "该工艺路线不适用于当前工序或车间", status_code=409,
                     path="process_set_id",
                 )
 

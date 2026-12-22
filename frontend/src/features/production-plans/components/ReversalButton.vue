@@ -2,8 +2,9 @@
 import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useCommand } from '@/api/command'
-import { getApiErrorDetail, service } from '@/api/request'
-import { FormDialog, useDialogRequest } from '@/shared/dialog'
+import { service } from '@/api/request'
+import { showActionError } from '@/shared/feedback/actionMessage'
+import { OperationDialog, useDialogRequest } from '@/shared/dialog'
 import { actionLabel, type LedgerRow } from '../api/operations'
 
 type Preview = {
@@ -14,7 +15,15 @@ type Preview = {
   process_name: string | null
 }
 const effects: Record<string, string> = {
-  stamp_input: '扣回本次投料，恢复可投料额度。',
+  manual_stock: '扣回本次登记入库的库存。',
+  material_move_requisition_create: '撤回领料单，释放预占库存。',
+  material_move_internal_create: '撤回移料单，释放预占物料。',
+  material_move_inbound_create: '撤回入库单，释放预占物料。',
+  qc_direct_transfer_create: '撤回回料单，释放预占物料。',
+  purchase_receipt: '扣回本次实收库存，恢复采购待收数量和工序进度。',
+  stamp_input: '扣回本次投料，恢复计划可用数量。',
+  stamp_output: '撤回送检单及本次出料，恢复计划可用数量。',
+  stamp_reinspect: '撤回复检送检单，恢复返修料。',
   assignment_create: '解除本次派工，恢复原物料和加工进度。',
   repair_create: '取消返修派工，恢复待返修状态。',
   execution_complete: '撤回加工结算，恢复原派工物料。',
@@ -35,30 +44,24 @@ const submit = useCommand()
 const start = useDialogRequest()
 const path = '/operations/reversal'
 const preview = ref<Preview>()
-const error = ref('')
 const visible = ref(false)
 const reason = ref('')
 const opening = ref(false)
-let pending: Promise<void> | undefined
 
 watch(() => props.operation, () => {
   preview.value = undefined
-  error.value = ''
-  pending = undefined
 })
 
-function check() {
-  if (preview.value || pending) return pending
+async function check() {
+  preview.value = undefined
   const row = props.operation
   const signal = start()
-  error.value = ''
-  pending = service.get<Preview>(path, { params: { ledger_no: row.no }, signal })
-    .then(({ data }) => { if (!signal.aborted && row === props.operation) preview.value = data })
-    .catch(cause => {
-      if (!signal.aborted && row === props.operation) error.value = getApiErrorDetail(cause)?.message || '检查失败，请重试'
-    })
-    .finally(() => { if (row === props.operation) pending = undefined })
-  return pending
+  try {
+    const { data } = await service.get<Preview>(path, { params: { ledger_no: row.no }, signal })
+    if (!signal.aborted && row === props.operation) preview.value = data
+  } catch (cause) {
+    if (!signal.aborted && row === props.operation) showActionError(cause, '无法核对撤回条件，请重试')
+  }
 }
 
 async function open() {
@@ -66,8 +69,8 @@ async function open() {
   opening.value = true
   await check()
   opening.value = false
-  if (preview.value?.blocked_reason || error.value) {
-    ElMessage.warning(preview.value?.blocked_reason || error.value)
+  if (preview.value?.blocked_reason) {
+    ElMessage.warning(preview.value.blocked_reason)
     return
   }
   if (!preview.value) return
@@ -81,23 +84,23 @@ function reverse() {
 </script>
 
 <template>
-  <ElButton v-if="!preview?.blocked_reason" link type="danger" :loading="opening" @click="open">撤回</ElButton>
-  <FormDialog v-if="visible" :title="'撤回' + actionLabel(operation)" size="sm"
+  <ElButton link type="danger" :loading="opening" @click="open">撤回</ElButton>
+  <OperationDialog section="撤回信息"
+    :summary="{
+      业务单号: operation.record_no, 流水号: operation.no,
+      ...(preview?.item_name && { 物料: preview.item_name }),
+      ...(preview?.quantity && { 数量: preview.quantity + ' 件' }),
+      ...(preview?.worker_name && { 加工工人: preview.worker_name }),
+      ...(preview?.process_name && { 加工工艺: preview.process_name }),
+    }"
+    v-if="visible" :title="'撤回' + actionLabel(operation)"
     :submit="reverse" :disabled="!reason.trim()" submit-text="确认撤回" success-message="操作已撤回"
     @success="emit('reversed')" @closed="visible = false">
-    <ElDescriptions :column="1">
-      <ElDescriptionsItem label="业务单号">{{ operation.record_no }}</ElDescriptionsItem>
-      <ElDescriptionsItem label="流水号">{{ operation.no }}</ElDescriptionsItem>
-      <ElDescriptionsItem v-if="preview?.item_name" label="物料">{{ preview.item_name }}</ElDescriptionsItem>
-      <ElDescriptionsItem v-if="preview?.quantity" label="数量">{{ preview.quantity }} 件</ElDescriptionsItem>
-      <ElDescriptionsItem v-if="preview?.worker_name" label="加工工人">{{ preview.worker_name }}</ElDescriptionsItem>
-      <ElDescriptionsItem v-if="preview?.process_name" label="加工工艺">{{ preview.process_name }}</ElDescriptionsItem>
-    </ElDescriptions>
-    <ElAlert type="warning" :closable="false" :title="effects[operation.action_kind] || '撤回单据并恢复原物料。'" />
+    <ElAlert type="warning" :closable="false" :title="effects[operation.action_kind] || '确认后将撤回本次操作。'" />
     <ElForm label-position="top" @submit.prevent>
       <ElFormItem label="撤回原因" required>
         <ElInput v-model="reason" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="填写撤回原因" />
       </ElFormItem>
     </ElForm>
-  </FormDialog>
+  </OperationDialog>
 </template>

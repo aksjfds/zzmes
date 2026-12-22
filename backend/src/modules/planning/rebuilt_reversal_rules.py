@@ -10,12 +10,13 @@ from modules.planning.persistence_rebuilt_execution import (
     Assignment, Inspection, InspectionResult, OperationTask, ProcessingRecord, QualityAssignment, Repair,
 )
 from modules.planning.persistence_rebuilt_inventory import (
-    MaterialMove, MaterialMoveLine, MaterialRequest, SalesShipment,
+    MaterialMove, MaterialMoveLine, MaterialRequest, PurchaseReceipt, SalesShipment,
 )
-from modules.planning.rebuilt_execution_facts import discover_execution, execution_rows, found
+from modules.planning.rebuilt_execution_facts import discover_execution, execution_rows, found, quality_result_permission
 from modules.planning.rebuilt_inbound import require_source_handoff_access
+from modules.planning.rebuilt_manual_stock import manual_stock_bin
 from modules.planning.rebuilt_ledger_feed import record_tasks
-from modules.planning.rebuilt_material_facts import move_lines, require_warehouse_access, warehouse_stocks
+from modules.planning.rebuilt_material_facts import handoff_source_results, move_lines, require_warehouse_access, warehouse_stocks
 from modules.planning.rebuilt_operation_access import (
     require_assignment_access, require_inspection_access, require_task_access,
 )
@@ -29,6 +30,8 @@ _CREATIONS = {
     "repair_create": Repair,
     "execution_complete": ProcessingRecord,
     "inspection_send": Inspection,
+    "stamp_output": Inspection,
+    "stamp_reinspect": Inspection,
     "quality_assignment_create": QualityAssignment,
     "direct_result_record": InspectionResult,
     "inspection_result_record": InspectionResult,
@@ -56,6 +59,8 @@ def _deny():
 
 
 def _require_actor(actor, ledger):
+    if p.LEDGER_REVERSE not in actor.permissions:
+        _deny()
     role = "business" if ledger.action_kind == "sales_shipment_create" else "production"
     if actor.actor_role != role or actor.department_code != ledger.department_code:
         _deny()
@@ -113,8 +118,11 @@ def _check_sales(session, actor, ledger, lock):
 
 
 def _check_result(session, number):
-    handoff = session.scalar(select(MaterialMoveLine.move_no).where(
-        MaterialMoveLine.inspection_result_no == number,
+    refs = handoff_source_results()
+    handoff = session.scalar(select(MaterialMoveLine.move_no).join(
+        refs, refs.c.move_line_id == MaterialMoveLine.id,
+    ).where(
+        refs.c.result_no == number,
     ).limit(1))
     if handoff:
         _blocked(f"请先处理单据 {handoff}")
@@ -132,15 +140,21 @@ def _check_execution(session, actor, ledger, lock):
         inspection = found(session, Inspection, binding.inspection_no)
         permission = p.QC_ASSIGN
         if kind == "inspection_result_record":
-            permission = p.QC_REINSPECT if repair else p.QC_INSPECT
+            permission = quality_result_permission(session, binding)
         require_inspection_access(session, actor, inspection, permission)
     elif repair or assignment:
-        permission = p.GRIND_ASSIGN if kind in {"assignment_create", "repair_create"} else (
-            p.REPAIR_RETURN if repair else p.GRIND_ISSUE
-        )
+        send = p.REPAIR_RETURN if repair else p.GRIND_ISSUE
+        record = p.REPAIR_RESULT if repair else p.GRIND_RESULT
+        if kind == "execution_complete":
+            p.require_grant(actor.permissions, send, record)
+        permission = {
+            "assignment_create": p.GRIND_ASSIGN, "repair_create": p.REPAIR_ASSIGN,
+            "inspection_send": send, "direct_result_record": record, "execution_complete": None,
+        }[kind]
         require_assignment_access(session, actor, task, repair or assignment, permission)
     else:
-        require_task_access(session, actor, task, p.GRIND_ISSUE)
+        permission = {"stamp_output": p.STAMP_OUTPUT, "stamp_reinspect": p.STAMP_REINSPECT}.get(kind, p.MAIN_INSPECTION)
+        require_task_access(session, actor, task, permission)
     if kind in {"assignment_create", "repair_create"} and binding.processing_record_no:
         _blocked(f"请先撤回加工结算 {binding.processing_record_no}")
     if kind == "execution_complete":
@@ -148,7 +162,7 @@ def _check_execution(session, actor, ledger, lock):
             _blocked(f"请先撤回送检单 {binding.inspection_no}")
         if binding.result_no:
             _blocked(f"请先撤回结果单 {binding.result_no}")
-    if kind == "inspection_send" and found(session, Inspection, binding.inspection_no).received_at:
+    if kind in {"inspection_send", "stamp_output", "stamp_reinspect"} and found(session, Inspection, binding.inspection_no).received_at:
         _blocked(f"送检单 {binding.inspection_no} 已确认，请先撤回确认")
     if kind == "quality_assignment_create" and binding.result_no:
         _blocked(f"请先撤回质检结果 {binding.result_no}")
@@ -180,18 +194,19 @@ def _check_handoff(session, actor, ledger):
     if head.move_type in {"passed_transfer", "repair_transfer"}:
         _check_direct(session, actor, head, action)
     elif receiving:
+        permission = p.ORDINARY_RECEIVE[head.move_type]
         for line in move_lines(session, head.no):
             if line.target_warehouse_code:
-                require_warehouse_access(session, actor, line.target_warehouse_code, p.HANDOFF_RECEIVE)
+                require_warehouse_access(session, actor, line.target_warehouse_code, permission)
             else:
-                require_task_access(session, actor, found(session, OperationTask, line.target_task_id), p.HANDOFF_RECEIVE)
+                require_task_access(session, actor, found(session, OperationTask, line.target_task_id), permission)
     elif head.request_no:
         request = found(session, MaterialRequest, head.request_no)
         require_warehouse_access(session, actor, request.warehouse_code, p.REQUEST_TICKET)
     else:
-        permission = p.HANDOFF_CREATE
+        permission = p.SCRAP_IN if head.move_type == "scrap_in" else p.HANDOFF_CREATE
         if actor.department_code == "qc":
-            permission = p.QC_SCRAP if head.move_type == "scrap_in" else p.QC_GOOD
+            permission = p.QC_SCRAP if head.move_type == "scrap_in" else p.QC_IN
         require_source_handoff_access(session, actor, move_lines(session, head.no), permission)
 
 
@@ -201,14 +216,21 @@ def validate_reversal(session, actor, ledger, *, lock=False):
         _blocked("发出后请在物料交接中取消未接收的单据")
     if kind == "sales_shipment_dispatch":
         _blocked("发货登记不能撤回")
-    if kind not in _CREATIONS and kind not in _MILESTONES and kind != "stamp_input":
+    if kind not in _CREATIONS and kind not in _MILESTONES and kind not in {"stamp_input", "purchase_receipt", "manual_stock"}:
         _blocked("此操作不支持撤回")
     _require_actor(actor, ledger)
     try:
         if ledger.record_kind == "sales_shipment":
             return _check_sales(session, actor, ledger, lock)
+        if kind == "manual_stock":
+            location = manual_stock_bin(session, ledger.record_no)
+            require_warehouse_access(session, actor, location.code, p.WAREHOUSE_MANUAL)
+            return
         ids = _check_plans(session, ledger, lock)
-        if kind == "stamp_input":
+        if kind == "purchase_receipt":
+            receipt = found(session, PurchaseReceipt, ledger.record_no)
+            require_warehouse_access(session, actor, receipt.warehouse_code, p.PURCHASE_RECEIVE)
+        elif kind == "stamp_input":
             require_task_access(session, actor, found(session, OperationTask, next(iter(ids))), p.STAMP_INPUT)
         elif kind == "material_request_create":
             request = found(session, MaterialRequest, ledger.record_no)
@@ -232,7 +254,7 @@ def validate_reversal(session, actor, ledger, *, lock=False):
 
 def mark_reversed(session, ledger, reversal_no):
     kind = ledger.action_kind
-    if kind == "stamp_input":
+    if kind in {"stamp_input", "purchase_receipt", "manual_stock"}:
         return
     if kind in _MILESTONES:
         model, prefix = _MILESTONES[kind]

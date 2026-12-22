@@ -24,7 +24,7 @@ app.use(router)
 setupPermission(app)
 
 const authStore = useAuthStore(pinia)
-window.addEventListener('zzerp:unauthorized', () => {
+window.addEventListener('zzmes:unauthorized', () => {
   const expired = authStore.isLoggedIn && !authStore.endingSession
   authStore.clearSession()
   if (router.currentRoute.value.path !== '/login') {
@@ -32,7 +32,7 @@ window.addEventListener('zzerp:unauthorized', () => {
     router.replace('/login')
   }
 })
-window.addEventListener('zzerp:forbidden', (event) => {
+window.addEventListener('zzmes:forbidden', (event) => {
   const detail = event instanceof CustomEvent ? event.detail : undefined
   const message = typeof detail === 'string' ? detail : detail?.message
   ElMessage.error({ message: typeof message === 'string' ? message : '无权执行此操作', grouping: true })

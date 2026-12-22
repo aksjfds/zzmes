@@ -33,6 +33,7 @@ from modules.planning.persistence_rebuilt_inventory import (
 from modules.planning.persistence_rebuilt_ledger import OperationLedgerLine
 from modules.planning.rebuilt_assignments import repair_receipt_sources
 from modules.planning.rebuilt_execution_facts import (
+    quality_result_permission, inspection_action,
     HeldSource,
     discover_execution,
     execution_rows,
@@ -59,13 +60,13 @@ def require_execution_reader(session, actor, binding, *, for_submission=False):
             raise DomainError("inspection_scope_denied", "本执行单尚无实际送检单", status_code=403)
         inspection = found(session, Inspection, binding.inspection_no)
         p.require_grant(actor.permissions, p.QC_HISTORY, p.QC_ASSIGN, p.QC_RECEIVE,
-                        p.QC_REINSPECT if repair else p.QC_INSPECT)
+                        quality_result_permission(session, binding))
         if inspection.sent_at is None:
             raise DomainError("inspection_not_sent", "送检单尚未发出", status_code=403)
         require_inspection_access(session, actor, inspection, None)
     else:
         permissions = (p.REPAIR_RETURN if repair else p.GRIND_ISSUE,) if for_submission else (
-            p.DEPARTMENT_WORK_ORDER_VIEW, p.GRIND_ASSIGN, p.GRIND_ISSUE, p.REPAIR_RETURN,
+            p.DEPARTMENT_WORK_ORDER_VIEW, *p.DISPATCH_READ,
         )
         p.require_grant(actor.permissions, *permissions)
         if repair or assignment:
@@ -134,8 +135,25 @@ def list_repairs(session, actor, task_id, *, page_number=None, before_no=None, l
     } for repair, *links in rows], "total": total, "next_before_no": following}
 
 
+def _inspection_work(permissions):
+    # 无历史权限时，仅列出该账户仍需办理的送检单。
+    assigned = and_(QualityAssignment.no.is_not(None), InspectionResult.no.is_(None))
+    recheck = or_(Repair.no.is_not(None), inspection_action("stamp_reinspect"))
+    transferred = select(MaterialMoveLine.id).where(MaterialMoveLine.inspection_result_no == InspectionResult.no)
+    return or_(
+        and_(p.QC_RECEIVE in permissions, Inspection.received_at.is_(None)),
+        and_(p.QC_ASSIGN in permissions, Inspection.received_at.is_not(None), QualityAssignment.no.is_(None)),
+        and_(p.QC_INSPECT in permissions, assigned, ~recheck),
+        and_(p.QC_REINSPECT in permissions, assigned, recheck),
+        and_(p.QC_GOOD in permissions, Inspection.inspection_type == "process", InspectionResult.passed_quantity > 0,
+             ~transferred.where(MaterialMoveLine.result_type == "passed").exists()),
+        and_(p.QC_REPAIR_ORIGINAL in permissions, InspectionResult.repair_quantity > 0,
+             ~transferred.where(MaterialMoveLine.result_type == "repair").exists()),
+    )
+
+
 def _inspection_query(session, actor):
-    p.require_grant(actor.permissions, p.QC_HISTORY, p.QC_ASSIGN, p.QC_RECEIVE, p.QC_INSPECT, p.QC_REINSPECT)
+    p.require_grant(actor.permissions, *p.INSPECTION_READ)
     if actor.actor_role != "production" or actor.department_code != "qc":
         raise DomainError("inspection_scope_denied", "只能查看本部门授权的检验单", status_code=403)
     query = select(Inspection, ProcessingRecord, Assignment, Repair, QualityAssignment, InspectionResult).select_from(Inspection)
@@ -146,20 +164,25 @@ def _inspection_query(session, actor):
     )
     shops = covered_workshop_codes(session, actor.scope)
     query = query.where(Inspection.sent_at.is_not(None), Inspection.inspection_workshop_code.in_(shops))
+    if p.QC_HISTORY not in actor.permissions:
+        query = query.where(_inspection_work(actor.permissions))
     return query
 
 
 def list_inspections(session, actor, *, page_number=None, state, before_no=None, limit=50):
-    query = _inspection_query(session, actor)
+    if state == "inspected":
+        p.require_grant(actor.permissions, p.QC_HISTORY)
+    tasks = task_plan_statement(OperationTask.id).subquery()
+    query = _inspection_query(session, actor).join(tasks, tasks.c.id == Inspection.task_id)
     workers = staff_labels_projection("workers")
     query = query.outerjoin(workers, workers.c.code == QualityAssignment.inspector_worker_code)
     labels = material_labels_projection()
     query = query.join(Stock, Stock.id == Inspection.stock_id).join(labels, and_(
         labels.c.product_code == Stock.product_code, labels.c.version == Stock.version, labels.c.item_code == Stock.item_code,
-    )).add_columns(Stock.item_code, labels.c.item_name)
+    )).add_columns(Stock.item_code, labels.c.item_name, labels.c.product_name, Stock.product_code, Stock.version, Stock.edition)
     transfers = select(MaterialMoveLine.id).where(MaterialMoveLine.inspection_result_no == InspectionResult.no)
     query = query.add_columns(
-        workers.c.name.label("inspector_name"),
+        tasks.c.frozen, workers.c.name.label("inspector_name"), inspection_action("stamp_reinspect"),
         *(transfers.where(MaterialMoveLine.result_type == kind).exists() for kind in ("passed", "repair", "scrap")),
     )
     if state is not None:
@@ -173,8 +196,10 @@ def list_inspections(session, actor, *, page_number=None, state, before_no=None,
     query, total = numbered_query(session, query, (Inspection.no,), page_number, limit, has_cursor=before_no is not None)
     rows, following = _page(session, query, Inspection.no, before_no, limit)
     return {"data": [{
-        "item_code": item_code, "item_name": item_name,
+        "item_code": item_code, "item_name": item_name, "product_name": product_name, "submitted_quantity": inspection.quantity, "frozen": frozen,
+        "product_code": product_code, "version": version, "edition": edition,
         "no": inspection.no, "processing_record_no": inspection.processing_record_no, "assignment_no": assignment.no if assignment else None,
+        "is_reinspection": bool(repair or direct_recheck),
         "repair_no": repair.no if repair else None, "qc_task_id": inspection.qc_task_id,
         "inspection_type": inspection.inspection_type, "qc_node_code": inspection.qc_node_code,
         "inspection_workshop_code": inspection.inspection_workshop_code,
@@ -185,8 +210,8 @@ def list_inspections(session, actor, *, page_number=None, state, before_no=None,
         "passed_transferred": passed_transferred, "repair_transferred": repair_transferred,
         **{f"{kind}_quantity": getattr(result, f"{kind}_quantity") if result else None
            for kind in ("passed", "repair", "scrap", "lost")},
-    } for (inspection, record, assignment, repair, quality, result, item_code, item_name,
-           inspector_name, passed_transferred, repair_transferred, scrap_transferred) in rows],
+    } for (inspection, record, assignment, repair, quality, result, item_code, item_name, product_name,
+           product_code, version, edition, frozen, inspector_name, direct_recheck, passed_transferred, repair_transferred, scrap_transferred) in rows],
         "total": total, "next_before_no": following}
 
 
@@ -226,7 +251,9 @@ def _idle_material():
 
 
 def _require_dispatch_reader(actor):
-    p.require_grant(actor.permissions, p.GRIND_ASSIGN)
+    if p.GRIND_ASSIGN not in actor.permissions:
+        p.require_grant(actor.permissions, p.MATERIAL_VIEW)
+        p.require_grant(actor.permissions, *p.DISPATCH_READ)
     if (actor.actor_role != "production"
             or not actor.department_code or actor.department_code in {"warehouse", "qc"}):
         raise DomainError("dispatch_scope_denied", "仅负责生产派工的人员可查询派工资料", status_code=403)
@@ -351,6 +378,8 @@ def list_dispatch_executions(session, actor, *, worker_code, balance_id, pending
     )).outerjoin(Inspection, Inspection.processing_record_no == jobs.c.processing_record_no).outerjoin(
         InspectionResult, InspectionResult.processing_record_no == jobs.c.processing_record_no,
     )
+    if not actor.permissions.intersection((p.GRIND_ASSIGN, p.GRIND_ISSUE, p.GRIND_RESULT)):
+        facts = facts.where(or_(jobs.c.kind == "repair", _repair_available(balance_id)))
     if balance_id is not None:
         p.require_grant(actor.permissions, p.MATERIAL_VIEW)
         facts = facts.where(_balance_executions(session, actor, balance_id, jobs))
@@ -420,20 +449,22 @@ def list_dispatch_materials(session, actor, *, keyword, workshop_code, cursor, p
         StockProgressOperation.progress_id == balance.progress_id,
         StockProgressOperation.node_code == OperationTask.node_code,
     ).exists()
+    ready_for_main = and_(p.MAIN_INSPECTION in actor.permissions, _idle_material(), unfinished, processing_done,
+                          balance.quality_status == "passed")
     group = _dispatch_group_key()
     query = task_plan_statement(
         balance.id, balance.task_id, OperationTask.operation_node_code,
         func.concat_ws(":", *group).cast(String).label("row_key"),
         func.min(balance.id).over(partition_by=group).label("group_id"),
         case((func.count().over(partition_by=group) == 1, workers.c.name)).label("worker_name"),
-        Stock.product_code, Stock.item_code, labels.c.item_name,
+        Stock.product_code, Stock.version, Stock.edition, Stock.item_code, labels.c.item_name, labels.c.product_name,
         case((balance.work_status == "pending_transfer", "processing"), else_=balance.work_status).label("work_status"),
         balance.quality_status,
         func.sum(balance.quantity).over(partition_by=group).label("quantity"),
         func.sum(balance.quantity - balance.reserved_quantity).over(partition_by=group).label("available_quantity"),
         balance.progress_id, OperationTask.process_set_id,
         and_(_idle_material(), unfinished, ~processing_done).label("ready"),
-        and_(_idle_material(), unfinished, processing_done, balance.quality_status == "passed").label("ready_for_main"),
+        ready_for_main.label("ready_for_main"),
     ).join(balance, balance.task_id == OperationTask.id).outerjoin(
         workers, workers.c.code == balance.processing_worker_code,
     ).join(Stock, Stock.id == balance.stock_id).join(labels, and_(
@@ -442,13 +473,23 @@ def list_dispatch_materials(session, actor, *, keyword, workshop_code, cursor, p
         OperationTask.department_code == actor.department_code, OperationTask.operation_node_code.in_(nodes),
         balance.department_code == actor.department_code, balance.quantity > 0, operation_stock_visibility(session, actor),
     )
+    if p.GRIND_ASSIGN not in actor.permissions:
+        statuses = []
+        if actor.permissions.intersection((p.REPAIR_ASSIGN, p.STAMP_REINSPECT)):
+            statuses.append("pending_repair")
+        if actor.permissions.intersection((p.GRIND_ISSUE, p.GRIND_RESULT, p.REPAIR_RETURN, p.REPAIR_RESULT)):
+            statuses.extend(("processing", "pending_transfer", "pending_inspection"))
+        query = query.where(or_(balance.work_status.in_(statuses), ready_for_main))
     facts = query.subquery()
-    selectable = and_(facts.c.ready, facts.c.status == "published", facts.c.frozen.is_(False))
+    dispatch_ready = and_(facts.c.ready, facts.c.status == "published")
+    selectable = and_(dispatch_ready, facts.c.frozen.is_(False))
     query = select(
         facts.c.id, facts.c.row_key, facts.c.task_id, facts.c.operation_node_code, facts.c.plan_no, facts.c.product_code,
-        facts.c.item_code, facts.c.item_name, facts.c.work_status, facts.c.quality_status, facts.c.quantity,
+        facts.c.version, facts.c.edition, facts.c.item_code, facts.c.item_name, facts.c.product_name,
+        facts.c.work_status, facts.c.quality_status, facts.c.quantity,
         facts.c.progress_id, facts.c.process_set_id, facts.c.ready_for_main,
         facts.c.available_quantity, facts.c.worker_name, facts.c.status, facts.c.frozen, selectable.label("selectable"),
+        dispatch_ready.label("dispatch_ready"),
     ).where(facts.c.id == facts.c.group_id)
     if p.MATERIAL_VIEW not in actor.permissions or workshop_code is not None:
         query = query.where(selectable)
@@ -468,25 +509,34 @@ def _attach_progress(session, rows, members):
             .where(StockProgressProcess.progress_id.in_({row["progress_id"] for row in rows}))):
         progress.setdefault(progress_id, set()).add(code)
     for set_id, code in session.execute(select(members.c.process_set_id, members.c.process_code)
-            .where(members.c.process_set_id.in_({row["process_set_id"] for row in rows}))):
-        required.setdefault(set_id, set()).add(code)
+            .where(members.c.process_set_id.in_({row["process_set_id"] for row in rows}))
+            .order_by(members.c.process_set_id, members.c.step_no)):
+        required.setdefault(set_id, []).append(code)
     processes = staff_labels_projection("processes")
     codes = set().union(*progress.values(), *required.values())
     names = dict(session.execute(select(processes.c.code, processes.c.name).where(processes.c.code.in_(codes))).all())
     pending = [row["id"] for row in rows if row["work_status"] == "pending_repair"]
+    stamp_returns = {}
     if pending:
-        for balance_id, number in session.execute(_main_repair_receipts(pending)):
+        for balance_id, number, direct, quantity in session.execute(_main_repair_receipts(pending)):
+            if direct:
+                stamp_returns.setdefault(balance_id, []).append({"result_no": number, "quantity": int(quantity)})
             repairs.setdefault(balance_id, []).append(number)
     for row in rows:
         passed = progress.get(row.pop("progress_id"), set())
-        remaining = required.get(row.pop("process_set_id"), set()) - passed
-        row.update(completed_processes=sorted(passed), remaining_processes=sorted(remaining),
-                   process_names={code: names[code] for code in passed | remaining},
-                   main_repair_results=repairs.get(row["id"], []))
+        route = required.get(row.pop("process_set_id"), [])
+        remaining = [code for code in route if code not in passed]
+        completed = [code for code in route if code in passed] + sorted(passed.difference(route))
+        row.update(completed_processes=completed, remaining_processes=remaining,
+                   process_names={code: names[code] for code in completed + remaining},
+                   stamp_returns=stamp_returns.get(row["id"], []), main_repair_results=repairs.get(row["id"], []))
 
 
 def _main_repair_receipts(balance_ids):
-    return select(StockSourceBalance.stock_in_operation_id, InspectionResult.no).select_from(StockSourceBalance).join(
+    return select(
+        StockSourceBalance.stock_in_operation_id, InspectionResult.no,
+        inspection_action("stamp_output", "stamp_reinspect"), func.sum(StockSourceBalance.remaining_quantity),
+    ).select_from(StockSourceBalance).join(
         OperationLedgerLine, OperationLedgerLine.id == StockSourceBalance.source_ledger_line_id,
     ).join(MaterialMove, MaterialMove.received_ledger_no == OperationLedgerLine.ledger_no).join(
         MaterialMoveLine, MaterialMoveLine.move_no == MaterialMove.no,
@@ -495,7 +545,7 @@ def _main_repair_receipts(balance_ids):
     ).where(
         StockSourceBalance.stock_in_operation_id.in_(balance_ids), StockSourceBalance.remaining_quantity > 0,
         MaterialMove.move_type == "repair_transfer", Inspection.inspection_type == "main",
-    ).distinct().order_by(InspectionResult.no)
+    ).group_by(StockSourceBalance.stock_in_operation_id, InspectionResult.no, Inspection.created_ledger_no).order_by(InspectionResult.no)
 
 
 def dispatch_source_options(session, actor, config, process_code, *, after_id, limit, balance_id=None):
@@ -509,13 +559,11 @@ def dispatch_source_options(session, actor, config, process_code, *, after_id, l
             raise DomainError("assignment_balance_denied", "该物料不属于当前任务")
         components = config.assembly_inputs(found(session, Stock, balance.stock_id).item_code)
     codes = {child.item_code for child in components} if components else {task.item_code}
-    query = select(StockSourceBalance, StockInOperation).select_from(StockSourceBalance).join(
-        StockInOperation, StockInOperation.id == StockSourceBalance.stock_in_operation_id,
-    ).join(Stock, Stock.id == StockInOperation.stock_id).where(
+    query = select(StockInOperation, Stock.item_code).join_from(
+        StockInOperation, Stock, Stock.id == StockInOperation.stock_id,
+    ).where(
         StockInOperation.task_id == task.id, StockInOperation.department_code == task.department_code,
-        _idle_material(),
-        StockSourceBalance.remaining_quantity > StockSourceBalance.reserved_quantity,
-        StockSourceBalance.remaining_quantity > 0, StockSourceBalance.source_ledger_line_id > after_id,
+        _idle_material(), StockInOperation.id > after_id,
         Stock.item_code.in_(codes),
     )
     if balance_id is not None and not components:
@@ -533,13 +581,23 @@ def dispatch_source_options(session, actor, config, process_code, *, after_id, l
         StockProgressProcess.progress_id == StockInOperation.progress_id,
     )
     if config.members:
+        preceding = config.members[:config.members.index(process_code)]
+        if preceding:
+            passed_count = select(func.count()).select_from(StockProgressProcess).where(
+                StockProgressProcess.progress_id == StockInOperation.progress_id,
+                StockProgressProcess.task_id == task.id,
+                StockProgressProcess.process_code.in_(preceding),
+            ).scalar_subquery()
+            query = query.where(passed_count == len(preceding))
         completed = completed.where(StockProgressProcess.process_code == process_code)
     query = query.where(~completed.exists())
-    records = session.execute(query.order_by(StockSourceBalance.source_ledger_line_id).limit(limit + 1)).all()
-    sources = [HeldSource(source.source_ledger_line_id, source.remaining_quantity, balance)
-               for source, balance in records[:limit]]
-    return {"data": _source_rows(session, sources),
-            "next_cursor": sources[-1].source_ledger_line_id if len(records) > limit else None,
+    records = session.execute(query.order_by(StockInOperation.id).limit(limit + 1)).all()
+    return {"data": [{
+        "stock_in_operation_id": row.id, "stock_id": row.stock_id, "item_code": code,
+        "progress_id": row.progress_id, "quantity": row.quantity, "reserved_quantity": row.reserved_quantity,
+        "available_quantity": row.quantity - row.reserved_quantity,
+    } for row, code in records[:limit]],
+            "next_cursor": records[limit - 1][0].id if len(records) > limit else None,
             "converts_components": bool(components)}
 
 
@@ -575,14 +633,16 @@ def repair_source_options(session, actor, result_no):
     binding = discover_execution(session, result_no=result_no)
     assignment, _, task = execution_rows(session, binding)
     if assignment:
-        require_assignment_access(session, actor, task, assignment, p.GRIND_ASSIGN)
+        require_assignment_access(session, actor, task, assignment, p.REPAIR_ASSIGN)
     else:
-        require_task_access(session, actor, task, p.GRIND_ASSIGN)
+        require_task_access(session, actor, task, p.REPAIR_ASSIGN)
     result = found(session, InspectionResult, result_no)
     return {"data": _source_rows(session, repair_receipt_sources(session, result))}
 
 
 def read_result(session, actor, result_no):
+    if actor.department_code == "qc":
+        p.require_grant(actor.permissions, p.QC_HISTORY)
     binding = discover_execution(session, result_no=result_no)
     require_execution_reader(session, actor, binding)
     result = found(session, InspectionResult, result_no)

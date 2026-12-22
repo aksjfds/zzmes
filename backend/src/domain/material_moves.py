@@ -1,4 +1,4 @@
-"""Whole-document movements and the confirmed nine-bin business directory."""
+"""Whole-document movements and warehouse purposes."""
 
 from dataclasses import replace
 

@@ -20,7 +20,7 @@ def department_report(department, filters, *, actor, export):
 def production_report(filters, *, actor, export):
     with SessionLocal() as session:
         session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
-        dataset = api.production_report_dataset(actor, filters)
+        dataset = api.production_report_dataset(actor, filters, export=export)
         return _render(session, dataset, filters, export)
 
 

@@ -1,4 +1,4 @@
-"""Process set, whole-execution and quality-progress rules without persistence."""
+"""Ordered process route, whole-execution and quality-progress rules without persistence."""
 
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -16,11 +16,16 @@ class InspectionTarget:
     workshop_code: str
 
 
-def require_member(members, process_code, completed=()):
+def require_member(members, process_code, completed=None):
     if members and process_code not in members:
-        raise DomainError("assignment_process_invalid", "请选择集合内的加工工艺")
+        raise DomainError("assignment_process_invalid", "请选择路线内的加工工艺")
+    # Task-level checks run before material sources are loaded.
+    if completed is None:
+        return
     if process_code in completed or (not members and completed):
         raise DomainError("assignment_process_completed", "该份物料已完成加工，请勿重复派工", status_code=409)
+    if members and process_code != next((code for code in members if code not in completed), None):
+        raise DomainError("assignment_process_out_of_order", "请按工艺路线派工，前序工艺尚未合格", status_code=409)
 
 
 def processing_complete(members, completed):
@@ -45,30 +50,20 @@ def result_quantities(payload, quantity):
     return counts
 
 
-def allocate_results(sources, counts, selections):
-    """Only one definite source can be inferred; mixed-source dispositions are explicit."""
-    if not selections:
-        if len(sources) != 1:
-            raise DomainError("inspection_source_allocation_required", "多份来源须明确各来源的四项结果数量")
-        source_id, quantity = next(iter(sources.items()))
-        if sum(counts.values()) != quantity:
-            raise DomainError("inspection_source_quantity_mismatch", "本单实际持料数量与执行数量不一致")
-        return {source_id: dict(counts)}
+def allocate_results(sources, counts):
+    """Split aggregate counts for posting only. Credits are ordered by ledger line."""
+    if sum(sources.values()) != sum(counts.values()):
+        raise DomainError("inspection_source_quantity_mismatch", "实际持料数量与结果合计不符")
+    remaining = counts.copy()
     result = {}
-    totals = dict.fromkeys(counts, 0)
-    for selection in selections:
-        source_id = selection.source_ledger_line_id
-        if source_id in result or source_id not in sources:
-            raise DomainError("inspection_source_invalid", "结果来源重复或不属于本张执行单")
-        row = {kind: getattr(selection, f"{kind}_quantity") for kind in counts}
-        for kind, value in row.items():
-            require_quantity(value, zero=True)
-            totals[kind] += value
-        if sum(row.values()) != sources[source_id]:
-            raise DomainError("inspection_source_quantity_mismatch", "每份来源的四项数量须等于该份实际持料")
+    for source_id, quantity in sorted(sources.items()):
+        row = {}
+        for kind in ("passed", "repair", "scrap", "lost"):
+            take = min(quantity, remaining[kind])
+            row[kind] = take
+            remaining[kind] -= take
+            quantity -= take
         result[source_id] = row
-    if result.keys() != sources.keys() or totals != counts:
-        raise DomainError("inspection_allocation_mismatch", "来源分配须完整覆盖本单，分类合计与结果一致")
     return result
 
 

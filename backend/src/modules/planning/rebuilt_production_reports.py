@@ -35,8 +35,8 @@ METRIC_LABELS = ("普通派工目标数", "返修目标数", "加工提交目标
                  "复检目标数", "累计合格判定数", "累计返修判定数", "累计报废判定数", "遗失数", "本工序合格完成数")
 
 
-def _scope(actor):
-    p.require_grant(actor.permissions, p.PLAN_REPORT)
+def _scope(actor, *permissions):
+    p.require_grant(actor.permissions, *permissions)
     if actor.actor_role != "planner":
         raise DomainError("production_report_denied", "生产进度报表仅限PMC", status_code=403)
 
@@ -51,6 +51,7 @@ def _items():
             item.product_code, item.version, item.edition,
             (item.product_code if kind == "production" else func.coalesce(item.part_code, item.product_code)).label("item_code"),
             item.quantity, head.status,
+            (item.frozen if kind == "production" else literal(False)).label("frozen"),
         ).select_from(item).join(head, head.no == item.plan_no).where(head.status.in_(("published", "completed"))))
     return union_all(*queries).subquery()
 
@@ -71,9 +72,9 @@ def _enrich_customers(session, rows):
         row["customer_name"] = names[row["customer_code"]] if row["customer_code"] is not None else None
 
 
-def _summary(filters):
+def _summary(filters, identity):
     source, labels, orders, amounts = _items(), material_labels_projection(), order_dates_projection(), order_quantities_projection()
-    query = select(source, labels.c.item_name, orders.c.customer_code, orders.c.delivery_date,
+    query = select(source, labels.c.product_name, labels.c.item_name, orders.c.customer_code, orders.c.delivery_date,
                    amounts.c.quantity.label("order_quantity")).select_from(source).join(labels, and_(
         labels.c.product_code == source.c.product_code, labels.c.version == source.c.version, labels.c.item_code == source.c.item_code,
     )).outerjoin(orders, orders.c.order_no == source.c.order_no).outerjoin(amounts, amounts.c.id == source.c.order_item_id)
@@ -84,16 +85,16 @@ def _summary(filters):
                      for kind in ("production", "stocking")}
         for row in rows:
             row["completed_quantity"] = completed[row["plan_type"]].get(row["plan_id"], 0)
-    columns = (*IDENTITY, Column("customer_name", "客户"), Column("delivery_date", "订单交期"),
+    columns = (*identity, Column("customer_name", "客户"), Column("delivery_date", "订单交期"),
                number("order_quantity", "订单数"), number("quantity", "计划数"), number("completed_quantity", "合格实收入库数"))
     return ReportData("生产进度总表", columns, query, ("plan_type", "plan_no", "plan_id"), enrich)
 
 
-def _department(filters):
+def _department(filters, identity):
     source = task_plan_statement(*OperationTask.__table__.c).subquery()
     labels, orders = material_labels_projection(), order_dates_projection()
-    query = select(source, source.c.id.label("task_id"), labels.c.item_name, orders.c.customer_code,
-                   orders.c.delivery_date).join(labels, and_(
+    query = select(source, source.c.id.label("task_id"), labels.c.product_name, labels.c.item_name,
+                   orders.c.customer_code, orders.c.delivery_date).join(labels, and_(
         labels.c.product_code == source.c.product_code, labels.c.version == source.c.version, labels.c.item_code == source.c.item_code,
     )).outerjoin(orders, orders.c.order_no == source.c.order_no).where(source.c.department_code == filters.department_code)
     query = _filters(query, source, labels, orders, filters)
@@ -102,24 +103,29 @@ def _department(filters):
         totals = task_metrics(session, {row["task_id"] for row in rows})
         for row in rows:
             row.update(totals[row["task_id"]])
-    columns = (*IDENTITY, Column("node_code", "节点编码"), Column("operation_node_code", "工序编码"),
+    columns = (*identity, Column("node_code", "节点编码"), Column("operation_node_code", "工序编码"),
                Column("customer_name", "客户"), Column("delivery_date", "订单交期"), Column("due_date", "工序交料日期"),
                number("task_quantity", "工序计划数"), *(number(key, title) for key, title in zip(METRICS, METRIC_LABELS, strict=True)))
     return ReportData(f"{DEPARTMENT_NAMES[filters.department_code]}生产进度", columns, query, ("id",), enrich)
 
 
-def production_report_dataset(actor, filters):
-    _scope(actor)
+def production_report_dataset(actor, filters, *, export=False):
+    _scope(actor, p.PLAN_REPORT if export else p.PLAN_REPORT_VIEW)
+    return _dataset(filters, export=export)
+
+
+def _dataset(filters, *, export):
+    identity = IDENTITY if export else (*IDENTITY, Column("product_name", "工程产品名称"), Column("frozen", "已冻结"))
     if filters.report_type == "department":
         if filters.department_code not in DEPARTMENT_NAMES:
             raise DomainError("report_department_invalid", "请选择有效生产部门")
-        return _department(filters)
-    return _summary(filters)
+        return _department(filters, identity)
+    return _summary(filters, identity)
 
 
 def production_report_plan_choices(session, actor, filters, *, keyword="", cursor=None, limit=30):
-    _scope(actor)
-    dataset = production_report_dataset(actor, filters)
+    _scope(actor, p.PLAN_REPORT_VIEW, p.PLAN_REPORT)
+    dataset = _dataset(filters, export=False)
     facts = dataset.query.order_by(None).subquery()
     query = select(facts.c.plan_type, facts.c.plan_no).distinct()
     if keyword:

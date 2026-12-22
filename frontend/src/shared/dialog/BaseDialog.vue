@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
 import { ElButton, ElDialog } from 'element-plus'
+import { clearInputWarning } from '@/shared/feedback/actionMessage'
 import { dialogWidths, type DialogProps } from './types'
 import { pendingConfirm } from './useConfirm'
 
@@ -51,6 +52,7 @@ function checkSubmission(event: Event) {
   if (!props.autofocus) return
   const target = event.target
   if (event.type === 'submit' || (target instanceof Element && target.closest('.el-dialog__footer .el-button--primary'))) {
+    clearInputWarning()
     void nextTick(() => focusError())
   }
 }
@@ -60,10 +62,10 @@ defineExpose({ close, focusError })
 <template>
   <ElDialog v-bind="$attrs" ref="dialog" :model-value="modelValue" :title="title" :width="dialogWidths[size]"
     append-to-body align-center destroy-on-close :before-close="beforeClose"
-    :close-on-click-modal="!busy" :close-on-press-escape="!busy" :show-close="!busy" @opened="focusField"
+    :close-on-click-modal="!busy" :close-on-press-escape="!busy" :show-close="!busy" @opened="focusField" @close="clearInputWarning"
     @click.capture="checkSubmission" @submit.capture="checkSubmission">
     <template v-if="$slots.header" #header><slot name="header" /></template>
-    <div ref="body" class="dialog-content" :aria-busy="busy" :inert="busy">
+    <div ref="body" class="dialog-content" @input.capture="clearInputWarning" @change.capture="clearInputWarning" :aria-busy="busy" :inert="busy">
       <slot />
     </div>
     <template #footer>

@@ -13,7 +13,7 @@ const specialNodes = new Map([
 const operationCodes = new Map([...specialNodes].map(([code, kind]) => [kind, code]))
 const operationLabels: Record<string, string> = {
   'OP-ST': '冲压', 'OP-NC': 'NC', 'OP-DRILL': '钻床', 'OP-CNC': 'CNC', 'OP-GRINDING': '打磨',
-  'OP-VIBRATION': '振机', 'OP-LASER': '焊接', 'OP-ASSEMBLY': '装配', 'OP-BUY': '外购',
+  'OP-VIBRATION': '振机', 'OP-LASER': '焊接', 'OP-ASSEMBLY': '装配', 'OP-BUY': '外购入库',
   'OP-OUTSOURCE': '外发', 'OP-WAREHOUSE': '入库', 'OP-FINISHED': '成品入库',
 }
 

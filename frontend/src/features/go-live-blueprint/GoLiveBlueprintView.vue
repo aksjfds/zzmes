@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { ElTabPane, ElTabs } from 'element-plus'
 import AppIcon from '@/shared/icons/AppIcon.vue'
-import source from '../../../../ZZ ERP 上线实施计划.md?raw'
+import source from '../../../../ZZMES 上线实施计划.md?raw'
 import { readBlueprint } from './blueprint'
 
 const blueprint = readBlueprint(source)
@@ -22,7 +22,7 @@ function priceText(value?: string) {
     <header class="blueprint-hero erp-surface card-motion">
       <div class="hero-icon" aria-hidden="true"><AppIcon name="plans" /></div>
       <div class="hero-copy">
-        <h1>{{ blueprint.title || 'ZZ ERP 上线蓝图计划' }}</h1>
+        <h1>{{ blueprint.title || 'ZZMES 上线蓝图计划' }}</h1>
         <p v-if="blueprint.note">{{ blueprint.note }}</p>
       </div>
     </header>

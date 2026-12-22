@@ -48,7 +48,7 @@ INSERT INTO product_operation_node (code, name, department_code, group_code, wor
     ('OP-LASER', '焊接', 'assembly', NULL, 'W-WELD'),
     ('OP-ASSEMBLY', '装配', 'assembly', 'G-ASSEMBLY', NULL),
     ('OP-OUTSOURCE', '外发', 'outsource', NULL, NULL),
-    ('OP-BUY', '外购', 'purchase', NULL, NULL),
+    ('OP-BUY', '外购入库', 'purchase', NULL, NULL),
     ('OP-WAREHOUSE', '入库', 'warehouse', NULL, NULL),
     ('OP-QC-IQC', 'IQC', 'qc', NULL, 'W-IQC'),
     ('OP-QC-IPQC', 'IPQC', 'qc', NULL, 'W-IPQC'),

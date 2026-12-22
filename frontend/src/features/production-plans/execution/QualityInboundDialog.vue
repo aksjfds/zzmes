@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { FormDialog, useDialogRequest } from '@/shared/dialog'
+import { OperationDialog, useDialogRequest } from '@/shared/dialog'
 import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
 import { useCommand } from '@/api/command'
 import { readRows, type Bin, type Inbound, type QualityMaterial } from '../api/materials'
@@ -55,11 +55,14 @@ onMounted(load)
 </script>
 
 <template>
-  <FormDialog :title="title" size="sm" :submit="save" :disabled="!destination"
+  <OperationDialog section="入库信息"
+    :summary="{
+      物料: row.item_name + ' · ' + row.item_code, 数量: row.quantity + ' 件',
+      计划号: row.plan_nos.join('、'), 结果: row.result_nos.length + ' 笔',
+    }"
+    :title="title" :submit="save" :disabled="!destination"
     submit-text="确认开单" :success-message="title + '单已创建，请到「物料交接」发出'"
     @closed="$emit('close')" @success="$emit('saved')">
-    <p>{{ row.item_name }} · {{ row.item_code }}　<strong>{{ row.quantity }} 件</strong></p>
-    <p>计划号 {{ row.plan_nos.join('、') }} · 共 {{ row.result_nos.length }} 笔检验结果</p>
     <LoadErrorAlert :message="error" :loading="loading" @retry="load" />
     <ElForm label-position="top" @submit.prevent>
       <ElFormItem label="入库去向" required>
@@ -69,5 +72,5 @@ onMounted(load)
       </ElFormItem>
     </ElForm>
     <ElText type="info">请到「物料交接」发出，按仓库实收量入库。</ElText>
-  </FormDialog>
+  </OperationDialog>
 </template>

@@ -45,6 +45,10 @@ ScheduleReader = Annotated[dict, Depends(require_any_permission(p.PLAN_SCHEDULE)
 STATE_PERMISSIONS = {
     "publish": p.PLAN_CONFIRM, "withdraw": p.PLAN_UNCONFIRM, "cancel": p.PLAN_CANCEL, "complete": p.PLAN_COMPLETE,
 }
+PREPARATION_STATE_PERMISSIONS = {
+    "publish": p.PREPARATION_CONFIRM, "withdraw": p.PREPARATION_UNCONFIRM,
+    "cancel": p.PREPARATION_CANCEL, "complete": p.PREPARATION_COMPLETE,
+}
 
 
 def _actor(user):
@@ -59,13 +63,17 @@ def _require_management_scope(user):
         raise DomainViolation("permission_denied", "生产部门账号只能访问本部门工序", status_code=403)
 
 
-def _planner_viewer(user: CurrentUser):
-    p.require_grant(user["permissions"], p.PLAN_VIEW)
-    _require_management_scope(user)
-    return user
+def _plan_reader(permission):
+    def reader(user: CurrentUser):
+        p.require_grant(user["permissions"], permission)
+        _require_management_scope(user)
+        return user
+
+    return reader
 
 
-PlannerReader = Annotated[dict, Depends(_planner_viewer)]
+PlannerReader = Annotated[dict, Depends(_plan_reader(p.PLAN_VIEW))]
+StockingReader = Annotated[dict, Depends(_plan_reader(p.PREPARATION_VIEW))]
 
 
 def _management_actor(user):
@@ -80,12 +88,13 @@ def _task_scope(user, department_code):
         if department_code is not None and department_code != scope:
             raise DomainViolation("permission_denied", "只能查看本部门授权工序", status_code=403)
         return scope
-    p.require_grant(user["permissions"], p.PLAN_VIEW, p.PLAN_PROGRESS)
+    p.require_grant(user["permissions"], p.TASK_VIEW)
     return department_code
 
 
 def _state_change(kind, plan_no, payload, user, request_id):
-    p.require_grant(user["permissions"], STATE_PERMISSIONS[payload.action])
+    permissions = STATE_PERMISSIONS if kind == "production" else PREPARATION_STATE_PERMISSIONS
+    p.require_grant(user["permissions"], permissions[payload.action])
     return plans.change_status(kind, plan_no.strip(), payload, request_id=request_id, actor=_management_actor(user))
 
 
@@ -139,7 +148,7 @@ def freeze_plan_item(
 
 @rebuilt_router.get("/stocking-plans", response_model=PlanListEnvelope)
 def list_stocking_plans(
-    *, _user: PlannerReader, before_no: str | None = Query(None, min_length=1, max_length=200),
+    *, _user: StockingReader, before_no: str | None = Query(None, min_length=1, max_length=200),
     page_number: int | None = Query(None, ge=1, le=100_000_000), limit: int = Query(50, ge=1, le=200),
     state: PlanStatus | None = None, keyword: str = Query("", max_length=200),
 ):
@@ -153,7 +162,7 @@ def create_stocking_plan(payload: StockingPlanCreate, *, user: CsrfUser, request
 
 
 @rebuilt_router.get("/stocking-plans/detail", response_model=PlanEnvelope)
-def stocking_plan_detail(plan_no: PlanNumber, *, _user: PlannerReader):
+def stocking_plan_detail(plan_no: PlanNumber, *, _user: StockingReader):
     return plans.get_plan("stocking", plan_no.strip())
 
 
@@ -174,7 +183,7 @@ def list_preparation_options(
     version: Annotated[str, Query(min_length=1, max_length=100)],
     edition: Annotated[str, Query(pattern=r"^[0-9]{2,}$", max_length=100)],
     part_code: Annotated[str, Query(min_length=1, max_length=200)],
-    *, _user: PlannerReader,
+    *, _user: StockingReader,
 ):
     return plans.preparation_options((product_code.strip(), version.strip(), edition), part_code.strip())
 
@@ -218,14 +227,17 @@ def schedule_task(task_id: RowId, payload: ScheduleChange, *, user: CsrfUser, re
 @rebuilt_router.get("/operation-tasks/process-sets", response_model=ProcessSetsEnvelope)
 def list_process_sets(task_id: RowId, *, user: CurrentUser):
     scope = production_scope(user)
-    p.require_grant(user["permissions"], p.GRIND_ASSIGN if scope is not None else p.PLAN_SCHEDULE)
-    return tasks.process_set_options(task_id, scope=scope)
+    if scope is None:
+        p.require_grant(user["permissions"], p.PLAN_SCHEDULE)
+    else:
+        p.require_grant(user["permissions"], p.ROUTE_CONFIGURE, p.GRIND_ASSIGN)
+    return tasks.process_set_options(task_id, scope=scope, selected_only=scope is not None and p.ROUTE_CONFIGURE not in user["permissions"])
 
 
 @rebuilt_router.put("/operation-tasks/process-sets", response_model=ScheduleEnvelope)
 def select_process_set(task_id: RowId, payload: ProcessSetChoice, *, user: CsrfUser, request_id: OperationKey):
-    p.require_grant(user["permissions"], p.GRIND_ASSIGN)
+    p.require_grant(user["permissions"], p.ROUTE_CONFIGURE)
     scope = production_scope(user)
     if scope is None:
-        raise DomainViolation("permission_denied", "只有负责工序的部门可以选择工艺集合", status_code=403)
+        raise DomainViolation("permission_denied", "只有负责工序的部门可以选择工艺路线", status_code=403)
     return tasks.select_process_set(task_id, payload, request_id=request_id, actor=_actor(user))

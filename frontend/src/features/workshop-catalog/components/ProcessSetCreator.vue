@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { showActionError } from '@/shared/feedback/actionMessage'
+import { DialogSection, DialogTable } from '@/shared/dialog'
+import { showActionError, warnInput } from '@/shared/feedback/actionMessage'
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getApiErrorDetail } from '@/api/request'
@@ -30,10 +31,10 @@ let lookup = 0
 const issues = computed(() => members.value.map(member => memberError(member, scope.value, attempted.value)))
 const firstError = computed(() => {
   if (!product.value.trim()) return '请填写厂编'
-  if (!version.value) return '请填写集合版本'
+  if (!version.value) return '请填写路线版本'
   if (!members.value.length) return '请至少添加一道工艺'
   const index = issues.value.findIndex(Boolean)
-  return index < 0 ? '' : '第 ' + (index + 1) + ' 项：' + issues.value[index]
+  return index < 0 ? '' : '第 ' + (index + 1) + ' 道工艺，' + issues.value[index]
 })
 const scopeKey = (item: SetScope) => item.kind + ':' + item.code
 const scopeValue = computed({
@@ -62,7 +63,7 @@ function choose(process: SetProcess) {
   const target = picker.value
   if (!target) return
   if (members.value.some((item, index) => item.process.code === process.code && index !== target.index)) {
-    ElMessage.warning('工艺不能重复')
+    ElMessage.warning('该工艺已在路线中，请选择其他工艺')
     return
   }
   if (target.index === undefined) {
@@ -75,6 +76,13 @@ function choose(process: SetProcess) {
     }
   }
   picker.value = undefined
+}
+
+function moveStep(index: number, direction: -1 | 1) {
+  const target = index + direction
+  if (saving.value || target < 0 || target >= members.value.length) return
+  const [step] = members.value.splice(index, 1)
+  if (step) members.value.splice(target, 0, step)
 }
 
 function reset() {
@@ -93,7 +101,7 @@ function review() {
   if (saving.value) return
   attempted.value = true
   error.value = ''
-  if (firstError.value) ElMessage.warning(firstError.value)
+  if (firstError.value) warnInput(firstError.value)
   else preview.value = true
 }
 
@@ -104,12 +112,12 @@ async function create() {
   error.value = ''
   try {
     const data = await saveSetVersion(props.departmentCode, product.value.trim(), scope.value, version.value, members.value)
-    ElMessage.success('已创建工艺集合版本 ' + data.set_version)
+    ElMessage.success('已创建工艺路线版本 ' + data.set_version)
     emit('created', data)
     version.value = ''
     attempted.value = false
   } catch (cause) {
-    error.value = showActionError(cause, '创建集合失败')
+    error.value = showActionError(cause, '创建路线失败')
     return false
   } finally {
     saving.value = false
@@ -127,52 +135,57 @@ defineExpose({ dirty, preview, review, edit, create, reset })
 
 <template>
   <DataTableCard v-show="!preview" embedded>
-    <ElForm label-position="top" :disabled="saving" @submit.prevent="review">
-      <div class="fields">
-        <ElFormItem v-if="!taskProduct" label="产品厂编" required :error="attempted && !product.trim() ? '请填写厂编' : ''">
-          <ElAutocomplete v-if="auth.hasPermission(DEPARTMENT_WORK_ORDER_VIEW)" v-model="product"
-            :fetch-suggestions="suggestProducts" placeholder="搜索厂编或品名，也可手填厂编" maxlength="200" clearable>
-            <template #default="{ item }">{{ item.value }} · {{ item.name }}</template>
-          </ElAutocomplete>
-          <ElInput v-else v-model="product" maxlength="200" placeholder="输入厂编" clearable />
-        </ElFormItem>
-        <ElFormItem v-if="!taskProduct" label="适用范围" required>
-          <ElSelect v-model="scopeValue" filterable>
-            <ElOption v-for="item in scopes" :key="scopeKey(item)" :value="scopeKey(item)" :label="item.label" />
-          </ElSelect>
-        </ElFormItem>
-        <ElFormItem label="集合版本" required :error="attempted && !version ? '请填写新版本' : ''">
-          <ElInput v-model.trim="version" maxlength="100" placeholder="如 V1" clearable />
-        </ElFormItem>
-      </div>
-      <ElText v-if="productError" type="warning">{{ productError }}</ElText>
-      <div class="toolbar">
-        <strong>加工工艺（{{ members.length }}）</strong>
-        <ElButton type="primary" plain :disabled="members.length >= 500"
-          @click="picker = {}">添加工艺</ElButton>
-      </div>
-      <ElTable :data="members" row-key="key" :max-height="taskProduct ? '34vh' : undefined" empty-text="工艺顺序不限，每项须合格一次。">
-        <ElTableColumn label="工艺" min-width="190">
-          <template #default="{ row, $index }">
-            {{ row.process.name }}
-            <div v-if="issues[$index]">
-              <ElText type="danger">{{ issues[$index] }}</ElText>
-            </div>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn prop="process.workshop_name" label="车间" min-width="115" />
-        <ElTableColumn label="加工单价" min-width="155">
-          <template #default="{ row }">
-            <ElInput v-model.trim="row.price" inputmode="decimal" placeholder="最多 6 位小数" />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn label="操作" width="130">
-          <template #default="{ $index }">
-            <ElButton link type="primary" @click="picker = { index: $index }">更换</ElButton>
-            <ElButton link type="danger" @click="members.splice($index, 1)">移除</ElButton>
-          </template>
-        </ElTableColumn>
-      </ElTable>
+    <ElForm label-position="top" :disabled="saving" @input="error = ''" @change="error = ''" @submit.prevent="review">
+      <DialogSection title="路线资料">
+        <div class="fields">
+          <ElFormItem v-if="!taskProduct" label="产品厂编" required :error="attempted && !product.trim() ? '请填写厂编' : ''">
+            <ElAutocomplete v-if="auth.hasPermission(DEPARTMENT_WORK_ORDER_VIEW)" v-model="product"
+              :fetch-suggestions="suggestProducts" placeholder="搜索厂编或品名，也可手填厂编" maxlength="200" clearable>
+              <template #default="{ item }">{{ item.value }} · {{ item.name }}</template>
+            </ElAutocomplete>
+            <ElInput v-else v-model="product" maxlength="200" placeholder="输入厂编" clearable />
+          </ElFormItem>
+          <ElFormItem v-if="!taskProduct" label="适用范围" required>
+            <ElSelect v-model="scopeValue" filterable>
+              <ElOption v-for="item in scopes" :key="scopeKey(item)" :value="scopeKey(item)" :label="item.label" />
+            </ElSelect>
+          </ElFormItem>
+          <ElFormItem label="路线版本" required :error="attempted && !version ? '请填写新版本' : ''">
+            <ElInput v-model.trim="version" maxlength="100" placeholder="如 V1" clearable />
+          </ElFormItem>
+        </div>
+        <ElText v-if="productError" type="warning">{{ productError }}</ElText>
+      </DialogSection>
+      <DialogSection :title="'加工工艺（' + members.length + '）'">
+        <template #actions>
+          <ElButton type="primary" link :disabled="members.length >= 500" @click="picker = {}">添加工艺</ElButton>
+        </template>
+        <DialogTable :rows="members" row-key="key" :max-height="taskProduct ? '34vh' : undefined" empty-text="请按加工顺序添加工艺">
+          <ElTableColumn type="index" label="步骤" width="62" />
+          <ElTableColumn label="工艺" min-width="130">
+            <template #default="{ row, $index }">
+              {{ row.process.name }}
+              <div v-if="issues[$index]">
+                <ElText type="danger">{{ issues[$index] }}</ElText>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn prop="process.workshop_name" label="车间" min-width="115" />
+          <ElTableColumn label="加工单价" min-width="155">
+            <template #default="{ row }">
+              <ElInput v-model.trim="row.price" inputmode="decimal" placeholder="最多 6 位小数" />
+            </template>
+          </ElTableColumn>
+          <ElTableColumn label="操作" width="218" fixed="right">
+            <template #default="{ $index }">
+              <ElButton link type="primary" :disabled="$index === 0" @click="moveStep($index, -1)">上移</ElButton>
+              <ElButton link type="primary" :disabled="$index === members.length - 1" @click="moveStep($index, 1)">下移</ElButton>
+              <ElButton link type="primary" @click="picker = { index: $index }">更换</ElButton>
+              <ElButton link type="danger" @click="members.splice($index, 1)">移除</ElButton>
+            </template>
+          </ElTableColumn>
+        </DialogTable>
+      </DialogSection>
     </ElForm>
     <ElAlert v-if="error || (attempted && firstError)" type="error" :title="error || firstError" :closable="false" />
   </DataTableCard>
@@ -184,8 +197,5 @@ defineExpose({ dirty, preview, review, edit, create, reset })
 <style scoped>
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px 20px; }
 .fields :deep(.el-autocomplete) { width: 100%; }
-.toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 16px 0; }
-.toolbar strong { margin-right: auto; }
-.toolbar :deep(.el-button) { margin-left: 0; }
 .el-alert { margin: 12px 0; }
 </style>

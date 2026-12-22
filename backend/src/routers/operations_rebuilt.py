@@ -3,6 +3,7 @@ from uuid import UUID
 
 from application import operations_rebuilt as operations
 from authorization import CsrfUser, CurrentUser, production_scope
+from domain import permissions as p
 from domain.operation_actor import OperationActor
 from fastapi import APIRouter, Header, Query
 from schemas.rebuilt_operations import (
@@ -27,12 +28,14 @@ def _actor(user):
 
 @rebuilt_router.get("/operations/reversal", response_model=ReversalPreview)
 def preview(ledger_no: BusinessNo, *, user: CurrentUser):
+    p.require_grant(user["permissions"], p.LEDGER_REVERSE)
     return operations.preview_reversal(ledger_no, actor=_actor(user))
 
 
 @rebuilt_router.post("/operations/reversal", response_model=ReversalResult)
 def reverse(ledger_no: BusinessNo, payload: ReversalInput, *, user: CsrfUser,
             request_id: Annotated[UUID, Header(alias="Idempotency-Key")]):
+    p.require_grant(user["permissions"], p.LEDGER_REVERSE)
     return operations.reverse_operation(ledger_no, payload, actor=_actor(user), request_id=request_id)
 
 

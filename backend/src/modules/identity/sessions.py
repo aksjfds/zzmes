@@ -4,12 +4,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from config import get_settings
-from domain.permissions import WORKSHOP_CATALOG_VIEW
 from domain.time import utc_now
 
 from database import SessionLocal
 from modules.identity.authentication import authenticate_user, serialize_user
-from modules.identity.permissions import CATALOG_DEPARTMENTS
 from modules.identity.persistence import UserSession
 from modules.identity.repository import (
     account_operation_codes,
@@ -47,14 +45,6 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def _session_profile(user, workshop_codes, operation_node_codes):
-    profile = serialize_user(user, workshop_codes, operation_node_codes)
-    # 文员查阅档案是岗位能力，不写入可配置的账户授权。
-    if user.role == "production" and user.position == "clerk" and user.department_code in CATALOG_DEPARTMENTS:
-        profile["permissions"].append(WORKSHOP_CATALOG_VIEW)
-    return profile
-
-
 def login_user(username: str, password: str) -> tuple[dict, str, str]:
     session_token = secrets.token_urlsafe(48)
     csrf_token = secrets.token_urlsafe(32)
@@ -72,7 +62,7 @@ def login_user(username: str, password: str) -> tuple[dict, str, str]:
                 idle_expires_at=min(now + idle_timeout, expires_at),
             )
         )
-        profile = _session_profile(user, account_workshop_codes(session, user), account_operation_codes(session, user))
+        profile = serialize_user(user, account_workshop_codes(session, user), account_operation_codes(session, user))
     return profile, session_token, csrf_token
 
 
@@ -95,7 +85,7 @@ def resolve_session(session_token: str | None) -> AuthenticatedSession:
             raise ExpiredSession
         return AuthenticatedSession(
             session_id=user_session.id,
-            profile=_session_profile(user, workshop_codes, operation_node_codes),
+            profile=serialize_user(user, workshop_codes, operation_node_codes),
             csrf_token=user_session.csrf_token,
             expires_at=user_session.expires_at,
             idle_expires_at=user_session.idle_expires_at,

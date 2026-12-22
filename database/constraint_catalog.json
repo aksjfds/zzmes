@@ -844,7 +844,7 @@
       "purpose": "Serialize the immutable operation boundary; the completed header is inserted last.",
       "signature": "p_operation_no TEXT",
       "returns": "VOID",
-      "body_sha256": "9d601260011a869aeb1ce2c4cb9cbe1d24b75505ea9d3c3359b7d921c3bdb7fb",
+      "body_sha256": "3711845f878ebd94b63c1fd3e9c7c2993bce1e34472520007f47a0b64777773c",
       "lookup_paths": [
         {
           "table": "operation_ledger",
@@ -1381,6 +1381,22 @@
     },
     "immutable_material_stock_consumption": {
       "table": "material_stock_consumption",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_purchase_order": {
+      "table": "purchase_order",
+      "function": "reject_fact_change",
+      "timing": "BEFORE",
+      "events": "UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "immutable_purchase_receipt": {
+      "table": "purchase_receipt",
       "function": "reject_fact_change",
       "timing": "BEFORE",
       "events": "UPDATE OR DELETE",

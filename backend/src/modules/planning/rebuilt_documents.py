@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from domain import permissions as p
 from domain.time import business_iso
-from sqlalchemy import and_, literal, select
+from sqlalchemy import and_, func, literal, select
 
 from modules.engineering.rebuilt_planning_api import material_labels_projection
 from modules.errors import DomainError
@@ -43,6 +43,7 @@ from modules.planning.persistence_rebuilt_plans import (
     StockingPlan,
     StockingPlanItem,
 )
+from modules.planning.rebuilt_handoff_queries import visible_document
 from modules.planning.rebuilt_ledger_feed import HEADER_FIELDS
 from modules.planning.rebuilt_plan_queries import task_plan_statement
 from modules.planning.rebuilt_progress_facts import dispatch_facts
@@ -128,10 +129,21 @@ def _context(session, kind, number, header, children):
 def _document_lines(child, reference, number):
     order = child.source_ledger_line_id if child is InspectionSource else child.id
     query = select(*child.__table__.c).where(getattr(child, reference) == number).order_by(order)
+    if child in (ProductionPlanItem, StockingPlanItem):
+        labels = material_labels_projection()
+        code = child.product_code if child is ProductionPlanItem else func.coalesce(child.part_code, child.product_code)
+        return query.outerjoin(labels, and_(
+            labels.c.product_code == child.product_code, labels.c.version == child.version, labels.c.item_code == code,
+        )).add_columns(labels.c.product_name, labels.c.item_name, code.label("item_code"))
     if child is MaterialRequestItem:
         query = query.join(StockInWarehouse, StockInWarehouse.id == child.stock_in_warehouse_id)
         query = query.add_columns(StockInWarehouse.warehouse_code)
         stock_id = StockInWarehouse.stock_id
+        labels = material_labels_projection()
+        return query.join(Stock, Stock.id == stock_id).join(labels, and_(
+            labels.c.product_code == Stock.product_code, labels.c.version == Stock.version,
+            labels.c.item_code == Stock.item_code,
+        )).add_columns(Stock.product_code, Stock.version, Stock.edition, Stock.item_code, labels.c.item_name)
     elif child is InspectionSource:
         query = query.join(StockInOperation, StockInOperation.id == child.stock_in_operation_id)
         stock_id = StockInOperation.stock_id
@@ -150,11 +162,25 @@ def read_business_document(session, actor, kind, number, *, print_requested=Fals
         raise DomainError("document_kind_invalid", "单据类型无效", status_code=422)
     if print_requested:
         p.require_grant(actor.permissions, p.DOCUMENT_PRINT)
-    else:
+    if kind in {"production_plan", "stocking_plan"}:
+        if actor.actor_role != "planner":
+            raise DomainError("plan_document_denied", "计划单据仅限PMC查看", status_code=403)
+        p.require_grant(actor.permissions, p.PLAN_VIEW if kind == "production_plan" else p.PREPARATION_VIEW)
+    elif kind in {"material_move", "inspection"}:
+        document = visible_document(session, actor, number)
+        if document is None or (kind == "inspection") != (document.move_type == "inspection"):
+            raise DomainError("business_document_missing", "单据不存在或无权查看", status_code=404)
+    elif kind == "sales_shipment":
+        p.require_grant(actor.permissions, "sales:view", p.SALES_RECORDS)
+    elif kind == "material_request" and actor.actor_role == "production":
+        p.require_grant(actor.permissions, p.REQUEST_VIEW)
+    elif kind in {"inspection_result", "quality_assignment"} and (
+        actor.department_code == "qc" or actor.actor_role == "planner"
+    ):
+        p.require_grant(actor.permissions, p.QC_HISTORY)
+    elif not print_requested:
         p.require_grant(actor.permissions, p.HANDOFF_VIEW, p.HISTORY_VIEW, p.DEPARTMENT_WORK_ORDER_VIEW,
-                        p.QC_HISTORY, p.QC_INSPECT, p.QC_REINSPECT, p.PLAN_VIEW, "sales:view", p.DOCUMENT_PRINT)
-    if kind in {"production_plan", "stocking_plan"} and actor.actor_role != "planner":
-        raise DomainError("plan_document_denied", "计划单据仅限PMC查看", status_code=403)
+                        p.QC_HISTORY, p.QC_INSPECT, p.QC_REINSPECT, p.DOCUMENT_PRINT)
     model = _MODELS[kind]
     row = session.execute(select(*model.__table__.c).where(
         model.no == number, record_visibility(session, actor, literal(kind), literal(number)),

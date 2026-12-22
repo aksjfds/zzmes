@@ -6,7 +6,7 @@ from schemas.rebuilt_plans import PlanContract
 
 RecordKind = Literal["production_plan", "stocking_plan", "assignment", "repair", "processing_record", "inspection",
                      "quality_assignment", "inspection_result", "material_request", "material_move", "sales_shipment"]
-LedgerKind = RecordKind | Literal["test_opening", "stamp_input"]
+LedgerKind = RecordKind | Literal["test_opening", "manual_stock", "stamp_input", "purchase_receipt"]
 
 
 class OperationSummary(PlanContract):
@@ -69,6 +69,14 @@ class OperationFlow(PlanContract):
 
 
 class OperationContext(PlanContract):
+    purchase_no: str | None = None
+    purchased: int | None = None
+    received: int | None = None
+    accepted: int | None = None
+    returned: int | None = None
+    warehouse_code: str | None = None
+    warehouse_name: str | None = None
+    note: str | None = None
     worker: str | None = None
     process: str | None = None
     inspector: str | None = None

@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { HANDOFF_LIST_PERMISSIONS } from '@/permission/constants'
+import { PMC_MATERIAL_PERMISSIONS, DISPATCH_ACTIONS, HANDOFF_LIST_PERMISSIONS, HANDOFF_READ_PERMISSIONS, QC_HANDOFF_ACTIONS } from '@/permission/constants'
 import { departmentNames as names } from '@/features/production-departments'
 import PageHeader from '@/shared/layout/PageHeader.vue'
 import TasksPanel from '../execution/TasksPanel.vue'
@@ -22,33 +22,34 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const tab = ref('')
-const includeSales = computed(() => props.code === 'warehouse' && auth.hasPermission('warehouse:sales-confirm'))
+const includeSales = computed(() => props.code === 'warehouse' && auth.hasPermission('sales:records'))
 const canViewQuality = computed(() => props.code === 'qc'
-  && auth.hasPermission(['qc:history', 'qc:receive', 'qc:assign', 'qc:inspect', 'qc:reinspect']))
+  && auth.hasPermission(['qc:history', 'qc:receive', 'qc:assign', 'qc:inspect', 'qc:reinspect', 'qc:good-issue', 'qc:repair-original']))
 const canReadQcTransfers = computed(() => Boolean(props.code) && auth.user?.role === 'production'
-  && auth.hasPermission([
-    'handoff:view', 'qc:receive', 'grinding:assignment-issue', 'repair:return', 'transfer:confirm', 'repair:receive', 'qc:history', 'qc:good-issue', 'qc:repair-original',
-  ]))
+  && auth.hasPermission([...HANDOFF_READ_PERMISSIONS, ...QC_HANDOFF_ACTIONS]))
 const tabs = computed(() => [
   { name: 'progress', label: '生产计划', show: !props.code && auth.hasPermission('plan:progress') },
-  { name: 'stocking', label: '备料计划', show: !props.code && auth.hasPermission('plan:progress') },
-  { name: 'orders', label: '订单汇总', show: !props.code && auth.hasPermission('plan:progress') },
+  { name: 'stocking', label: '备料计划', show: !props.code && auth.hasPermission('preparation:progress') },
+  { name: 'orders', label: '客户订单', show: !props.code && auth.hasPermission('order:progress') },
   { name: 'schedule', label: props.code ? '工序任务' : '任务与排产',
     show: props.code ? props.code !== 'warehouse' && auth.hasPermission('department:work-order:view')
-      : auth.hasPermission(['plan:view', 'plan:progress']) },
+      : auth.hasPermission('plan:tasks') },
   { name: 'dispatch', label: '派工', show: canViewQuality.value || Boolean(props.code) && !['qc', 'warehouse'].includes(props.code)
-    && auth.user?.role === 'production' && auth.hasPermission('grinding:assign') },
-  { name: 'materials', label: props.code === 'warehouse' ? '库存' : ['qc', 'machining'].includes(props.code) ? '物料' : '物料与库存',
-    show: props.code === 'qc' ? auth.hasPermission(['material:view', 'qc:good-issue', 'qc:scrap-issue'])
-      : props.code === 'warehouse' ? auth.hasPermission('stock:view')
-        : auth.hasPermission(['material:view', 'stock:view', 'handoff:view']) },
+    && auth.user?.role === 'production'
+    && (auth.hasPermission('grinding:assign')
+      || (auth.hasPermission('material:view') && auth.hasPermission(DISPATCH_ACTIONS))) },
+  { name: 'materials', label: props.code === 'warehouse' ? (auth.hasPermission('stock:view') ? '库存' : '入库') : '物料',
+    show: props.code === 'qc' ? auth.hasPermission(['material:view', 'qc:good-in', 'qc:scrap-issue'])
+      : auth.user?.role === 'planner' ? auth.hasPermission(PMC_MATERIAL_PERMISSIONS)
+        : props.code === 'warehouse' ? auth.hasPermission(['stock:view', 'warehouse:manual-stock', 'warehouse:purchase-receive'])
+          : auth.hasPermission(['material:view', 'material:document']) },
   { name: 'requests', label: props.code === 'warehouse' ? '领料处理' : '领料申请',
     show: !['qc', 'stamp'].includes(props.code)
-      && auth.hasPermission(['material-request:view', 'material-request:ticket']) },
+      && auth.hasPermission(['material-request:view', 'material-request:ticket', 'material-request:create']) },
   { name: 'handoffs', label: '物料交接', show: includeSales.value || canReadQcTransfers.value
     || auth.hasPermission(HANDOFF_LIST_PERMISSIONS) },
   { name: 'ledger', label: '操作流水', show: auth.hasPermission('ledger:view') },
-  { name: 'reports', label: '计划报表', show: auth.hasPermission('plan:report-export') },
+  { name: 'reports', label: '计划报表', show: auth.hasPermission(['plan:report-view', 'plan:report-export']) },
 ].filter(item => item.show))
 watch([tabs, () => route.query.view, () => route.query.kind], () => {
   const view = route.query.view === 'progress' && route.query.kind === 'stocking' ? 'stocking' : route.query.view

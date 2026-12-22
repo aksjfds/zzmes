@@ -1,42 +1,78 @@
 <script setup lang="ts">
-import { FormDialog } from '@/shared/dialog'
+import { quantityIssue } from '@/shared/feedback/quantityMessage'
+import { formatFactoryCode } from '@/shared/format/factoryCode'
+import { OperationDialog } from '@/shared/dialog'
 import { warnInput } from '@/shared/feedback/actionMessage'
-import { computed, ref } from 'vue'
-import { useWorkshopAction, type Task } from './workshop'
+import { operationName } from '@/features/process-designer'
+import { computed, onMounted, ref } from 'vue'
+import { errorText, read, stampRemaining, useWorkshopAction, type InspectionDestination, type Task } from './workshop'
 
-const props = defineProps<{ task: Task }>()
+const props = defineProps<{ task: Task; output: boolean }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const { saving, error, save } = useWorkshopAction()
 const quantity = ref<number>()
-const remaining = computed(() => props.task.task_quantity - (props.task.stamp_input_quantity ?? props.task.task_quantity))
+const remaining = computed(() => stampRemaining(props.task))
+const action = props.output ? '出料' : '投料'
+const targets = ref<InspectionDestination[]>([])
+const target = ref<number>()
+const loading = ref(props.output)
+onMounted(async () => {
+  if (!props.output) return
+  try {
+    const { data } = await read<{ data: InspectionDestination[] }>('/workshop/stamp-outputs', { task_id: props.task.id })
+    targets.value = data
+    if (data.length === 1) target.value = data[0]?.qc_task_id
+    if (!data.length) error.value = '冲压下一步没有可用的质检工序'
+  } catch (cause) {
+    error.value = errorText(cause)
+  } finally {
+    loading.value = false
+  }
+})
 
 async function submit() {
-  if (saving.value) return false
+  if (saving.value || (props.output && !target.value)) return false
   const amount = quantity.value
-  if (!amount || !Number.isSafeInteger(amount) || amount < 1 || amount > remaining.value) {
-    error.value = warnInput('请输入 1 至 ' + remaining.value + ' 之间的整数')
+  if (amount != null && amount > remaining.value) {
+    error.value = warnInput(remaining.value === props.task.task_quantity
+      ? `${action}数量不能超过计划数 ${props.task.task_quantity} 件`
+      : `计划 ${props.task.task_quantity} 件，扣除已投料和已出料后，本次最多可${action} ${remaining.value} 件`)
     return false
   }
-  const result = await save('/workshop/stamp-inputs', '投料成功', { task_id: props.task.id, quantity: amount })
+  const issue = quantityIssue(action + '数量', amount)
+  if (issue) {
+    error.value = warnInput(issue)
+    return false
+  }
+  const body = { task_id: props.task.id, quantity: amount }
+  const result = props.output
+    ? await save('/workshop/stamp-outputs', '已开送检单，请到「物料交接」发出', { ...body, qc_task_id: target.value })
+    : await save('/workshop/stamp-inputs', '投料成功', body)
   if (result) emit('saved')
   return !!result
 }
 </script>
 
 <template>
-  <FormDialog :model-value="true" title="生产投料" @closed="emit('close')" size="sm" :busy="saving"
-    :submit="submit" submit-text="确认投料" :disabled="!remaining">
-    <ElForm label-width="100px" :disabled="saving" @submit.prevent="submit">
-      <ElFormItem label="计划号">{{ task.plan_no }}</ElFormItem>
-      <ElFormItem label="产品厂编">{{ task.product_code }}</ElFormItem>
-      <ElFormItem label="物料">{{ task.item_code }} · {{ task.item_name }}</ElFormItem>
-      <ElFormItem label="已投 / 计划">{{ task.stamp_input_quantity }} / {{ task.task_quantity }} 件</ElFormItem>
-      <ElFormItem label="剩余可投"><strong>{{ remaining }} 件</strong></ElFormItem>
-      <ElFormItem label="本次投料" required>
-        <ElInputNumber v-model="quantity" :controls="false" placeholder="请输入件数" @change="error = ''" />
+  <OperationDialog :section="action + '信息'"
+    :summary="{
+      计划号: task.plan_no, 厂编: formatFactoryCode(task), 物料: task.item_code + ' · ' + task.item_name,
+      计划: task.task_quantity, 已投料: task.stamp_input_quantity, 已出料: task.stamp_output_quantity, 剩余: remaining + ' 件',
+    }"
+    :model-value="true" :title="'生产' + action" @closed="emit('close')" :busy="saving"
+    :submit="submit" :submit-text="'确认' + action" :disabled="!remaining || (output && !target)">
+    <ElForm label-position="top" :disabled="saving || loading" @submit.prevent="submit">
+      <ElFormItem v-if="output" label="送检工序" required>
+        <ElSelect v-model="target" :loading="loading" :disabled="targets.length < 2" placeholder="选择质检工序">
+          <ElOption v-for="(option, index) in targets" :key="option.qc_task_id" :value="option.qc_task_id"
+            :label="(targets.length > 1 ? (index + 1) + ' · ' : '') + operationName(option.qc_node_code)" />
+        </ElSelect>
+      </ElFormItem>
+      <ElFormItem :label="'本次' + action" required>
+        <ElInputNumber v-model="quantity" :disabled="output && !targets.length" :controls="false" placeholder="请输入件数" @input="error = ''" />
       </ElFormItem>
     </ElForm>
-    <ElText type="info">投料后可在「派工」中安排加工。</ElText>
+    <ElText type="info">{{ output ? '出料后请到「物料交接」发出送检单。' : '投料后可在「派工」中安排加工。' }}</ElText>
     <ElAlert v-if="error" type="error" :title="error" :closable="false" />
-  </FormDialog>
+  </OperationDialog>
 </template>

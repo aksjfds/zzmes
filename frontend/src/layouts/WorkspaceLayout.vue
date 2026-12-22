@@ -4,7 +4,7 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import {
-  ADMIN_ACCOUNTS, PRODUCT_PERMISSIONS, PLAN_PERMISSIONS, DEPARTMENT_REPORT_PERMISSIONS,
+  ADMIN_ACCOUNTS, SALES_WORKSPACE_PERMISSIONS, PRODUCT_PERMISSIONS, PLAN_PERMISSIONS, DEPARTMENT_REPORT_PERMISSIONS,
   DEPARTMENT_WORKSPACE_PERMISSIONS, PROGRESS_VIEW_PERMISSIONS, WORKSHOP_CATALOG_PERMISSIONS,
 } from '@/permission/constants'
 import { getDefaultDashboardPath } from '@/permission/defaultRoute'
@@ -23,6 +23,7 @@ const links = computed(() => {
     { path: '/admin/accounts', label: '账户管理', icon: 'products' as const },
   ]
   const department = auth.user?.department_code
+  if (department === 'purchase') return []
   if (department) {
     return [
       ...(auth.hasPermission(DEPARTMENT_WORKSPACE_PERMISSIONS) ? [{ path: `/departments/${encodeURIComponent(department)}/work-orders`, label: '工作台', icon: 'progress' as const }] : []),
@@ -31,7 +32,7 @@ const links = computed(() => {
     ]
   }
   if (auth.user?.role === 'business') {
-    return auth.hasPermission(['sales:view', 'order:view'])
+    return auth.hasPermission([...SALES_WORKSPACE_PERMISSIONS, 'order:view'])
       ? [{ path: getDefaultDashboardPath(auth.user), label: '工作台', icon: 'progress' as const }]
       : []
   }
@@ -39,7 +40,7 @@ const links = computed(() => {
     ...(auth.hasPermission('sales:view') ? [{ path: '/sales-dispatch', label: '销售出库', icon: 'plans' as const }] : []),
     ...(auth.hasPermission('order:view') ? [{ path: '/customer-orders', label: '客户订单', icon: 'plans' as const }] : []),
     ...(auth.hasPermission(PRODUCT_PERMISSIONS.view) ? [{ path: '/products', label: '工程资料', icon: 'products' as const }] : []),
-    ...(auth.hasPermission(PLAN_PERMISSIONS.view) ? [
+    ...(auth.hasPermission([PLAN_PERMISSIONS.view, PLAN_PERMISSIONS.preparationView]) ? [
       { path: '/production-plans', label: '生产计划', icon: 'plans' as const },
     ] : []),
     ...(auth.hasPermission(PROGRESS_VIEW_PERMISSIONS) ? [{ path: '/department-work-orders', label: '生产进度', icon: 'progress' as const }] : []),
@@ -64,12 +65,13 @@ async function logout() {
 <template>
   <div class="workspace" :class="{ 'is-sidebar-collapsed': sidebarCollapsed }">
     <DetailDialog v-if="scanNotice" class="scan-notice" title="扫码提示" size="xs" @close="scanNotice = ''">
-      <span role="alert">{{ scanNotice }}</span>
+      <ElAlert :title="scanNotice" type="warning" show-icon :closable="false" />
     </DetailDialog>
     <a class="skip-link" href="#workspace-content">跳转到主要内容</a>
     <aside id="workspace-sidebar" class="workspace-sidebar">
-      <RouterLink :to="getDefaultDashboardPath(auth.user)" class="workspace-brand" aria-label="ZZ ERP 工作台首页">
-        <span class="brand-symbol">ZZ</span><span class="brand-text">ZZ ERP</span>
+      <RouterLink :to="getDefaultDashboardPath(auth.user)" class="workspace-brand" aria-label="ZZMES 工作台首页">
+        <img class="brand-symbol" src="/favicon.svg" alt="" width="40" height="40">
+        <span class="brand-text">ZZMES</span>
       </RouterLink>
       <div class="nav-label">工作空间</div>
       <nav aria-label="主要导航">
@@ -98,7 +100,7 @@ async function logout() {
 .is-sidebar-collapsed .nav-item { justify-content: center; padding-inline: 12px; }
 .workspace-sidebar { position: sticky; top: 0; height: 100dvh; padding: 28px 16px 24px; display: flex; flex-direction: column; border-right: 1px solid var(--erp-border); background: var(--erp-surface); }
 .workspace-brand { min-height: 44px; display: flex; gap: 12px; align-items: center; padding: 0 12px; color: var(--erp-text); font-size: 19px; font-weight: 700; letter-spacing: -.02em; }
-.brand-symbol { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--erp-primary); color: var(--erp-on-primary); font-size: 16px; }
+.brand-symbol { flex: none; }
 .nav-label { margin: 48px 16px 12px; font-size: 11px; font-weight: 600; color: var(--erp-text-muted); letter-spacing: .12em; }
 nav { display: grid; gap: 8px; }
 .nav-item { display: flex; min-height: 48px; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 8px; color: var(--erp-text-secondary); font-size: 14px; font-weight: 500; }

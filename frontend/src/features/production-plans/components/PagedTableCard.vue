@@ -11,6 +11,7 @@ const search = defineModel<string>('search')
   <DataTableCard :embedded="embedded" v-model:search="search" :search-placeholder="searchPlaceholder">
     <template #title>{{ title }}</template>
     <template #actions>
+      <slot name="before-refresh" />
       <ElButton :loading="page.loading.value" @click="page.refresh">刷新</ElButton>
       <slot name="actions" />
     </template>

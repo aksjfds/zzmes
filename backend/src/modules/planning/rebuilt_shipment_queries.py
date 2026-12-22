@@ -18,7 +18,7 @@ from modules.planning.persistence_rebuilt_inventory import (
 
 
 def _scope(actor):
-    p.require_grant(actor.permissions, "sales:view", p.STOCK_VIEW, p.WAREHOUSE_SALE_CONFIRM)
+    p.require_grant(actor.permissions, "sales:view", p.SALES_RECORDS)
     if actor.actor_role not in {"business", "production", "planner"}:
         raise DomainError("shipment_reader_denied", "无权查看销售出库", status_code=403)
     return shipment_visibility(actor)

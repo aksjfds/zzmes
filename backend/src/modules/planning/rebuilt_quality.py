@@ -21,6 +21,7 @@ from modules.planning.persistence_rebuilt_execution import (
 )
 from modules.planning.rebuilt_assignments import outcome
 from modules.planning.rebuilt_execution_facts import (
+    quality_result_permission,
     execution_quantity,
     execution_rows,
     fact_values,
@@ -105,7 +106,7 @@ def _write_result(session, journal, actor, binding, config, payload, record, sou
     quantity = inspection.received_quantity if inspection else execution_quantity(assignment, repair)
     counts = result_quantities(payload, quantity)
     allocations = allocate_results({source.source_ledger_line_id: source.quantity for source in sources},
-                                   counts, payload.allocations)
+                                   counts)
     targets = _result_targets(session, sources, allocations, assignment, task, config, inspection)
     lines, outputs = result_movements(sources, allocations, targets)
     number = f"Z-{journal.no}"
@@ -127,22 +128,15 @@ def _write_result(session, journal, actor, binding, config, payload, record, sou
 def record_direct_result(session, journal, actor, binding, config, payload):
     if binding.repair_no and inspection_targets(session, binding, config):
         raise DomainError("inspection_required", "本次加工必须实际经过QC，不能由生产文员直接登记")
-    record, sources, source_ids = submission_sources(session, actor, binding, config, payload)
-    if source_ids and payload.allocations:
-        allocations = []
-        for row in payload.allocations:
-            if row.source_ledger_line_id not in source_ids:
-                raise DomainError("inspection_source_invalid", "结果来源不属于本张执行单")
-            allocations.append(row.model_copy(update={"source_ledger_line_id": source_ids[row.source_ledger_line_id]}))
-        payload = payload.model_copy(update={"allocations": allocations})
+    permission = p.REPAIR_RESULT if binding.repair_no else p.GRIND_RESULT
+    record, sources = submission_sources(session, actor, binding, config, payload, permission)
     return _write_result(session, journal, actor, binding, config, payload, record, sources, None, None)
 
 
 def record_quality_result(session, journal, actor, binding, config, payload):
     if binding.result_no is not None:
         raise DomainError("inspection_result_exists", "本单已录入结果", status_code=409)
-    assignment, repair, _ = execution_rows(session, binding)
-    permission = p.QC_REINSPECT if repair else p.QC_INSPECT
+    permission = quality_result_permission(session, binding)
     if actor.position not in {"supervisor", "clerk"}:
         raise DomainError("inspection_actor_denied", "须由品质部主管或授权文员录入结果", status_code=403)
     quality, inspection = require_quality_result_access(session, actor, binding.quality_assignment_no, permission)

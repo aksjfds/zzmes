@@ -11,6 +11,8 @@ MODULE = ModuleDescriptor(
         "operation_task",
         "warehouse_bin",
         "stock",
+        "purchase_order",
+        "purchase_receipt",
         "stock_progress",
         "stock_progress_operation",
         "stock_progress_process",

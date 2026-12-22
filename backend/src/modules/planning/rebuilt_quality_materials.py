@@ -1,4 +1,4 @@
-"""Pending QC inbound lots, grouped only after workshop and source checks."""
+"""Inbound results scoped by responsible workshop and available sources."""
 
 from domain import permissions as p
 from sqlalchemy import and_, case, func, or_, select
@@ -15,7 +15,30 @@ from modules.planning.persistence_rebuilt_inventory import (
 from modules.planning.persistence_rebuilt_plans import StockingPlanItem
 from modules.planning.rebuilt_plan_queries import task_plan_statement
 from modules.planning.rebuilt_read_paging import read_list_page
-from modules.planning.rebuilt_record_scope import inspection_visibility
+from modules.planning.rebuilt_record_scope import inspection_visibility, result_visibility
+
+
+def direct_scrap_results(session, actor, *, balances=None, numbers=None):
+    output, source, balance = InspectionResultOutput, StockSourceBalance, StockInOperation
+    result = InspectionResult
+    remaining = func.sum(source.remaining_quantity - source.reserved_quantity)
+    claimed = select(MaterialMoveLine.id).where(
+        MaterialMoveLine.inspection_result_no == result.no, MaterialMoveLine.result_type == "scrap",
+    ).exists()
+    query = select(balance.id.label("balance_id"), result.no.label("result_no"), remaining.label("quantity")).select_from(
+        output,
+    ).join(result, result.no == output.inspection_result_no).join(
+        source, source.source_ledger_line_id == output.ledger_line_id,
+    ).join(balance, balance.id == source.stock_in_operation_id).where(
+        result.inspection_no.is_(None), result_visibility(session, actor), output.result_type == "scrap", ~claimed,
+        balance.department_code == actor.department_code, balance.quality_status == "scrap",
+        balance.work_status == "pending_scrap", balance.stock_id == result.stock_id,
+    ).group_by(balance.id, result.no, result.scrap_quantity).having(remaining == result.scrap_quantity, remaining > 0)
+    if balances is not None:
+        query = query.where(balance.id.in_(balances))
+    if numbers is not None:
+        query = query.where(result.no.in_(numbers))
+    return session.execute(query.order_by(result.no))
 
 
 def _available_results(session, actor, kinds):
@@ -58,6 +81,7 @@ def _inbound_groups(source):
     return select(
         func.min(results.id).label("id"), results.stock_id, results.result_type,
         func.sum(results.quantity).label("quantity"),
+        func.array_agg(tasks.c.plan_no.distinct()).filter(tasks.c.frozen).label("frozen_plan_nos"),
         func.array_agg(aggregate_order_by(results.result_no, results.result_no)).label("result_nos"),
         func.array_agg(aggregate_order_by(tasks.c.plan_no.distinct(), tasks.c.plan_no)).label("plan_nos"),
     ).select_from(tasks).join(source, results.task_id == tasks.c.id).join(
@@ -72,15 +96,15 @@ def _inbound_groups(source):
 def list_quality_materials(session, actor, *, page_number=None, cursor=None, limit=50):
     if actor.actor_role != "production" or actor.department_code != "qc":
         raise DomainError("quality_material_denied", "仅品质部可查看待入库物料", status_code=403)
-    p.require_grant(actor.permissions, p.MATERIAL_VIEW, p.QC_GOOD, p.QC_SCRAP)
-    kinds = [kind for kind, grant in (("passed", p.QC_GOOD), ("scrap", p.QC_SCRAP))
+    p.require_grant(actor.permissions, p.MATERIAL_VIEW, p.QC_IN, p.QC_SCRAP)
+    kinds = [kind for kind, grant in (("passed", p.QC_IN), ("scrap", p.QC_SCRAP))
              if grant in actor.permissions or p.MATERIAL_VIEW in actor.permissions]
     results = _available_results(session, actor, kinds).subquery()
     groups = _inbound_groups(results).subquery()
     labels = material_labels_projection()
     query = select(
-        groups.c.id, groups.c.result_type, groups.c.result_nos, groups.c.plan_nos, groups.c.quantity,
-        Stock.product_code, Stock.version, Stock.edition, Stock.item_code, labels.c.item_name,
+        groups.c.id, groups.c.result_type, groups.c.result_nos, groups.c.plan_nos, groups.c.frozen_plan_nos, groups.c.quantity,
+        Stock.product_code, Stock.version, Stock.edition, Stock.item_code, labels.c.item_name, labels.c.product_name,
     ).select_from(groups).join(Stock, Stock.id == groups.c.stock_id).join(labels, and_(
         labels.c.product_code == Stock.product_code, labels.c.version == Stock.version,
         labels.c.item_code == Stock.item_code,
@@ -90,9 +114,15 @@ def list_quality_materials(session, actor, *, page_number=None, cursor=None, lim
 
 
 def require_inbound_group(session, actor, kind, numbers):
+    if actor.actor_role == "production" and actor.department_code != "qc" and kind == "scrap":
+        p.require_grant(actor.permissions, p.SCRAP_IN)
+        rows = direct_scrap_results(session, actor, numbers=numbers).all()
+        if len(rows) != len(numbers) or len({row.balance_id for row in rows}) != 1:
+            raise DomainError("inbound_group_changed", "报废物料已变化或不可合并，请刷新后重试", status_code=409)
+        return
     if actor.actor_role != "production" or actor.department_code != "qc":
         raise DomainError("quality_material_denied", "仅品质部可合并入库", status_code=403)
-    p.require_grant(actor.permissions, p.QC_GOOD if kind == "passed" else p.QC_SCRAP)
+    p.require_grant(actor.permissions, p.QC_IN if kind == "passed" else p.QC_SCRAP)
     results = _available_results(session, actor, (kind,)).where(InspectionResult.no.in_(numbers)).subquery()
     group = _inbound_groups(results).having(func.count() == len(numbers))
     if session.execute(group).first() is None:

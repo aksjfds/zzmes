@@ -101,7 +101,7 @@ def order_statuses(session, numbers):
 def order_line_projection(order_numbers):
     item = CustomerOrderItem
     return select(
-        item.id, item.customer_product_code,
+        item.id, item.order_no, item.customer_product_code, item.quantity, item.delivered_quantity,
         func.row_number().over(partition_by=item.order_no, order_by=item.id).label("order_line_no"),
     ).where(item.order_no.in_(order_numbers)).subquery()
 

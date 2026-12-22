@@ -1037,3 +1037,37 @@ class StockSourceBalance(Base):
     stock_in_transit_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     remaining_quantity: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     reserved_quantity: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+
+
+class PurchaseOrder(Base):
+    __tablename__ = "purchase_order"
+    __table_args__ = (
+        ForeignKeyConstraint(["task_id"], ["operation_task.id"], name="purchase_order_task_id_fkey"),
+        CheckConstraint("quantity BETWEEN 1 AND 9007199254740991", name="ck_purchase_order_quantity"),
+        Index("idx_purchase_order_task", "task_id"),
+    )
+    no: Mapped[str] = mapped_column(Text, primary_key=True)
+    task_id: Mapped[int] = mapped_column(BigInteger)
+    quantity: Mapped[int] = mapped_column(BigInteger)
+
+
+class PurchaseReceipt(Base):
+    __tablename__ = "purchase_receipt"
+    __table_args__ = (
+        ForeignKeyConstraint(["ledger_no"], ["operation_ledger.no"], name="purchase_receipt_ledger_no_fkey", deferrable=True, initially="DEFERRED"),
+        ForeignKeyConstraint(["purchase_no"], ["purchase_order.no"], name="purchase_receipt_purchase_no_fkey"),
+        ForeignKeyConstraint(["warehouse_code"], ["warehouse_bin.code"], name="purchase_receipt_warehouse_code_fkey"),
+        CheckConstraint("received BETWEEN 1 AND 9007199254740991 AND accepted >= 0 AND returned >= 0 "
+                        "AND received = accepted + returned", name="ck_purchase_receipt_quantities"),
+        CheckConstraint("length(note) <= 1000 AND (returned = 0 OR coalesce(btrim(note), '') <> '')",
+                        name="ck_purchase_receipt_note"),
+        Index("idx_purchase_receipt_order", "purchase_no"),
+        Index("idx_purchase_receipt_bin", "warehouse_code"),
+    )
+    ledger_no: Mapped[str] = mapped_column(Text, primary_key=True)
+    purchase_no: Mapped[str] = mapped_column(Text)
+    warehouse_code: Mapped[str] = mapped_column(Text)
+    received: Mapped[int] = mapped_column(BigInteger)
+    accepted: Mapped[int] = mapped_column(BigInteger)
+    returned: Mapped[int] = mapped_column(BigInteger)
+    note: Mapped[str | None] = mapped_column(Text)

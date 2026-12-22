@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from authorization import require_any_permission
-from domain.permissions import PLAN_VIEW, PRODUCT_ADD, PRODUCT_EDIT, PRODUCT_VIEW
+from domain.permissions import CUSTOMER_ADD, PLAN_VIEW, PREPARATION_VIEW, PRODUCT_VIEW
 from fastapi import APIRouter, Depends, Query, status
 from modules.sales.api import create_customer, list_rebuilt_customers
 from schemas.customers import (
@@ -10,8 +10,8 @@ from schemas.customers import (
     RebuiltCustomerListEnvelope,
 )
 
-CustomerReader = Annotated[dict, Depends(require_any_permission(PRODUCT_VIEW, PLAN_VIEW, 'order:view'))]
-CustomerWriter = Annotated[dict, Depends(require_any_permission(PRODUCT_ADD, PRODUCT_EDIT, csrf=True))]
+CustomerReader = Annotated[dict, Depends(require_any_permission(PRODUCT_VIEW, PLAN_VIEW, PREPARATION_VIEW, 'order:view'))]
+CustomerWriter = Annotated[dict, Depends(require_any_permission(CUSTOMER_ADD, csrf=True))]
 
 rebuilt_router = APIRouter(prefix="/customers", tags=["customers"])
 

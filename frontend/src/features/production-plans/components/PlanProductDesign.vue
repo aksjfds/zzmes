@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { useDialogRequest } from '@/shared/dialog'
+import { formatFactoryCode } from '@/shared/format/factoryCode'
+import { DialogSummary, useDialogRequest } from '@/shared/dialog'
 import { onMounted, ref } from 'vue'
 import { ProductDesignPreview, queryProductEdition, type ProductEditionKey, type ProductEditionDetail } from '@/features/process-designer'
 import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
@@ -27,11 +28,11 @@ onMounted(load)
   <section v-loading="loading" class="design-view">
     <LoadErrorAlert :message="error" :loading="loading" @retry="load" />
     <template v-if="design">
-      <header><h2>{{ design.product_code }} · {{ design.product_name }} · {{ design.version }} / {{ design.edition }}</h2><ElTag type="info">只读</ElTag></header>
+      <DialogSummary :items="{ 厂编: formatFactoryCode(design), 产品: design.product_name, 权限: '只读' }" />
       <ProductDesignPreview :detail="design" />
     </template>
   </section>
 </template>
 <style scoped>
-.design-view { min-height: 180px; } header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; } h2 { margin: 0; font-size: 20px; }
+.design-view { min-height: 180px; }
 </style>

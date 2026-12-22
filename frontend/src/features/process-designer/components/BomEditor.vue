@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { useConfirm } from '@/shared/dialog'
+import { quantityIssue } from '@/shared/feedback/quantityMessage'
+import { DialogQuantity, useConfirm } from '@/shared/dialog'
 import ResizableTable from '@/shared/table/ResizableTable.vue'
 import { materialIdentity, materialIdentityColumns } from '@/shared/format/materialIdentity'
 import { useCompactViewport } from '@/shared/layout/useCompactViewport'
@@ -32,7 +33,7 @@ function update(index: number, field: keyof BomItem, value: string | number | un
   const rows = props.modelValue.map((item) => ({ ...item }))
   const row = rows[index]
   if (!row) return
-  Object.assign(row, { [field]: field === 'usage_quantity' ? (value ?? 1) : value })
+  Object.assign(row, { [field]: value })
   emit('update:modelValue', rows)
 }
 
@@ -73,8 +74,8 @@ watch(factoryPrefix, (prefix, previous) => {
 function fieldError(index: number, field: 'part_name' | 'part_code' | 'usage_quantity') {
   const item = props.modelValue[index]
   if (!item) return '必填'
-  if (field === 'usage_quantity') return item.usage_quantity > 0 ? '' : '必须大于 0'
-  if (!item[field].trim()) return '必填'
+  if (field === 'usage_quantity') return quantityIssue('用量', item.usage_quantity)
+  if (!item[field].trim()) return field === 'part_code' ? '请填写厂编' : '请填写名称'
   if (
     field === 'part_code'
     && props.modelValue.some((row, rowIndex) =>
@@ -148,12 +149,11 @@ function bomIdentity(row: BomItem) { return { ...row, part_no: row.part_code, fa
         <template #default="{ row, $index }">
           <span v-if="readonly" class="readonly-value numeric">{{ row.usage_quantity }}</span>
           <ElFormItem v-else :error="fieldError($index, 'usage_quantity')">
-            <ElInputNumber
+            <DialogQuantity label="配件用量"
               :model-value="row.usage_quantity"
               :disabled="saving || structureLocked"
               :min="1"
               :step="1"
-              :precision="0"
               :aria-label="`第 ${$index + 1} 行用量`"
               @update:model-value="update($index, 'usage_quantity', $event)"
             />

@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { getApiErrorDetail } from '@/api/request'
-import { DetailDialog, StepDialog, useDialogRequest } from '@/shared/dialog'
+import { DialogSummary, DialogTable, DetailDialog, StepDialog, useDialogRequest } from '@/shared/dialog'
 import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
 import DataTableCard from '@/shared/layout/DataTableCard.vue'
 import ResizableTable from '@/shared/table/ResizableTable.vue'
+import TableIdentity from '@/shared/table/TableIdentity.vue'
 import { queryProcessSets, type ProcessSetRecord, type SetScope } from '../processSets'
 import ProcessSetCreator from './ProcessSetCreator.vue'
 
-const props = defineProps<{ departmentCode: string; scopes: SetScope[]; canCreate: boolean }>()
+const props = defineProps<{ departmentCode: string; scopes: SetScope[]; canView: boolean; canCreate: boolean }>()
 const keyword = ref('')
 const rows = ref<ProcessSetRecord[]>([])
 const page = ref(1)
@@ -27,7 +28,7 @@ function scopeLabel(row: ProcessSetRecord) {
 }
 
 function processNames(row: ProcessSetRecord) {
-  return row.members.map(member => member.process_name).join('、')
+  return row.members.map(member => member.process_name).join(' → ')
 }
 
 async function load(pageNumber: number, signal = startRequest()) {
@@ -41,13 +42,14 @@ async function load(pageNumber: number, signal = startRequest()) {
     cursors.value.length = pageNumber
     if (result.next_before_id != null) cursors.value.push(result.next_before_id)
   } catch (cause) {
-    if (!signal.aborted) error.value = getApiErrorDetail(cause)?.message || '集合加载失败'
+    if (!signal.aborted) error.value = getApiErrorDetail(cause)?.message || '路线加载失败'
   } finally {
     if (!signal.aborted) loading.value = false
   }
 }
 
 watch(keyword, (_, previous, onCleanup) => {
+  if (!props.canView) return
   rows.value = []
   cursors.value = [undefined]
   page.value = 1
@@ -64,32 +66,36 @@ watch(keyword, (_, previous, onCleanup) => {
 
 function created() {
   creating.value = false
+  if (!props.canView) return
   if (keyword.value) keyword.value = ''
   else void load(1)
 }
 </script>
 
 <template>
-  <DataTableCard v-model:search="keyword" search-placeholder="厂编、品名、版本或工艺"
+  <DataTableCard :search="canView ? keyword : undefined" @update:search="keyword = $event" search-placeholder="厂编、品名、版本或工艺"
     :search-maxlength="200" :search-loading="loading">
-    <template #title>工艺集合</template>
+    <template #title>工艺路线</template>
     <template #actions>
-      <ElButton :loading="loading" @click="load(1)">刷新</ElButton>
-      <ElButton v-if="canCreate" type="primary" @click="creating = true">新建集合</ElButton>
+      <ElButton v-if="canView" :loading="loading" @click="load(1)">刷新</ElButton>
+      <ElButton v-if="canCreate" type="primary" @click="creating = true">新建路线</ElButton>
     </template>
     <LoadErrorAlert :message="error" :loading="loading" @retry="load(1)" />
-    <ResizableTable v-loading="loading" width-key="catalog.process-sets" :data="rows" row-key="id"
-      :empty-text="error ? '加载失败' : keyword.trim() ? '无匹配集合' : '暂无工艺集合'">
-      <ElTableColumn prop="product_code" label="产品厂编" min-width="150" />
-      <ElTableColumn prop="product_name" label="品名" min-width="140" />
+    <ResizableTable v-if="canView" v-loading="loading" width-key="catalog.process-sets" :data="rows" row-key="id"
+      :empty-text="error ? '加载失败' : keyword.trim() ? '无匹配路线' : '暂无工艺路线'">
+      <ElTableColumn label="厂编" min-width="165">
+        <template #default="{ row }">
+          <TableIdentity :primary="row.product_code" :secondary="row.product_name" />
+        </template>
+      </ElTableColumn>
       <ElTableColumn label="适用范围" min-width="120">
         <template #default="{ row }">{{ scopeLabel(row) }}</template>
       </ElTableColumn>
-      <ElTableColumn prop="set_version" label="集合版本" min-width="110" />
+      <ElTableColumn prop="set_version" label="路线版本" min-width="110" />
       <ElTableColumn label="加工工艺" min-width="230">
         <template #default="{ row }">{{ processNames(row) }}</template>
       </ElTableColumn>
-      <ElTableColumn label="操作" width="90">
+      <ElTableColumn label="操作" fixed="right" :show-overflow-tooltip="false" width="90">
         <template #default="{ row }"><ElButton link type="primary" @click="selected = row">详情</ElButton></template>
       </ElTableColumn>
     </ResizableTable>
@@ -97,16 +103,17 @@ function created() {
       layout="prev, pager, next" @current-change="load" />
   </DataTableCard>
 
-  <DetailDialog v-if="selected" :title="'工艺集合 · ' + selected.set_version" size="md" @closed="selected = undefined">
-    <p>{{ selected.product_code }} · {{ selected.product_name }} · {{ scopeLabel(selected) }}</p>
-    <ElTable :data="selected.members" row-key="process_code" max-height="45vh">
+  <DetailDialog v-if="selected" :title="'工艺路线 · ' + selected.set_version" size="md" @closed="selected = undefined">
+    <DialogSummary :items="{ 厂编: selected.product_code, 产品: selected.product_name, 适用范围: scopeLabel(selected) }" />
+    <DialogTable title="加工工艺" :rows="selected.members" row-key="process_code" max-height="45vh">
+      <ElTableColumn type="index" label="步骤" width="65" />
       <ElTableColumn prop="process_code" label="工艺编号" min-width="130" />
       <ElTableColumn prop="process_name" label="工艺名称" min-width="150" />
       <ElTableColumn prop="unit_price" label="加工单价" align="right" min-width="120" />
-    </ElTable>
+    </DialogTable>
   </DetailDialog>
 
-  <StepDialog v-if="canCreate && creating" :title="preview ? '确认创建' : '新建集合'" size="lg"
+  <StepDialog v-if="canCreate && creating" :title="preview ? '确认创建' : '新建路线'" size="lg"
     :step="preview ? 'preview' : 'edit'" :back-text="preview ? '返回编辑' : undefined"
     :busy="saving" @back="creator?.edit()" @closed="creating = false">
     <ProcessSetCreator ref="creator" :department-code="departmentCode" :scopes="scopes"

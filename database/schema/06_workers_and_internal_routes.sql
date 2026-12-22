@@ -21,7 +21,10 @@ CREATE TABLE process_set_member (
     process_set_id BIGINT NOT NULL,
     process_code TEXT NOT NULL,
     unit_price NUMERIC(18, 6),
+    step_no INTEGER NOT NULL,
     PRIMARY KEY (process_set_id, process_code),
+    CONSTRAINT uq_process_set_member_step UNIQUE (process_set_id, step_no),
+    CONSTRAINT ck_process_set_member_step CHECK (step_no > 0),
     CONSTRAINT ck_process_set_member_unit_price_5 CHECK (unit_price >= 0)
 );
 

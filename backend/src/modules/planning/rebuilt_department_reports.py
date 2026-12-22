@@ -42,12 +42,11 @@ def _authorize(actor, department, kind, export):
     if kind in {"quality", "qc_workers"} and department != "qc" or kind == "grinding_workers" and department != "polishing":
         raise DomainError("report_department_mismatch", "该报表不适用于所选部门", status_code=422)
     if actor.actor_role == "planner":
-        p.require_grant(actor.permissions, p.PLAN_REPORT)
+        p.require_grant(actor.permissions, p.PLAN_REPORT if export else p.PLAN_REPORT_VIEW)
         return
     if actor.actor_role != "production" or actor.department_code != department:
         raise DomainError("report_scope_denied", "只能查看负责部门报表", status_code=403)
-    key = {"assignments": "issues", "quality": "qc_workers"}.get(kind, kind)
-    p.require_grant(actor.permissions, p.REPORT_PERMISSIONS[key][1 if export else 0])
+    p.require_grant(actor.permissions, p.REPORT_PERMISSIONS[kind][1 if export else 0])
 
 
 def _identity(task, labels, item=None):

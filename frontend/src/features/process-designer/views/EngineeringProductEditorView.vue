@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { showActionError } from '@/shared/feedback/actionMessage'
+import { errorMessage, showActionError } from '@/shared/feedback/actionMessage'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDiscardConfirm } from '@/shared/dialog'
@@ -48,10 +48,6 @@ function openEdition({ product_code, version, edition }: ProductEditionKey) {
   return router.replace({ name: 'engineering-product-edit', query: { product_code, version, edition } })
 }
 
-function message(error: unknown) {
-  return getApiErrorDetail(error)?.message ?? (error instanceof Error ? error.message : '工程资料操作失败')
-}
-
 async function load() {
   const current = ++request
   loadError.value = ''
@@ -74,7 +70,7 @@ async function load() {
     editions.value = list
     apply(detail)
   } catch (error) {
-    if (request === current) loadError.value = message(error)
+    if (request === current) loadError.value = errorMessage(error, '工程资料加载失败')
   } finally {
     if (request === current) loading.value = false
   }
@@ -108,7 +104,7 @@ async function commit(action: () => Promise<ProductEditionDetail>, success: stri
     }
     return true
   } catch (error) {
-    showActionError(error, message(error))
+    showActionError(error, '工程资料保存失败')
     const element = getApiErrorDetail(error)?.element_id
     if (element && (section.value === 'route' || !section.value)) flowEditor.value?.focusElement(element)
     return false
@@ -171,7 +167,7 @@ onScopeDispose(() => { request++ })
         </ElForm>
         <header>
           <h2>版本客编</h2>
-          <ElButton v-if="product && !busy" v-permission="PRODUCT_PERMISSIONS.edit" @click="section = 'customer-codes'">编辑客编</ElButton>
+          <ElButton v-if="product && !busy" v-permission="PRODUCT_PERMISSIONS.codes" @click="section = 'customer-codes'">编辑客编</ElButton>
           <div v-if="section === 'customer-codes'">
             <ElButton type="primary" :disabled="!dirty" :loading="saving" @click="saveChanges">保存</ElButton>
             <ElButton :disabled="saving" @click="cancel">取消</ElButton>

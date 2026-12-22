@@ -135,7 +135,7 @@ BEGIN
     IF p_operation_no IS NULL OR btrim(p_operation_no) = '' THEN
         RAISE EXCEPTION 'Missing operation number' USING ERRCODE = '23502';
     END IF;
-    PERFORM pg_advisory_xact_lock(hashtextextended('zzerp:operation-seal:' || p_operation_no, 0));
+    PERFORM pg_advisory_xact_lock(hashtextextended('zzmes:operation-seal:' || p_operation_no, 0));
     IF EXISTS (SELECT 1 FROM operation_ledger WHERE no = p_operation_no) THEN
         RAISE EXCEPTION 'Operation % is already sealed', p_operation_no USING ERRCODE = '55000';
     END IF;

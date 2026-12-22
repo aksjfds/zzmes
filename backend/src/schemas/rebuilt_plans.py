@@ -109,6 +109,9 @@ class ProcessSetChoice(RevisionInput):
 
 class PlanItemData(PlanItemInput):
     id: int
+    product_name: str | None = None
+    first_due_date: date | None = None
+    last_due_date: date | None = None
     completed_quantity: int
 
 
@@ -120,6 +123,7 @@ class ProductionItemData(PlanItemData):
 class StockingItemData(PlanItemData):
     item_kind: Literal["finished", "part"]
     part_code: str | None
+    part_name: str | None = None
     route_id: int
     first_node_code: str | None
     entry_point_code: str | None
@@ -143,6 +147,8 @@ class PlanData(PlanContract):
 
 
 class ProductionPlanData(PlanData):
+    order_date: date | None = None
+    delivery_date: date | None = None
     order_status: OrderStatus
     kind: Literal["production"]
     order_no: str
@@ -168,6 +174,7 @@ class PlanListEnvelope(PlanContract):
 
 
 class OrderPlanLink(EditionSelection):
+    frozen: bool
     order_no: str
     plan_no: str
     status: PlanStatus
@@ -210,9 +217,12 @@ class TaskProcessSet(PlanContract):
 
 
 class OperationTaskData(EditionSelection):
+    upstream: list[str]
+    downstream: list[str]
     supports_process_set: bool
     process_set: TaskProcessSet | None
     stamp_input_quantity: int | None
+    stamp_output_quantity: int
     id: int
     plan_type: PlanKind
     plan_id: int
@@ -270,7 +280,7 @@ class ScheduleEnvelope(PlanContract):
 
 class FormalPreparationEntryData(PlanContract):
     entry_node_code: str
-    qc_node_code: str
+    qc_node_code: str | None
     operation_node_code: str
 
 

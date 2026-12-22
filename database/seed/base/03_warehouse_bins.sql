@@ -7,4 +7,5 @@ INSERT INTO warehouse_bin (code, name, department_code) VALUES
     ('WH-06', '报废仓', 'warehouse'),
     ('WH-07', '组装物料仓', 'assembly'),
     ('WH-08', '辅料仓', 'warehouse'),
+    ('WH-09', '外购件仓', 'warehouse'),
     ('DW-SURFACE', '抛光中转仓', 'polishing');

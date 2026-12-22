@@ -14,9 +14,9 @@ from application.rebuilt_operations import execute_operation
 from database import SessionLocal
 
 
-def _lock(session, task_ids, *, documents=(), cleanup=False, completed=False):
+def _lock(session, task_ids, *, documents=(), cleanup=False):
     references = discover_task_references(session, task_ids)
-    lock_material_subjects(session, references, documents=documents, allows_cleanup=cleanup, allows_completed=completed)
+    lock_material_subjects(session, references, documents=documents, allows_cleanup=cleanup)
     return {row.id: row for row in references}
 
 
@@ -39,7 +39,9 @@ def create_outbound(payload, *, request_id, actor):
 
 def _result_command(payload, request_id, actor, *, internal):
     def perform(session, journal):
-        numbers = [payload.result_no] if internal else [payload.result_no, *payload.additional_result_nos]
+        selection = api.internal_selection(session, actor, payload) if internal else None
+        numbers = (sorted({number for _, number, _ in selection}) if internal
+                   else [payload.result_no, *payload.additional_result_nos])
 
         def discover():
             return tuple(execution_api.discover_execution(session, result_no=no) for no in numbers)
@@ -54,7 +56,9 @@ def _result_command(payload, request_id, actor, *, internal):
             raise DomainError("material_result_changed", "本次检验关联已变化，请重试", status_code=409)
         policy = MaterialPolicy(session)
         if internal:
-            return api.create_internal_handoff(session, journal, actor, before[0], payload, policy.transfer)
+            if api.internal_selection(session, actor, payload) != selection:
+                raise DomainError("transfer_changed", "可移料数量已变化，请刷新", status_code=409)
+            return api.create_internal_handoff(session, journal, actor, before, payload, policy.transfer, selection)
         return api.create_inbound_handoff(session, journal, actor, before[0], payload, policy.inbound,
                                           additional_bindings=before[1:])
     return execute_operation(request_id, actor, "material_move_internal_create" if internal else "material_move_inbound_create",
@@ -74,13 +78,12 @@ def act_document(document_no, payload, *, request_id, actor):
         if payload.action == "send":
             task_ids = api.send_task_ids(session, actor, document_no)
             if task_ids:
-                _lock(session, task_ids, completed=True)
+                _lock(session, task_ids, cleanup=True)
             return api.send_document(session, journal, actor, document_no)
         if payload.action == "cancel":
             return api.cancel_document(session, journal, actor, document_no, payload.reason or "取消单据")
         before = api.discover_material(session, move_no=document_no)
-        ordinary = before.move_type in {"requisition", "operation_transfer"}
-        _lock(session, before.task_ids, documents=before.documents, cleanup=not ordinary, completed=ordinary)
+        _lock(session, before.task_ids, documents=before.documents, cleanup=True)
         if api.discover_material(session, move_no=document_no) != before:
             raise DomainError("document_changed", "单据已变化，请重试", status_code=409)
         return api.receive_handoff(session, journal, actor, document_no, payload)
@@ -113,24 +116,12 @@ def request_stock(task_id, *, actor, **filters):
     return _read(read)
 
 
-def source_options(balance_id, *, actor, task_id=None, **filters):
-    def read(session):
-        task = discover_task_references(session, [task_id])[0] if task_id is not None else None
-        return api.warehouse_source_options(session, actor, balance_id, task=task,
-                                             eligible=MaterialPolicy(session).request if task else None, **filters)
-    return _read(read)
-
-
 def request_tasks(actor, **filters):
     return _read(lambda session: api.list_request_tasks(session, actor, **filters))
 
 
 def list_requests(actor, **filters):
     return _read(lambda session: api.list_requests(session, actor, **filters))
-
-
-def get_request(number, *, actor):
-    return _read(lambda session: api.read_request(session, actor, number))
 
 
 def _document_actors(session, result):
@@ -154,8 +145,8 @@ def list_material_documents(actor, **filters):
                  history=True)
 
 
-def get_material_document(number, *, actor):
-    return _read(lambda session: _document_actors(session, api.read_material_document(session, actor, number)),
+def get_material_document(number, *, actor, scan=False):
+    return _read(lambda session: _document_actors(session, api.read_material_document(session, actor, number, scan=scan)),
                  history=True)
 
 
@@ -166,3 +157,31 @@ def result_destinations(number, kind, *, actor):
         policy = MaterialPolicy(session, bin_codes=[row["code"] for row in bins])
         return api.result_destination_options(session, actor, binding, kind, policy.destinations)
     return _read(read)
+
+
+def stock_editions(actor, keyword):
+    return _read(lambda session: api.stock_editions(session, actor, keyword))
+
+
+def stock_entry_options(actor, payload):
+    return _read(lambda session: api.stock_entry_options(session, actor, payload, MaterialPolicy(session).catalog))
+
+
+def register_stock(payload, *, request_id, actor):
+    def perform(session, journal):
+        lock_material_subjects(session, (), products=(payload.product_code,))
+        return api.register_stock(session, journal, actor, payload, MaterialPolicy(session).catalog)
+
+    return execute_operation(request_id, actor, "manual_stock", payload, MaterialOperationEnvelope, perform)
+
+
+def purchase_options(actor, after_id, limit):
+    return _read(lambda session: api.purchase_options(session, actor, after_id, limit))
+
+
+def receive_purchase(payload, *, request_id, actor):
+    def perform(session, journal):
+        tasks = discover_task_references(session, [payload.task_id])
+        lock_material_subjects(session, tasks, write_task_ids={payload.task_id})
+        return api.receive_purchase(session, journal, actor, payload)
+    return execute_operation(request_id, actor, "purchase_receipt", payload, MaterialOperationEnvelope, perform)

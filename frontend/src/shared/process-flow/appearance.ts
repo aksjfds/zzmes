@@ -71,7 +71,7 @@ export function processFlowNodeAnchors(node: NodeGeometry) {
 
 export const processNodeColors = {
   part: { label: '配件', fill: '#bdc3f7' },
-  department: { label: '冲压 / 外购', fill: '#fdd0a2' },
+  department: { label: '冲压 / 外购入库', fill: '#fdd0a2' },
   processing: { label: '加工与装配', fill: '#f1aaa8' },
   outsource: { label: OUTSOURCE_NODE_NAME, fill: '#a5e4e8' },
   finished: { label: '成品入库', fill: '#bfe7c5' },

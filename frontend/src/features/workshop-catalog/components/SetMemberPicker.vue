@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SearchFilters from '@/shared/layout/SearchFilters.vue'
 import { SelectDialog } from '@/shared/dialog'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { getApiErrorDetail } from '@/api/request'
@@ -41,11 +42,11 @@ function choose(selection: SetProcess[]) {
 </script>
 
 <template>
-  <SelectDialog :title="'选择工艺 · ' + scope.label" :rows="rows" row-key="code"
+  <SelectDialog size="complex" :title="'选择工艺 · ' + scope.label" :rows="rows" row-key="code"
     :loading="loading" :disabled="!!error" empty-text="暂无匹配的已启用工艺"
     @confirm="choose" @closed="emit('close')">
     <template #search>
-      <ElInput v-model="keyword" clearable maxlength="100" placeholder="名称、编号或车间" />
+      <SearchFilters v-model:search="keyword" :maxlength="100" placeholder="名称、编号或车间" />
       <LoadErrorAlert :message="error" :loading="loading" @retry="load(next ?? undefined)" />
     </template>
     <ElTableColumn prop="name" label="工艺" min-width="130" />

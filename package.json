@@ -1,5 +1,5 @@
 {
-  "name": "zzerp",
+  "name": "zzmes",
   "private": true,
   "scripts": {
     "f": "pnpm run f:dev",

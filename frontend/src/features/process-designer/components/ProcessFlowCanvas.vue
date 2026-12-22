@@ -115,32 +115,27 @@ defineExpose({ dragPart, addPart, dragDepartment, addDepartment, focusElement, g
 
 <template>
   <div ref="containerRef" class="flow-canvas" :class="{ 'is-readonly': readonly }" @keydown.capture="handleKeydown" />
-  <SelectDialog v-model="choiceDialog" :title="choiceConfig?.title" @keydown.capture="handleChoiceKeydown" size="sm"
+  <SelectDialog v-model="choiceDialog" :title="choiceConfig?.title" @keydown.capture="handleChoiceKeydown" size="complex"
     :disabled="!choosing?.value" @confirm="confirmNodeChoice">
-    <ElSelect v-if="choosing?.kind === 'warehouse' && choiceConfig" v-model="choosing.value" :aria-label="choiceConfig.title"
-      :placeholder="choiceConfig.title" class="warehouse-choice">
-      <ElOption v-for="option in choiceConfig.options" :key="option.value" :value="option.value" :label="option.label" />
-    </ElSelect>
-    <template v-else-if="choosing && choiceConfig">
+    <template v-if="choosing && choiceConfig">
       <div ref="choiceOptions" class="node-choice" role="group" :aria-label="choiceConfig.title">
         <button v-for="(option, index) in choiceConfig.options" :key="option.value" type="button" class="node-choice__option"
-          :aria-pressed="choosing.value === option.value" :aria-keyshortcuts="String(index + 1)" @click="choosing.value = option.value" @dblclick="confirmNodeChoice">
-          <kbd aria-hidden="true">{{ index + 1 }}</kbd>
+          :aria-pressed="choosing.value === option.value" :aria-keyshortcuts="choosing.kind === 'warehouse' ? undefined : String(index + 1)" @click="choosing.value = option.value" @dblclick="confirmNodeChoice">
+          <kbd v-if="choosing.kind !== 'warehouse'" aria-hidden="true">{{ index + 1 }}</kbd>
           <span>{{ option.label }}</span>
         </button>
       </div>
-      <p class="node-choice__hint">数字键选择 · Enter 确认</p>
+      <p v-if="choosing.kind !== 'warehouse'" class="node-choice__hint">数字键选择 · Enter 确认</p>
     </template>
   </SelectDialog>
 </template>
 
 <style scoped>
 .flow-canvas { position: relative; min-width: 0; height: clamp(540px, calc(100vh - 240px), 800px); background: #fff; touch-action: none; }
-.warehouse-choice { width: 100%; }
-.node-choice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.node-choice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .node-choice__option {
-  display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 12px;
-  border: 1px solid var(--erp-border); border-radius: var(--erp-radius); background: var(--el-bg-color);
+  display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 16px;
+  border: 1px solid var(--erp-border); border-radius: 12px; background: var(--el-bg-color);
   color: var(--erp-text); text-align: left; font: inherit; font-weight: 600; cursor: pointer;
 }
 .node-choice__option:is(:hover, :focus-visible) { background: var(--erp-primary-soft); }

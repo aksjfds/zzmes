@@ -30,8 +30,8 @@ rebuilt_router = APIRouter(prefix="/products", tags=["engineering-products"])
 ProductNumber = Annotated[str, Query(min_length=1, max_length=200)]
 Version = Annotated[str, Query(min_length=1, max_length=100)]
 Edition = Annotated[str, Query(pattern=r"^[0-9]{2,}$", max_length=100)]
-DesignViewer = Annotated[dict, Depends(require_any_permission(p.PRODUCT_VIEW, p.PLAN_VIEW))]
-OrderProductReader = Annotated[dict, Depends(require_any_permission(p.PRODUCT_VIEW, p.PLAN_VIEW, "order:view"))]
+DesignViewer = Annotated[dict, Depends(require_any_permission(p.PRODUCT_VIEW, p.PLAN_VIEW, p.PREPARATION_VIEW))]
+OrderProductReader = Annotated[dict, Depends(require_any_permission(p.PRODUCT_VIEW, p.PLAN_VIEW, p.PREPARATION_VIEW, "order:view"))]
 
 
 @rebuilt_router.get("", response_model=ProductListEnvelope)
@@ -91,7 +91,7 @@ def create_version(product_code: ProductNumber, payload: CreateVersionPayload, *
 
 @rebuilt_router.post("/editions", response_model=ProductDetailEnvelope, status_code=status.HTTP_201_CREATED)
 def create_edition(product_code: ProductNumber, version: Version, payload: CreateEditionPayload, *, user: CsrfUser):
-    p.require_grant(user["permissions"], p.PRODUCT_VERSION)
+    p.require_grant(user["permissions"], p.PRODUCT_EDITION)
     return engineering.create_edition(product_code, version, payload)
 
 
@@ -99,7 +99,7 @@ def create_edition(product_code: ProductNumber, version: Version, payload: Creat
 def replace_customer_codes(
     product_code: ProductNumber, version: Version, edition: Edition, payload: ReplaceCustomerCodesPayload, *, user: CsrfUser,
 ):
-    p.require_grant(user["permissions"], p.PRODUCT_EDIT)
+    p.require_grant(user["permissions"], p.PRODUCT_CODES)
     return engineering.replace_customer_codes(product_code, version, edition, payload)
 
 
@@ -140,24 +140,25 @@ def publish_edition(
 
 
 def _route_scope(user: CurrentUser):
-    p.require_grant(user["permissions"], p.GRIND_PROCESS_MANAGE, p.WORKSHOP_CATALOG_VIEW)
+    p.require_grant(user["permissions"], p.ROUTE_VIEW, p.ROUTE_CREATE)
     scope = production_scope(user)
     if not scope or scope in {"qc", "warehouse"} or user["role"] != "production":
-        raise DomainViolation("process_set_scope_denied", "当前部门无权查看工艺集合", status_code=403)
+        raise DomainViolation("process_set_scope_denied", "当前部门无权查看工艺路线", status_code=403)
     return scope
 
 
 def _process_picker_scope(user: CurrentUser):
-    p.require_grant(user["permissions"], p.GRIND_PROCESS_MANAGE)
+    p.require_grant(user["permissions"], p.ROUTE_CREATE)
     return _route_scope(user)
 
 
 @rebuilt_router.get("/process-sets", response_model=ProcessSetCatalogEnvelope)
 def process_set_catalog(
-    *, scope=Depends(_route_scope), keyword: str = Query("", max_length=200),
+    *, user: CurrentUser, keyword: str = Query("", max_length=200),
     before_id: int | None = Query(None, gt=0, le=9_223_372_036_854_775_807),
 ):
-    return engineering.process_set_catalog(scope, keyword=keyword.strip(), before_id=before_id)
+    p.require_grant(user["permissions"], p.ROUTE_VIEW)
+    return engineering.process_set_catalog(_route_scope(user), keyword=keyword.strip(), before_id=before_id)
 
 
 @rebuilt_router.get("/process-sets/scopes", response_model=list[RouteScopeChoice])
@@ -177,5 +178,5 @@ def route_processes(*, scope_kind: Literal["department", "group"], scope_code: s
 
 @rebuilt_router.post("/process-sets", response_model=ProcessSetData, status_code=status.HTTP_201_CREATED)
 def create_process_set(product_code: ProductNumber, payload: CreateProcessSetInput, *, user: CsrfUser):
-    p.require_grant(user["permissions"], p.PRODUCT_FLOW_EDIT, p.GRIND_PROCESS_MANAGE)
+    p.require_grant(user["permissions"], p.PRODUCT_ROUTE_CREATE, p.ROUTE_CREATE)
     return engineering.configure_process_set(product_code, payload, scope=production_scope(user))["data"]

@@ -8,12 +8,11 @@ export type ManagedAccount = UserProfile & {
   revision: number
   uses_default_permissions: boolean
 }
-export type OperationPermission = { code: string; label: string; group: string }
+export type OperationPermission = { code: string; label: string; group: string; supervisor_only: boolean }
 export type AccountDepartment = {
   code: string
   name: string
   permissions: OperationPermission[]
-  basic_permission_groups: { label: string; codes: string[] }[]
   supervisor: string[]
   clerk: string[]
   workshops: { code: string; name: string; department_code: string; group_code: string | null }[]

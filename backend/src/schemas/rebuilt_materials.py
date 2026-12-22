@@ -3,18 +3,13 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from schemas.rebuilt_plans import PlanContract, Quantity, RowId
+from schemas.rebuilt_plans import EditionSelection, PlanContract, Quantity, RowId
 
 BusinessNo = Annotated[str, Field(min_length=1, max_length=200)]
 CatalogCode = Annotated[str, Field(min_length=1, max_length=100)]
 Note = Annotated[str, Field(max_length=1000)]
 MaterialDocumentStatus = Literal["unsent", "pending", "confirmed", "cancelled"]
 MaterialDocumentKind = Literal["requisition", "operation_transfer", "warehouse_in", "scrap_in", "inspection", "passed_transfer", "repair_transfer"]
-
-
-class WarehouseSource(PlanContract):
-    source_ledger_line_id: RowId
-    quantity: Quantity
 
 
 class RequestItemInput(PlanContract):
@@ -28,14 +23,8 @@ class CreateMaterialRequestInput(PlanContract):
     items: list[RequestItemInput] = Field(min_length=1, max_length=200)
 
 
-class RequestItemSources(PlanContract):
-    request_item_id: RowId
-    sources: list[WarehouseSource] = Field(min_length=1, max_length=1000)
-
-
 class OutboundHandoffInput(PlanContract):
     request_no: BusinessNo
-    items: list[RequestItemSources] = Field(min_length=1, max_length=200)
 
 
 class InboundHandoffInput(PlanContract):
@@ -54,7 +43,8 @@ class InboundHandoffInput(PlanContract):
 
 
 class InternalHandoffInput(PlanContract):
-    result_no: BusinessNo
+    balance_id: RowId
+    quantity: Quantity
     target_task_id: RowId
 
 
@@ -86,7 +76,7 @@ class MaterialDocumentActionInput(PlanContract):
 
 
 class MaterialOperationData(PlanContract):
-    record_kind: Literal["material_request", "material_move", "inspection", "sales_shipment"]
+    record_kind: Literal["manual_stock", "purchase_receipt", "material_request", "material_move", "inspection", "sales_shipment"]
     record_no: str
     quantity: int
     state: str
@@ -111,6 +101,7 @@ class CompletedProcessRow(PlanContract):
 
 
 class StockRow(PlanContract):
+    product_name: str
     item_name: str
     warehouse_name: str
     stock_in_warehouse_id: int
@@ -139,6 +130,7 @@ class StockListEnvelope(PlanContract):
 
 
 class RequestTask(PlanContract):
+    frozen: bool
     id: int
     plan_no: str
     product_code: str
@@ -167,6 +159,7 @@ class MaterialSourceRow(PlanContract):
 
 
 class MaterialSourceList(PlanContract):
+    available_quantity: int
     data: list[MaterialSourceRow]
     next_after_id: int | None
 
@@ -185,6 +178,8 @@ class RequestItemRow(PlanContract):
 
 
 class MaterialRequestRow(PlanContract):
+    can_issue: bool
+    frozen: bool
     department_code: str
     warehouse_name: str
     plan_no: str
@@ -209,6 +204,7 @@ class MaterialRequestListEnvelope(PlanContract):
 
 
 class MaterialDocumentLineRow(PlanContract):
+    frozen: bool
     received_quantity: int | None
     product_code: str
     version: str
@@ -221,6 +217,7 @@ class MaterialDocumentLineRow(PlanContract):
     source_bin: str | None
     target_bin: str | None
     result_qc: str | None
+    inspection_no: str | None
     item_code: str
     id: int
     line_no: int
@@ -272,6 +269,8 @@ class MaterialDocumentListEnvelope(PlanContract):
 
 
 class QualityMaterial(PlanContract):
+    frozen_plan_nos: list[str] | None
+    product_name: str
     id: int
     result_type: Literal["passed", "scrap"]
     result_nos: list[str]
@@ -309,3 +308,69 @@ class TransferOption(PlanContract):
 
 class TransferOptions(PlanContract):
     data: list[TransferOption]
+
+
+class StockEdition(EditionSelection):
+    product_name: str
+
+
+class StockEntryOption(PlanContract):
+    item_code: str
+    item_name: str
+    entry_point_code: str | None
+    operations: list[str]
+
+
+class StockEntrySelection(EditionSelection):
+    warehouse_code: CatalogCode
+
+
+class ManualStockInput(StockEntrySelection):
+    item_code: CatalogCode
+    entry_point_code: CatalogCode | None = None
+    quantity: Quantity
+    note: Note | None = None
+
+
+class PurchaseReceiptInput(PlanContract):
+    task_id: RowId
+    warehouse_code: CatalogCode
+    purchase_no: BusinessNo | None = None
+    quantity: Quantity
+    received: Quantity
+    accepted: int = Field(strict=True, ge=0, le=9_007_199_254_740_991)
+    returned: int = Field(strict=True, ge=0, le=9_007_199_254_740_991)
+    note: Note | None = None
+
+    @model_validator(mode="after")
+    def validate_counts(self):
+        if self.received != self.accepted + self.returned:
+            raise ValueError("实收和退货数量之和须等于接收数量")
+        if self.returned and not self.note:
+            raise ValueError("退货须填写备注")
+        return self
+
+
+class OpenPurchase(PlanContract):
+    no: str
+    quantity: int
+    remaining: int
+
+
+class PurchaseTask(PlanContract):
+    frozen: bool
+    id: int
+    plan_no: str
+    product_code: str
+    version: str
+    edition: str
+    item_code: str
+    item_name: str
+    task_quantity: int
+    purchases: list[OpenPurchase]
+
+
+class PurchaseOptions(PlanContract):
+    data: list[PurchaseTask]
+    next_after_id: int | None
+    bins: list[dict[str, str]]

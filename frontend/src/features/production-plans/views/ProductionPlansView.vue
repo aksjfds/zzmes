@@ -11,7 +11,9 @@ import ProductionPlansCard from '../components/ProductionPlansCard.vue'
 import PlanEditor from '../components/PlanEditor.vue'
 
 const auth = useAuthStore()
-const tab = ref(auth.hasPermission('order:view') ? 'orders' : 'production')
+const canViewProduction = auth.hasPermission(PLAN_PERMISSIONS.view)
+const canViewOrders = canViewProduction && auth.hasPermission('order:view')
+const tab = ref(canViewOrders ? 'orders' : canViewProduction ? 'production' : 'stock')
 const creating = ref<CustomerOrder>()
 const plansRefreshVersion = ref(0)
 const stockRefreshVersion = ref(0), stockCreating = ref(false)
@@ -81,14 +83,16 @@ onBeforeUnmount(() => linksRequest?.abort())
   <main class="plans-page">
     <PageHeader section-name="计划管理" page-title="生产计划" />
     <ElTabs v-model="tab" class="workspace-tabs">
-      <ElTabPane v-if="auth.hasPermission('order:view')" label="客户订单" name="orders">
+      <ElTabPane v-if="canViewOrders" label="客户订单" name="orders">
         <CustomerOrdersCard :focus-order="focusOrder" :refresh-version="plansRefreshVersion" @loaded="ordersLoaded">
           <template #feedback><LoadErrorAlert :message="linksError" :loading="linksLoading" @retry="loadLinks" /></template>
           <template #product-plans="{ order, product }">
             <span v-if="linksLoading">加载中</span>
             <div v-else class="plan-links">
-              <ElButton v-for="link in linksByProduct.get(`${order.no}:${product.id}`) || []" :key="link.item_id"
-                link type="primary" @click="showPlan(link)">{{ link.plan_no }} · {{ link.product_code }} · {{ link.version }} / {{ link.edition }}</ElButton>
+              <div v-for="link in linksByProduct.get(`${order.no}:${product.id}`) || []" :key="link.item_id">
+                <ElButton link type="primary" @click="showPlan(link)">{{ link.plan_no }}</ElButton>
+                <ElTag v-if="link.frozen" type="warning" size="small">已冻结</ElTag>
+              </div>
               <span v-if="!linksByProduct.has(`${order.no}:${product.id}`)">—</span>
             </div>
           </template>
@@ -97,8 +101,8 @@ onBeforeUnmount(() => linksRequest?.abort())
           </template>
         </CustomerOrdersCard>
       </ElTabPane>
-      <ElTabPane label="生产计划" name="production" lazy><ProductionPlansCard :refresh-version="plansRefreshVersion" :focus="focusPlan" @show-order="showOrder" @changed="plansRefreshVersion++" /></ElTabPane>
-      <ElTabPane label="备料计划" name="stock" lazy>
+      <ElTabPane v-if="canViewProduction" label="生产计划" name="production" lazy><ProductionPlansCard :refresh-version="plansRefreshVersion" :focus="focusPlan" @show-order="showOrder" @changed="plansRefreshVersion++" /></ElTabPane>
+      <ElTabPane v-if="auth.hasPermission(PLAN_PERMISSIONS.preparationView)" label="备料计划" name="stock" lazy>
         <ProductionPlansCard kind="stocking" :refresh-version="stockRefreshVersion" @changed="stockRefreshVersion++">
           <template #actions><ElButton v-if="auth.hasPermission(PLAN_PERMISSIONS.preparationAdd)" type="primary" @click="stockCreating = true">创建计划</ElButton></template>
         </ProductionPlansCard>
@@ -111,7 +115,7 @@ onBeforeUnmount(() => linksRequest?.abort())
 
 <style scoped>
 .plans-page { padding: 32px; background: var(--erp-bg); min-width: 0; }
-.plan-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; }
+.plan-links { display: grid; justify-items: start; gap: 4px; }
 .plan-links :deep(.el-button) { margin: 0; }
 @media (max-width: 760px) { .plans-page { padding: 24px 16px; } }
 </style>

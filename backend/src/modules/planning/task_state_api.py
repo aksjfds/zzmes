@@ -52,7 +52,7 @@ def discover_task_references(session, task_ids):
     return tuple(result)
 
 
-def lock_task_states(session, references, *, allows_cleanup=False, allows_completed=False, write_task_ids=frozenset()):
+def lock_task_states(session, references, *, allows_cleanup=False, write_task_ids=frozenset()):
     """Caller protects engineering configuration before entering this state-lock scope."""
     references = tuple(references)
     expected_ids = {row.id for row in references}
@@ -77,7 +77,7 @@ def lock_task_states(session, references, *, allows_cleanup=False, allows_comple
             raise DomainError("operation_task_changed", "计划明细已变化", status_code=409)
         require_task_plan_available(
             plans[row.plan_type, row.plan_no], frozen=getattr(item, "frozen", False),
-            allows_cleanup=allows_cleanup, allows_completed=allows_completed,
+            allows_cleanup=allows_cleanup,
         )
     locked = {}
     for task_id in sorted(expected_ids):

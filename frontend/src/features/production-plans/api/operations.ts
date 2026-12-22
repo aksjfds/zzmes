@@ -6,10 +6,11 @@ export const documentKinds = {
   material_request: '领料申请单', material_move: '物料单据', sales_shipment: '销售出库单',
 }
 export type DocumentKind = keyof typeof documentKinds
-export const ledgerKinds = { ...documentKinds, stamp_input: '冲压投料', test_opening: '测试期初' } as const
+export const ledgerKinds = { ...documentKinds, manual_stock: '登记入库', purchase_receipt: '外购入库', stamp_input: '冲压投料', test_opening: '测试期初' } as const
 const actions: Record<string, string> = {
   operation_reverse: '撤回操作', document_send: '发出单据', document_cancel: '取消单据',
-  stamp_input: '生产投料',
+  manual_stock: '登记入库', purchase_receipt: '外购入库',
+  stamp_input: '生产投料', stamp_output: '冲压出料', stamp_reinspect: '冲压复检',
   execution_complete: '加工结算',
   assignment_create: '派工', direct_result_record: '录入', inspection_receive: '送检接收',
   inspection_result_record: '录入结果', inspection_send: '送检开单', quality_assignment_create: '派检',
@@ -55,10 +56,15 @@ export type DocumentData = {
 }
 
 export type LedgerRow = Operation & {
+  routes: string[]
   can_reverse: boolean
   quantity: number | null
   move_type: string | null
-  materials: { plan_no: string | null; product_code: string; item_code: string; item_name: string | null; quantity: number | null }[]
+  materials: {
+    plan_no: string | null
+    product_code: string; version: string; edition: string; product_name: string | null
+    item_code: string; item_name: string | null; quantity: number | null
+  }[]
 }
 
 type Flow = {
@@ -66,6 +72,8 @@ type Flow = {
   source_operation: string | null; target_operation: string | null
 }
 export type LedgerContext = Flow & {
+  purchase_no: string | null; purchased: number | null; received: number | null; accepted: number | null
+  returned: number | null; warehouse_code: string | null; warehouse_name: string | null; note: string | null
   source: string | null; destination: string | null
   process: string | null; worker: string | null; inspector: string | null
   request_no: string | null; inspection_no: string | null; settlement_no: string | null; processing_no: string | null
@@ -74,18 +82,15 @@ export type LedgerContext = Flow & {
 }
 
 const moveLabels = { ...kindLabels, operation_transfer: '移料', requisition: '领料' }
+const handoffActions = new Set(['document_send', 'inspection_receive', 'material_move_receive', 'qc_direct_transfer_receive'])
 const stages: Record<string, string> = {
-  document_send: '发出', document_cancel: '取消', material_move_receive: '接收',
-  qc_direct_transfer_receive: '接收', material_move_inbound_create: '开单', qc_direct_transfer_create: '开单',
+  document_cancel: '取消', material_move_inbound_create: '开单', qc_direct_transfer_create: '开单',
 }
 
 function movementTypes(action: string) {
   switch (action) {
     case 'material_move_inbound_create': return ['warehouse_in', 'scrap_in']
-    case 'qc_direct_transfer_create':
-    case 'qc_direct_transfer_receive': return ['passed_transfer', 'repair_transfer']
-    case 'material_move_receive': return ['operation_transfer', 'requisition', 'warehouse_in', 'scrap_in']
-    case 'document_send':
+    case 'qc_direct_transfer_create': return ['passed_transfer', 'repair_transfer']
     case 'document_cancel': return Object.keys(moveLabels)
     default: return []
   }
@@ -93,13 +98,19 @@ function movementTypes(action: string) {
 
 export function actionLabel(row: Pick<LedgerRow, 'action_kind' | 'record_kind' | 'move_type'>) {
   const kind = row.record_kind === 'inspection' ? 'inspection' : row.move_type
+  const label = kind && moveLabels[kind as keyof typeof moveLabels]
+  if (label && handoffActions.has(row.action_kind)) return label
   const stage = stages[row.action_kind]
-  return kind && stage ? moveLabels[kind as keyof typeof moveLabels] + stage : operationLabel(row.action_kind)
+  return label && stage ? label + stage : operationLabel(row.action_kind)
 }
 
-type ActionOption = { label: string; filters: { action_kind: string; move_type?: string } }
+type ActionOption = { label: string; filters: { action_kind: string; move_type?: string } | { handoff_only: true; move_type: string } }
 export const actionOptions = new Map<string, ActionOption>()
+for (const [move_type, label] of Object.entries(moveLabels)) {
+  actionOptions.set('handoff/' + move_type, { label, filters: { handoff_only: true, move_type } })
+}
 for (const [action_kind, label] of Object.entries(actions)) {
+  if (handoffActions.has(action_kind)) continue
   const types = movementTypes(action_kind)
   if (!types.length) actionOptions.set(action_kind, { label, filters: { action_kind } })
   for (const move_type of types) {

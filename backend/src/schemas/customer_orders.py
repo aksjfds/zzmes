@@ -27,6 +27,7 @@ class RebuiltOrderItemCreate(RebuiltOrderModel):
 class RebuiltOrderCreate(RebuiltOrderModel):
     customer_code: str = Field(min_length=1, max_length=200)
     no: str = Field(min_length=1, max_length=200)
+    upstream_no: str | None = Field(default=None, max_length=200)
     order_date: date
     delivery_date: date
     note: str = Field(default='', max_length=1000)
@@ -34,6 +35,8 @@ class RebuiltOrderCreate(RebuiltOrderModel):
 
     @model_validator(mode='after')
     def valid_order(self):
+        if self.upstream_no == '':
+            self.upstream_no = None
         if self.delivery_date < self.order_date:
             raise ValueError('交货日期不能早于下单日期')
         return self
@@ -70,6 +73,7 @@ class RebuiltOrderItemResponse(RebuiltOrderModel):
 
 class RebuiltOrderResponse(RebuiltOrderModel):
     no: str
+    upstream_no: str | None
     customer_code: str
     customer_name: str
     order_date: date

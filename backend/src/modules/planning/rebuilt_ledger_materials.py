@@ -5,11 +5,13 @@ from collections import defaultdict
 from sqlalchemy import and_, func, literal, or_, select, tuple_, union_all
 
 from modules.engineering.rebuilt_planning_api import material_labels_projection
+from modules.planning.rebuilt_manual_stock import manual_stock_lines
+from modules.planning.rebuilt_purchase_facts import purchase_lines
 from modules.planning.persistence_rebuilt_execution import (
     Assignment, Inspection, InspectionResult, OperationTask, ProcessingRecord, QualityAssignment, Repair,
 )
 from modules.planning.persistence_rebuilt_inventory import (
-    MaterialMove, MaterialMoveLine, MaterialRequest, MaterialRequestItem, SalesShipmentLine,
+    MaterialMove, MaterialMoveLine, MaterialRequest, MaterialRequestItem, PurchaseReceipt, SalesShipmentLine,
     Stock, StockInOperation, StockInWarehouse,
 )
 from modules.planning.persistence_rebuilt_ledger import OperationLedger, OperationLedgerLine
@@ -24,10 +26,14 @@ def _subjects():
                       stock.label("stock_id"), quantity.label("quantity"))
 
     stamp = stamp_input_lines().c
+    purchase = purchase_lines().c
+    manual = manual_stock_lines().c
     move, request, sale = MaterialMoveLine, MaterialRequestItem, SalesShipmentLine
     result = InspectionResult
     total = result.passed_quantity + result.repair_quantity + result.scrap_quantity + result.lost_quantity
     queries = [
+        item("manual_stock", manual.ledger_no, literal(None), manual.stock_id, manual.quantity_delta),
+        item("purchase_receipt", purchase.ledger_no, purchase.task_id, literal(None).cast(Stock.id.type), purchase.quantity_delta),
         item("stamp_input", stamp.ledger_no, stamp.task_id, literal(None), stamp.quantity_delta),
         item("inspection", Inspection.no, Inspection.task_id, Inspection.stock_id, Inspection.quantity),
         item("inspection_result", result.no, result.task_id, result.stock_id, total),
@@ -62,15 +68,17 @@ def _materials():
     subjects = _subjects()
     ref = subjects.c
     tasks = task_plan_statement(OperationTask.id, OperationTask.item_code, OperationTask.product_code,
-                               OperationTask.version).subquery()
+                               OperationTask.version, OperationTask.edition).subquery()
     task = tasks.c
     items = select(
         ref.kind, ref.number, task.plan_no, func.coalesce(Stock.product_code, task.product_code).label("product_code"),
         func.coalesce(Stock.version, task.version).label("version"),
+        func.coalesce(Stock.edition, task.edition).label("edition"),
         func.coalesce(Stock.item_code, task.item_code).label("item_code"), ref.quantity,
     ).select_from(subjects).outerjoin(tasks, task.id == ref.task_id).outerjoin(Stock, Stock.id == ref.stock_id)
     plans = [
-        select(literal(kind), model.plan_no, model.plan_no, model.product_code, model.version, code, model.quantity)
+        select(literal(kind), model.plan_no, model.plan_no, model.product_code, model.version, model.edition,
+               code, model.quantity)
         for kind, model, code in (("production_plan", ProductionPlanItem, ProductionPlanItem.product_code),
                                   ("stocking_plan", StockingPlanItem,
                                    func.coalesce(StockingPlanItem.part_code, StockingPlanItem.product_code)))
@@ -85,7 +93,9 @@ def keyword_match(keyword):
         field.icontains(keyword, autoescape=True)
         for field in (material.plan_no, material.product_code, material.item_code)
     )))
+    purchases = select(PurchaseReceipt.ledger_no).where(PurchaseReceipt.purchase_no.icontains(keyword, autoescape=True))
     return or_(ledger.no.icontains(keyword, autoescape=True), ledger.record_no.icontains(keyword, autoescape=True),
+               and_(ledger.record_kind == "purchase_receipt", ledger.record_no.in_(purchases)),
                tuple_(ledger.record_kind, ledger.record_no).in_(matches))
 
 
@@ -93,14 +103,18 @@ def _material_rows(session, keys):
     materials = _materials()
     row = materials.c
     labels = material_labels_projection()
-    fields = (row.kind, row.number, row.plan_no, row.product_code, row.item_code, labels.c.item_name)
+    fields = (row.kind, row.number, row.plan_no, row.product_code, row.version, row.edition,
+              labels.c.product_name, row.item_code, labels.c.item_name)
     query = select(*fields, func.sum(row.quantity).label("quantity")).select_from(materials).outerjoin(labels, and_(
         labels.c.product_code == row.product_code, labels.c.version == row.version, labels.c.item_code == row.item_code,
-    )).where(tuple_(row.kind, row.number).in_(keys)).group_by(*fields).order_by(row.plan_no, row.product_code, row.item_code)
+    )).where(tuple_(row.kind, row.number).in_(keys)).group_by(*fields).order_by(
+        row.plan_no, row.product_code, row.version, row.edition, row.item_code,
+    )
     grouped = defaultdict(list)
     for entry in session.execute(query):
         grouped[entry.kind, entry.number].append({
             "plan_no": entry.plan_no, "product_code": entry.product_code,
+            "version": entry.version, "edition": entry.edition, "product_name": entry.product_name,
             "item_code": entry.item_code, "item_name": entry.item_name,
             "quantity": int(entry.quantity) if entry.quantity is not None else None,
         })

@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import PlanActionButton from '../components/PlanActionButton.vue'
+import ProductCell from '../components/ProductCell.vue'
+import TableIdentity from '@/shared/table/TableIdentity.vue'
+import ResizableTable from '@/shared/table/ResizableTable.vue'
+import { computed, ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { readRows } from '../api/materials'
 import { usePage } from '../api/usePage'
@@ -7,13 +11,41 @@ import PagedTableCard from '../components/PagedTableCard.vue'
 import MainInspectionDialog from './MainInspectionDialog.vue'
 import DispatchDialog from './DispatchDialog.vue'
 import ExecutionList from './ExecutionList.vue'
-import type { DispatchMaterial } from './workshop'
+import { OperationDialog } from '@/shared/dialog'
+import { useWorkshopAction, type DispatchMaterial } from './workshop'
 
 const { hasPermission: can } = useAuthStore()
 const search = ref('')
 const selected = ref<DispatchMaterial>()
 const inspecting = ref<DispatchMaterial>()
 const resultNo = ref<string>()
+const rechecking = ref<DispatchMaterial>()
+const returnNo = ref<string>()
+const receipt = computed(() => rechecking.value?.stamp_returns.find(row => row.result_no === returnNo.value))
+const { saving, error, save } = useWorkshopAction()
+
+function canRepair(row: DispatchMaterial) {
+  return row.status === 'published' && row.main_repair_results.length > 0 && can('repair:assign')
+}
+
+function canRecheck(row: DispatchMaterial) {
+  return row.status === 'published' && row.stamp_returns.length > 0 && can('stamp:reinspect')
+}
+
+function openRecheck(row: DispatchMaterial) {
+  error.value = ''
+  returnNo.value = row.stamp_returns.length === 1 ? row.stamp_returns[0]?.result_no : undefined
+  rechecking.value = row
+}
+
+async function submitRecheck() {
+  if (!receipt.value || saving.value) return false
+  const { result_no, quantity } = receipt.value
+  const result = await save('/workshop/stamp-reinspections', '已开送检单，请到「物料交接」发出', { quantity }, { result_no })
+  if (result) saved()
+  return !!result
+}
+
 function repair(material: DispatchMaterial, result: string) {
   resultNo.value = result
   selected.value = material
@@ -25,12 +57,13 @@ function canExpand(row: DispatchMaterial) {
 }
 
 function completedProcessNames(row: DispatchMaterial) {
-  return row.completed_processes.map(code => row.process_names[code] || code).join('、') || '—'
+  return row.completed_processes.map(code => row.process_names[code] || code).join(' → ') || '—'
 }
 
 function close() {
   selected.value = undefined
   inspecting.value = undefined
+  rechecking.value = undefined
   resultNo.value = undefined
 }
 
@@ -47,7 +80,7 @@ function saved() {
 
 <template>
   <PagedTableCard :page="materials" title="物料" v-model:search="search" search-placeholder="计划号 / 厂编 / 物料">
-    <ElTable :data="materials.rows.value" v-loading="materials.loading.value" row-key="row_key" max-height="640"
+    <ResizableTable width-key="dispatch.materials" :data="materials.rows.value" v-loading="materials.loading.value" row-key="row_key" max-height="640"
       :row-expandable="canExpand" empty-text="暂无工序内物料">
       <ElTableColumn v-if="can('material:view')" type="expand" width="44">
         <template #default="{ row }">
@@ -56,25 +89,29 @@ function saved() {
           </div>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="计划号 / 厂编" min-width="155">
-        <template #default="{ row }">{{ row.plan_no }}<br>{{ row.product_code }}</template>
+      <ElTableColumn prop="plan_no" label="计划号" class-name="data-reference" min-width="150">
+        <template #default="{ row }">{{ row.plan_no }} <ElTag v-if="row.frozen" type="warning" size="small">已冻结</ElTag></template>
+      </ElTableColumn>
+      <ElTableColumn label="厂编" min-width="165">
+        <template #default="{ row }"><ProductCell :product="row" /></template>
       </ElTableColumn>
       <ElTableColumn label="物料" min-width="135">
-        <template #default="{ row }">{{ row.item_code }}<br>{{ row.item_name }}</template>
+        <template #default="{ row }"><TableIdentity :primary="row.item_name" :secondary="row.item_code" /></template>
       </ElTableColumn>
-      <ElTableColumn prop="quantity" label="数量" min-width="105" />
+      <ElTableColumn prop="quantity" class-name="data-metric" align="right" label="数量" min-width="105" />
       <ElTableColumn label="已加工" min-width="150">
         <template #default="{ row }">{{ completedProcessNames(row) }}</template>
       </ElTableColumn>
-      <ElTableColumn label="操作" width="90" fixed="right">
+      <ElTableColumn label="操作" :show-overflow-tooltip="false" :width="materials.rows.value.some(item => canRepair(item) && canRecheck(item)) ? 135 : 90" fixed="right">
         <template #default="{ row }">
-          <ElButton v-if="row.selectable && can('grinding:assign')" link type="primary" :disabled="materials.loading.value" @click="selected = row">派工</ElButton>
-          <ElButton v-else-if="!row.frozen && row.status === 'published' && row.main_targets.length && can('grinding:assignment-issue')" link type="primary"
-            :disabled="materials.loading.value" @click="inspecting = row">送检</ElButton>
-          <template v-else-if="!row.frozen && row.status === 'published' && row.main_repair_results.length && can('grinding:assign')">
-            <ElButton v-if="row.main_repair_results.length === 1" link type="primary"
+          <PlanActionButton v-if="row.dispatch_ready && can('grinding:assign')" link :frozen="row.frozen"
+            :disabled="materials.loading.value || !row.selectable" @click="selected = row">派工</PlanActionButton>
+          <PlanActionButton :frozen="row.frozen" v-else-if="row.status === 'published' && row.main_targets.length && can('grinding:main-inspection')" link
+            :disabled="materials.loading.value" @click="inspecting = row">送检</PlanActionButton>
+          <template v-else-if="canRepair(row) || canRecheck(row)">
+            <ElButton v-if="canRepair(row) && row.main_repair_results.length === 1" link type="primary"
               :disabled="materials.loading.value" @click="repair(row, row.main_repair_results[0])">返修</ElButton>
-            <ElDropdown v-else trigger="click" :disabled="materials.loading.value" @command="repair(row, $event)">
+            <ElDropdown v-else-if="canRepair(row)" trigger="click" :disabled="materials.loading.value" @command="repair(row, $event)">
               <ElButton link type="primary">选择返修</ElButton>
               <template #dropdown>
                 <ElDropdownMenu>
@@ -82,12 +119,24 @@ function saved() {
                 </ElDropdownMenu>
               </template>
             </ElDropdown>
+            <ElButton v-if="canRecheck(row)" link type="primary"
+              :disabled="materials.loading.value" @click="openRecheck(row)">复检</ElButton>
           </template>
           <span v-else>—</span>
         </template>
       </ElTableColumn>
-    </ElTable>
+    </ResizableTable>
   </PagedTableCard>
+  <OperationDialog v-if="rechecking" title="复检" section="返修回料" :model-value="true" :busy="saving"
+    :summary="{ 计划号: rechecking.plan_no, 物料: rechecking.item_code + ' · ' + rechecking.item_name }"
+    :disabled="!receipt" :submit="submitRecheck" submit-text="确认复检" @closed="close">
+    <ElSelect v-if="rechecking.stamp_returns.length > 1" v-model="returnNo" placeholder="选择返修来源">
+      <ElOption v-for="row in rechecking.stamp_returns" :key="row.result_no" :value="row.result_no"
+        :label="row.result_no + ' · ' + row.quantity + ' 件'" />
+    </ElSelect>
+    <ElText v-if="receipt">按原质检工序复检 {{ receipt.quantity }} 件</ElText>
+    <ElAlert v-if="error" type="error" :title="error" :closable="false" />
+  </OperationDialog>
   <MainInspectionDialog v-if="inspecting" :material="inspecting" @close="close" @saved="saved" />
   <DispatchDialog v-if="selected" :material="selected" :result-no="resultNo" @close="close" @saved="saved" />
 </template>

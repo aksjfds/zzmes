@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { StepDialog } from '@/shared/dialog'
+import { formatFactoryCode } from '@/shared/format/factoryCode'
+import { DialogSummary, DialogSection, DialogTable, StepDialog } from '@/shared/dialog'
 import { showActionError } from '@/shared/feedback/actionMessage'
 import { operationName } from '@/features/process-designer'
 import { ProcessSetCreator, type ProcessSetOption } from '@/features/workshop-catalog'
+import { PROCESS_ROUTE } from '@/permission/constants'
 import { useAuthStore } from '@/stores/auth'
 import { computed, ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -28,8 +30,8 @@ const started = ref(false)
 const step = computed(() => !creating.value ? 'select' : creator.value?.preview ? 'preview' : 'create')
 const stepTitle = computed(() => {
   if (props.schedule) return '排产'
-  if (step.value === 'preview') return '确认集合'
-  return creating.value ? '新建集合' : '配置工艺'
+  if (step.value === 'preview') return '确认路线'
+  return creating.value ? '新建路线' : '配置工艺'
 })
 function back() {
   if (creator.value?.preview) creator.value.edit()
@@ -41,7 +43,7 @@ const creationScope = computed(() => {
   const user = auth.user
   if (locked.value || user?.role !== 'production'
     || user.department_code !== props.task.department_code
-    || !auth.hasPermission('grinding:processes:manage')) return null
+    || !auth.hasPermission(PROCESS_ROUTE.create)) return null
   return processSets.value?.process_set_scope
 })
 const selected = ref<number>()
@@ -92,7 +94,7 @@ async function save() {
         expected_revision: processSets.value.plan_revision, process_set_id: selectedSet.value.id,
       }, params)
     } else return
-    ElMessage.success(context.value ? '排产日期已保存' : '工艺集合已保存')
+    ElMessage.success(context.value ? '排产日期已保存' : '工艺路线已保存')
     emit('saved')
   } catch (cause) {
     error.value = showActionError(cause, '任务设置保存失败')
@@ -107,47 +109,45 @@ onMounted(load)
     :back-text="creating ? (step === 'preview' ? '返回编辑' : '上一步') : undefined"
     :cancel-text="locked ? '关闭' : '取消'" @back="back" @closed="emit('close')">
     <LoadErrorAlert :message="loadError" :loading="loading" @retry="load" />
-    <template v-if="context">
+    <DialogSection v-if="context" title="交料日期">
       <ElDatePicker v-model="date" value-format="YYYY-MM-DD" placeholder="交料日期" :disabled="saving" />
       <p>日期同步至以下任务。清空仅取消本任务排产。</p>
-      <ElTable :data="context.tasks" empty-text="无后续任务">
+      <DialogTable :rows="context.tasks" empty-text="无后续任务">
         <ElTableColumn label="工序"><template #default="{ row }">{{ operationName(row.operation_node_code) }}</template></ElTableColumn>
         <ElTableColumn prop="item_code" label="物料" /><ElTableColumn prop="due_date" label="当前交料日期" />
-      </ElTable>
-    </template>
+      </DialogTable>
+    </DialogSection>
     <template v-if="processSets">
-      <div class="task-summary">
-        <span>厂编 <strong>{{ task.product_code }}</strong></span>
-        <span>工序 <strong>{{ operationName(task.operation_node_code) }}</strong></span>
-        <span v-if="processSets.process_set_scope">适用范围 <strong>{{ processSets.process_set_scope.label }}</strong></span>
-      </div>
+      <DialogSummary :items="{ 厂编: formatFactoryCode(task), 工序: operationName(task.operation_node_code),
+        ...(processSets.process_set_scope ? { 适用范围: processSets.process_set_scope.label } : {}) }" />
       <div v-if="started && creationScope" v-show="creating">
         <ProcessSetCreator ref="creator" :task-product="task.product_code"
           :department-code="task.department_code" :scopes="[creationScope]"
           @saving="saving = $event" @created="selectCreated" />
       </div>
-      <template v-if="!creating">
+      <DialogSection v-if="!creating" title="工艺路线">
         <div class="version-row">
-          <ElSelect v-model="selected" placeholder="请选择工艺集合" aria-label="工艺集合版本"
+          <ElSelect v-model="selected" placeholder="请选择工艺路线" aria-label="工艺路线版本"
             :disabled="saving || locked || !processSets.data.length">
             <ElOption v-for="item in processSets.data" :key="item.id" :value="item.id"
               :label="'版本 ' + item.set_version + ' · ' + item.members.length + ' 项工艺'" />
           </ElSelect>
           <ElButton v-if="creationScope" type="primary" plain :disabled="saving"
-            @click="error = ''; started = true; creating = true">新建集合</ElButton>
+            @click="error = ''; started = true; creating = true">新建路线</ElButton>
         </div>
         <ElAlert v-if="locked" type="info" :closable="false"
-          :title="selectedSet ? '已派工，集合和单价已锁定。' : '已派工，集合已锁定且暂无可见版本。'" />
+          :title="selectedSet ? '已派工，路线和单价已锁定。' : '已派工，路线已锁定且暂无可见版本。'" />
         <ElAlert v-else-if="!processSets.data.length" type="info" :closable="false"
-          :title="creationScope ? '暂无可用集合，请新建。' : '暂无可用集合，请联系主管创建或核对权限。'" />
+          :title="creationScope ? '暂无可用路线，请新建。' : '暂无可用路线，请联系主管创建或核对权限。'" />
         <ElAlert v-else-if="selectedSet && selectedSet.id === createdId" type="success" :closable="false"
-          title="已选新集合，保存后生效。取消不会删除集合。" />
-        <p v-else class="hint">首次派工锁定集合和单价。顺序不限，每项须合格一次。</p>
-        <ElTable v-if="selectedSet" :data="selectedSet.members" max-height="36vh" row-key="process_code">
+          title="已选新路线，保存后生效。取消不会删除路线。" />
+        <p v-else class="hint">首次派工锁定路线和单价。每道工艺合格后才能派下一道。</p>
+        <DialogTable v-if="selectedSet" title="加工工艺" :rows="selectedSet.members" max-height="36vh" row-key="process_code">
+          <ElTableColumn type="index" label="步骤" width="65" />
           <ElTableColumn prop="process_name" label="工艺" />
           <ElTableColumn prop="unit_price" label="加工单价" align="right" />
-        </ElTable>
-      </template>
+        </DialogTable>
+      </DialogSection>
     </template>
     <ElAlert v-if="error" :title="error" type="error" :closable="false" />
     <template #footer>
@@ -163,9 +163,8 @@ onMounted(load)
 </template>
 
 <style scoped>
-.task-summary, .version-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 20px; margin-bottom: 16px; }
-.task-summary, .hint { color: var(--erp-text-secondary); }
-.task-summary strong { margin-left: 4px; color: var(--erp-text); }
+.version-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 20px; margin-bottom: 16px; }
+.hint { color: var(--erp-text-secondary); }
 .version-row .el-select { flex: 1 1 220px; min-width: 0; }
 .el-alert + .el-table { margin-top: 16px; }
 </style>

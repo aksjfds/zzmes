@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatFactoryCode } from '@/shared/format/factoryCode'
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
@@ -19,7 +20,7 @@ const router = useRouter()
 const store = useEngineeringProductsStore()
 const { loading, products, total, productsError } = storeToRefs(store)
 const keyword = ref('')
-const customers = ref<string[]>([])
+const customer = ref<string>()
 const sortOrder = ref<'ascending' | 'descending' | null>('descending')
 const page = ref(1)
 const focusedProductCode = ref<string | null>(null)
@@ -44,17 +45,13 @@ async function loadCustomers() {
 
 function load() {
   const code = focusedProductCode.value
-  return store.loadProducts(page.value, pageSize, code ? '' : keyword.value.trim(), code ? undefined : customers.value[0], {
+  return store.loadProducts(page.value, pageSize, code ? '' : keyword.value.trim(), code ? undefined : customer.value || undefined, {
     product_code: code ?? undefined, sort_order: sortOrder.value ?? 'descending',
   })
 }
 
 const emptyText = computed(() => loading.value ? '加载产品中…'
-  : keyword.value.trim() || customers.value.length ? '无匹配产品' : '暂无产品')
-
-function filterCustomers(filters: Record<string, string[]>) {
-  customers.value = filters.customer_code ?? []
-}
+  : keyword.value.trim() || customer.value ? '无匹配产品' : '暂无产品')
 
 function sortProducts({ order }: { order: typeof sortOrder.value }) {
   sortOrder.value = order
@@ -71,7 +68,7 @@ function toggleProduct(productCode: string) {
   page.value = 1
 }
 
-watch([keyword, customers], () => {
+watch([keyword, customer], () => {
   focusedProductCode.value = null
   page.value = 1
 })
@@ -81,7 +78,7 @@ watch(total, count => {
 })
 
 let timer: ReturnType<typeof setTimeout>
-watch([page, keyword, customers, sortOrder, focusedProductCode], (_, previous) => {
+watch([page, keyword, customer, sortOrder, focusedProductCode], (_, previous) => {
   clearTimeout(timer)
   if (keyword.value !== previous[1]) timer = setTimeout(load, 250)
   else void load()
@@ -102,14 +99,18 @@ onMounted(() => {
         <ElButton :loading="loading" @click="load">刷新</ElButton>
         <ElButton v-permission="PRODUCT_PERMISSIONS.add" type="primary" @click="router.push('/products/new')">＋ 新建产品</ElButton>
       </template>
+      <template #filters>
+        <ElSelect v-model="customer" clearable filterable placeholder="全部客户" aria-label="客户">
+          <ElOption v-for="option in customerOptions" :key="option.value" :label="option.text" :value="option.value" />
+        </ElSelect>
+      </template>
       <LoadErrorAlert :message="customerError" @retry="loadCustomers" />
       <ElAlert v-if="total > maxResults" :title="`共 ${total} 条，仅显示前 100 页，请缩小范围`" type="info" :closable="false" />
       <LoadErrorAlert :message="productsError" :loading="loading" @retry="load" />
       <ResizableTable width-key="engineering.products" v-loading="loading" :data="products" :row-key="productEditionKey"
         :default-sort="{ prop: 'updated_at', order: 'descending' }" :empty-text="emptyText"
-        @sort-change="sortProducts" @filter-change="filterCustomers">
-        <ElTableColumn label="客户" min-width="200" column-key="customer_code"
-          :filters="customerOptions" :filtered-value="customers" :filter-multiple="false">
+        @sort-change="sortProducts">
+        <ElTableColumn label="客户" min-width="200" column-key="customer_code">
           <template #default="{ row }">
             <span v-if="!row.customer_codes.length">未关联客户</span>
             <div v-for="item in row.customer_codes" :key="JSON.stringify([item.customer_code, item.customer_product_code])"
@@ -127,7 +128,9 @@ onMounted(() => {
             </div>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="product_code" label="厂编" min-width="112" class-name="data-reference" />
+        <ElTableColumn label="厂编" min-width="160" class-name="data-reference">
+          <template #default="{ row }">{{ formatFactoryCode(row) }}</template>
+        </ElTableColumn>
         <ElTableColumn prop="product_name" label="产品" min-width="200" class-name="data-primary">
           <template #default="{ row }">
             <ElButton link type="primary" class="record-title product-scope"
@@ -136,11 +139,9 @@ onMounted(() => {
               @click="toggleProduct(row.product_code)">{{ row.product_name }}</ElButton>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="version" label="版本" min-width="82" />
-        <ElTableColumn prop="edition" label="版号" min-width="82" />
         <ElTableColumn label="状态" width="92">
           <template #default="{ row }">
-            <ElTag :type="row.state === 'published' ? 'success' : 'warning'" effect="light">
+            <ElTag size="small" :type="row.state === 'published' ? 'success' : 'warning'" effect="light">
               {{ productVersionStatusLabels[(row as ProductSummary).state] }}
             </ElTag>
           </template>

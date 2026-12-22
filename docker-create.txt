@@ -1,8 +1,8 @@
 docker run -d -it \
   --name pg \
-  -e POSTGRES_USER=zzerp \
+  -e POSTGRES_USER=zzmes \
   -e POSTGRES_PASSWORD=1 \
-  -e POSTGRES_DB=zzerp \
+  -e POSTGRES_DB=zzmes \
   -p 5432:5432 \
   postgres
 

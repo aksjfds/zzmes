@@ -18,14 +18,17 @@ from schemas.rebuilt_materials import (
     InboundOptions,
     InternalHandoffInput,
     MaterialOperationEnvelope,
-    MaterialRequestEnvelope,
     MaterialRequestListEnvelope,
-    MaterialSourceList,
     OutboundHandoffInput,
+    ManualStockInput,
+    StockEdition,
+    StockEntryOption,
+    StockEntrySelection,
+    PurchaseOptions,
+    PurchaseReceiptInput,
     QualityMaterialList,
     RequestTaskList,
     StockListEnvelope,
-    TransferOptions,
 )
 
 rebuilt_router = APIRouter(tags=["material-documents"])
@@ -62,36 +65,25 @@ def warehouse_bins(*, user: CurrentUser):
     return materials.list_bins(_actor(user))
 
 
-@rebuilt_router.get("/warehouse-stock/sources", response_model=MaterialSourceList)
-def warehouse_sources(stock_in_warehouse_id: RowId, *, user: CurrentUser,
-                      task_id: int | None = Query(None, gt=0, le=9_223_372_036_854_775_807),
-                      after_id: AfterId = 0, limit: Limit = 100):
-    return materials.source_options(stock_in_warehouse_id, actor=_actor(user), task_id=task_id, after_id=after_id, limit=limit)
-
-
 @rebuilt_router.get("/material-requests/task-options", response_model=RequestTaskList)
 def request_tasks(*, user: CurrentUser, keyword: str = Query("", max_length=200),
                   after_id: AfterId = 0, limit: Limit = 50):
-    return materials.request_tasks(_actor(user, p.REQUEST_VIEW), keyword=keyword, after_id=after_id, limit=limit)
+    return materials.request_tasks(_actor(user, p.REQUEST_CREATE), keyword=keyword, after_id=after_id, limit=limit)
 
 
 @rebuilt_router.get("/material-requests/stock-options", response_model=StockListEnvelope)
 def stock_options(task_id: RowId, *, user: CurrentUser, warehouse_code: str | None = Query(None, min_length=1, max_length=100),
                   after_id: AfterId = 0, limit: Limit = 100):
-    return materials.request_stock(task_id, actor=_actor(user, p.REQUEST_VIEW), warehouse_code=warehouse_code,
+    return materials.request_stock(task_id, actor=_actor(user, p.REQUEST_CREATE), warehouse_code=warehouse_code,
                                    after_id=after_id, limit=limit)
 
 
 @rebuilt_router.get("/material-requests", response_model=MaterialRequestListEnvelope)
 def requests(*, user: CurrentUser, before_no: str | None = Query(None, min_length=1, max_length=200),
              page_number: int | None = Query(None, ge=1, le=100_000_000), limit: Limit = 50, pending_only: bool = False):
-    return materials.list_requests(_actor(user, p.REQUEST_VIEW, p.REQUEST_TICKET),
+    grants = (p.REQUEST_VIEW, p.REQUEST_TICKET) if pending_only else (p.REQUEST_VIEW,)
+    return materials.list_requests(_actor(user, *grants),
                                     before_no=before_no, page_number=page_number, limit=limit, pending_only=pending_only)
-
-
-@rebuilt_router.get("/material-requests/detail", response_model=MaterialRequestEnvelope)
-def request_detail(request_no: DocumentNo, *, user: CurrentUser):
-    return materials.get_request(request_no, actor=_actor(user, p.REQUEST_VIEW, p.REQUEST_TICKET))
 
 
 @rebuilt_router.post("/material-requests", response_model=MaterialOperationEnvelope, status_code=status.HTTP_201_CREATED)
@@ -115,22 +107,23 @@ def material_documents(*, user: CurrentUser, before_no: str | None = Query(None,
 def material_document_detail(document_no: DocumentNo, *, user: CurrentUser, purpose: Literal["read", "print", "scan"] = "read"):
     if purpose == "print":
         p.require_grant(user["permissions"], p.DOCUMENT_PRINT)
-    return materials.get_material_document(document_no, actor=_actor(user))
+    return materials.get_material_document(document_no, actor=_actor(user), scan=purpose == "scan")
+
+
+def _inbound_actor(user, result_type):
+    if result_type == "passed":
+        return _actor(user, p.QC_IN)
+    return _actor(user, p.QC_SCRAP if user["department_code"] == "qc" else p.SCRAP_IN)
 
 
 @rebuilt_router.get("/material-documents/inbound-options", response_model=InboundOptions)
 def inbound_options(result_no: DocumentNo, *, user: CurrentUser, result_type: Literal["passed", "scrap"] = "passed"):
-    return materials.result_destinations(result_no, result_type, actor=_actor(user, p.QC_GOOD, p.QC_SCRAP, p.HANDOFF_CREATE))
-
-
-@rebuilt_router.get("/material-documents/internal-options", response_model=TransferOptions)
-def internal_options(result_no: DocumentNo, *, user: CurrentUser):
-    return materials.result_destinations(result_no, "internal", actor=_actor(user, p.HANDOFF_CREATE))
+    return materials.result_destinations(result_no, result_type, actor=_inbound_actor(user, result_type))
 
 
 @rebuilt_router.post("/material-documents/inbound", response_model=MaterialOperationEnvelope, status_code=status.HTTP_201_CREATED)
 def inbound(payload: InboundHandoffInput, *, user: CsrfUser, request_id: OperationKey):
-    return materials.create_inbound(payload, actor=_actor(user, p.QC_GOOD, p.QC_SCRAP, p.HANDOFF_CREATE), request_id=request_id)
+    return materials.create_inbound(payload, actor=_inbound_actor(user, payload.result_type), request_id=request_id)
 
 
 @rebuilt_router.post("/material-documents/outbound", response_model=MaterialOperationEnvelope, status_code=status.HTTP_201_CREATED)
@@ -145,4 +138,32 @@ def internal(payload: InternalHandoffInput, *, user: CsrfUser, request_id: Opera
 
 @rebuilt_router.post("/material-documents/actions", response_model=MaterialOperationEnvelope)
 def material_document_action(document_no: DocumentNo, payload: MaterialDocumentActionInput, *, user: CsrfUser, request_id: OperationKey):
-    return materials.act_document(document_no, payload, actor=_actor(user), request_id=request_id)
+    grants = {
+        "send": (p.HANDOFF_SEND,), "cancel": (p.HANDOFF_CANCEL,), "confirm": tuple(p.ORDINARY_RECEIVE.values()),
+    }
+    return materials.act_document(document_no, payload, actor=_actor(user, *grants[payload.action]), request_id=request_id)
+
+
+@rebuilt_router.get("/warehouse-stock/editions", response_model=list[StockEdition])
+def stock_editions(*, user: CurrentUser, keyword: Annotated[str, Query(max_length=200)] = ""):
+    return materials.stock_editions(_actor(user, p.WAREHOUSE_MANUAL), keyword)
+
+
+@rebuilt_router.get("/warehouse-stock/entry-options", response_model=list[StockEntryOption])
+def stock_entry_options(payload: Annotated[StockEntrySelection, Query()], *, user: CurrentUser):
+    return materials.stock_entry_options(_actor(user, p.WAREHOUSE_MANUAL), payload)
+
+
+@rebuilt_router.post("/warehouse-stock/entries", response_model=MaterialOperationEnvelope, status_code=201)
+def register_stock(payload: ManualStockInput, *, user: CsrfUser, request_id: OperationKey):
+    return materials.register_stock(payload, request_id=request_id, actor=_actor(user, p.WAREHOUSE_MANUAL))
+
+
+@rebuilt_router.get("/warehouse-stock/purchase-options", response_model=PurchaseOptions)
+def purchase_options(*, user: CurrentUser, after_id: AfterId = 0, limit: Limit = 100):
+    return materials.purchase_options(_actor(user, p.PURCHASE_RECEIVE), after_id, limit)
+
+
+@rebuilt_router.post("/warehouse-stock/purchases", response_model=MaterialOperationEnvelope, status_code=201)
+def receive_purchase(payload: PurchaseReceiptInput, *, user: CsrfUser, request_id: OperationKey):
+    return materials.receive_purchase(payload, request_id=request_id, actor=_actor(user, p.PURCHASE_RECEIVE))

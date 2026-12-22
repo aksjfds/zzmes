@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { DetailDialog } from '@/shared/dialog'
+import { DialogSection, ComplexFormDialog } from '@/shared/dialog'
 import { localFilter } from '@/shared/table/localFilter'
 import DataTableCard from '@/shared/layout/DataTableCard.vue'
 import SearchFilters from '@/shared/layout/SearchFilters.vue'
@@ -106,10 +106,7 @@ const localPlans = computed(() => localFilter(plans.value, keyword.value,
   ['no', 'product_code', 'product_name', 'item_code', 'item_name']))
 </script>
 <template>
-  <SearchFilters class="progress-filters" aria-label="生产计划搜索">
-    <ElFormItem>
-      <ElInput v-model="keyword" placeholder="计划号 / 产品 / 配件" aria-label="计划号 / 产品 / 配件" clearable maxlength="200" />
-    </ElFormItem>
+  <SearchFilters v-model:search="keyword" placeholder="计划号 / 产品 / 配件" aria-label="生产计划搜索">
     <div class="search-actions">
       <ElButton :loading="loading" @click="load">刷新</ElButton>
       <ElButton v-if="auth.hasPermission('plan:report-export')" :disabled="loading" @click="reportDialog = true">导出报表</ElButton>
@@ -128,14 +125,14 @@ const localPlans = computed(() => localFilter(plans.value, keyword.value,
     </div>
   </div>
   <ElPagination v-model:current-page="page" :page-size="pageSize" :total="total" @current-change="load" layout="prev, pager, next, total" />
-  <DetailDialog v-model="reportDialog" title="导出报表" size="lg">
-    <ProductionReportDialog :initial-plan-no="keyword || focusPlanNo" />
-  </DetailDialog>
+  <ComplexFormDialog v-model="reportDialog" title="导出报表" size="lg" cancel-text="关闭">
+    <DialogSection title="报表范围">
+      <ProductionReportDialog :initial-plan-no="keyword || focusPlanNo" />
+    </DialogSection>
+  </ComplexFormDialog>
 
 </template>
 <style scoped>
-.progress-filters :deep(.el-form-item) { flex: 0 1 420px; }
-@media (max-width: 600px) { .progress-filters :deep(.el-form-item) { flex-basis: 100%; } }
 
 .route-list { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; }
 .progress-content { margin-top: 24px; min-height: 80px; }

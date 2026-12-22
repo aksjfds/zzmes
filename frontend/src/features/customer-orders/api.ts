@@ -6,6 +6,7 @@ export type OrderProduct = OrderItemInput & { id: number; delivered_quantity: nu
 export type OrderInput = {
   customer_code: string
   no: string
+  upstream_no: string | null
   order_date: string
   delivery_date: string
   note: string

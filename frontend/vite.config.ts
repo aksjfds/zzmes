@@ -15,7 +15,7 @@ export default defineConfig(({ mode }) => ({
     fs: {
       allow: [
         searchForWorkspaceRoot(fileURLToPath(new URL('.', import.meta.url))),
-        fileURLToPath(new URL('../ZZ ERP 上线实施计划.md', import.meta.url)),
+        fileURLToPath(new URL('../ZZMES 上线实施计划.md', import.meta.url)),
       ],
     },
   },

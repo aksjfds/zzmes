@@ -14,7 +14,6 @@ from schemas.rebuilt_materials import (
 from schemas.rebuilt_shipments import (
     ShipmentAction,
     ShipmentCreate,
-    ShipmentEnvelope,
     ShipmentListEnvelope,
     ShipmentStatus,
 )
@@ -40,11 +39,6 @@ def list_shipments(*, user: CurrentUser, order_no: str | None = Query(None, min_
     return shipments.list_shipments(_actor(user), order_no=order_no, state=state, before_no=before_no, page_number=page_number, limit=limit)
 
 
-@rebuilt_router.get("/sales-shipments/detail", response_model=ShipmentEnvelope)
-def read_shipment(shipment_no: DocumentNo, *, user: CurrentUser):
-    return shipments.read_shipment(shipment_no, actor=_actor(user))
-
-
 @rebuilt_router.get("/sales-shipments/stock-options", response_model=StockListEnvelope)
 def stock_options(*, user: CurrentUser, order_no: str | None = Query(None, min_length=1, max_length=200),
                   order_item_id: int | None = Query(None, gt=0, le=9_223_372_036_854_775_807),
@@ -55,8 +49,9 @@ def stock_options(*, user: CurrentUser, order_no: str | None = Query(None, min_l
 
 @rebuilt_router.get("/sales-shipments/sources", response_model=MaterialSourceList)
 def stock_sources(stock_in_warehouse_id: Annotated[int, Query(gt=0, le=9_223_372_036_854_775_807)],
-                  *, user: CurrentUser, after_id: AfterId = 0, limit: Limit = 100):
-    return shipments.source_options(stock_in_warehouse_id, actor=_actor(user), after_id=after_id, limit=limit)
+                  *, user: CurrentUser, after_id: AfterId = 0, limit: Limit = 100, summary_only: bool = False):
+    return shipments.source_options(stock_in_warehouse_id, actor=_actor(user), after_id=after_id,
+                                    limit=limit, summary_only=summary_only)
 
 
 @rebuilt_router.post("/sales-shipments", response_model=MaterialOperationEnvelope, status_code=status.HTTP_201_CREATED)

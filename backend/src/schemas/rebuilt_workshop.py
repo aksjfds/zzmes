@@ -28,7 +28,16 @@ class InspectionTargetRow(PlanContract):
     workshop_code: str
 
 
+class StampReturn(PlanContract):
+    result_no: str
+    quantity: Quantity
+
+
 class DispatchMaterial(PlanContract):
+    product_name: str
+    version: str
+    edition: str
+    stamp_returns: list[StampReturn]
     row_key: str
     completed_processes: list[str]
     remaining_processes: list[str]
@@ -49,6 +58,7 @@ class DispatchMaterial(PlanContract):
     available_quantity: int
     status: Literal["published", "completed"]
     frozen: bool
+    dispatch_ready: bool
     selectable: bool
 
 
@@ -85,9 +95,8 @@ class DispatchExecutionList(PlanContract):
     next_cursor: str | None
 
 
-class SourceSelection(PlanContract):
+class MaterialInput(PlanContract):
     stock_in_operation_id: RowId
-    source_ledger_line_id: RowId
     quantity: Quantity
 
 
@@ -96,12 +105,20 @@ class StampInput(PlanContract):
     quantity: Quantity
 
 
+class StampReinspection(PlanContract):
+    quantity: Quantity
+
+
+class StampOutput(StampInput):
+    qc_task_id: RowId
+
+
 class CreateAssignmentInput(PlanContract):
     task_id: RowId
     process_code: CatalogCode
     worker_code: CatalogCode
     quantity: Quantity
-    sources: list[SourceSelection] = Field(min_length=1, max_length=1000)
+    materials: list[MaterialInput] = Field(min_length=1, max_length=1000)
 
 
 class ExtraRepairItem(PlanContract):
@@ -112,7 +129,7 @@ class ExtraRepairItem(PlanContract):
 class CreateRepairInput(PlanContract):
     process_code: CatalogCode | None = None
     worker_code: CatalogCode
-    sources: list[SourceSelection] = Field(min_length=1, max_length=1000)
+    quantity: Quantity
     extra_items: list[ExtraRepairItem] = Field(default_factory=list, max_length=1000)
 
 
@@ -133,20 +150,11 @@ class QualityAssignmentInput(PlanContract):
     inspector_worker_code: CatalogCode
 
 
-class ResultAllocation(PlanContract):
-    source_ledger_line_id: RowId
-    passed_quantity: ResultQuantity
-    repair_quantity: ResultQuantity
-    scrap_quantity: ResultQuantity
-    lost_quantity: ResultQuantity
-
-
 class QualityResultInput(PlanContract):
     passed_quantity: ResultQuantity
     repair_quantity: ResultQuantity
     scrap_quantity: ResultQuantity
     lost_quantity: ResultQuantity
-    allocations: list[ResultAllocation] = Field(default_factory=list, max_length=1000)
 
 
 class DirectResultInput(QualityResultInput):
@@ -203,6 +211,13 @@ class RepairList(PlanContract):
 
 
 class InspectionRow(PlanContract):
+    frozen: bool
+    product_name: str
+    product_code: str
+    version: str
+    edition: str
+    submitted_quantity: int
+    is_reinspection: bool
     inspector_name: str | None
     scrap_transferred: bool
     item_code: str
@@ -250,7 +265,7 @@ class QualityAssignmentList(PlanContract):
 
 class SourceRow(PlanContract):
     stock_in_operation_id: int
-    source_ledger_line_id: int
+    source_ledger_line_id: int | None = None
     stock_id: int
     item_code: str
     progress_id: int

@@ -4,20 +4,19 @@ from collections import defaultdict
 
 from domain import permissions as p
 from sqlalchemy import and_, func, literal, or_, select
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 
-from modules.customer_orders.rebuilt_order_api import order_dates_projection, order_quantities_projection
-from modules.engineering.rebuilt_planning_api import material_labels_projection
+from modules.customer_orders.rebuilt_order_api import order_dates_projection, order_line_projection, order_quantities_projection
+from modules.engineering.rebuilt_planning_api import material_labels_projection, process_set_members_projection
 from modules.errors import DomainError
 from modules.organization.planning_catalog import staff_labels_projection
-from modules.planning.rebuilt_document_feed import document_headers, document_lines, returned_quantity
+from modules.planning.rebuilt_document_feed import document_headers, document_lines
+from modules.planning.rebuilt_inbound import transfer_credits
+from modules.planning.rebuilt_quality_materials import direct_scrap_results
 from modules.planning.rebuilt_read_paging import numbered_query, read_list_page
-from modules.planning.persistence_rebuilt_execution import InspectionResult, OperationTask
-from modules.planning.persistence_rebuilt_ledger import OperationLedgerLine
+from modules.planning.persistence_rebuilt_execution import OperationTask
 from modules.planning.persistence_rebuilt_inventory import (
-    MaterialMove,
-    MaterialMoveLine,
     Stock,
-    StockSourceBalance,
     StockInOperation,
     StockInWarehouse,
     WarehouseBin,
@@ -30,6 +29,7 @@ from modules.planning.rebuilt_plan_commands import PLAN_MODELS
 from modules.planning.rebuilt_plan_queries import (
     _serialize_plans,
     completion_statement,
+    task_neighbors,
     task_plan_statement,
     task_snapshot,
 )
@@ -41,7 +41,6 @@ from modules.planning.rebuilt_progress_facts import (
 from modules.planning.rebuilt_record_scope import (
     document_scope,
     operation_stock_visibility,
-    result_visibility,
 )
 from modules.planning.rebuilt_stock_progress import read_stock_progress
 
@@ -150,25 +149,43 @@ def list_order_progress(session, *, page_number=None, order_no=None, before_no=N
         query = query.where(orders.c.order_no < before_no)
     rows = [dict(row) for row in session.execute(query.order_by(orders.c.order_no.desc()).limit(limit + 1)).mappings()]
     page = rows[:limit]
-    numbers = {row["order_no"] for row in page}
-    item_ids = select(ProductionPlanItem.id).join(ProductionPlan, ProductionPlan.no == ProductionPlanItem.plan_no).where(
-        ProductionPlan.order_no.in_(numbers), ProductionPlan.status.in_(("published", "completed")),
-    )
-    completed = completion_statement("production", item_ids).subquery()
-    totals = {row.order_no: row for row in session.execute(select(
-        ProductionPlan.order_no, func.count(func.distinct(ProductionPlan.no)).label("plan_count"),
-        func.sum(ProductionPlanItem.quantity).label("planned_quantity"),
-        func.sum(func.coalesce(completed.c.completed_quantity, 0)).label("completed_quantity"),
-    ).join(ProductionPlanItem, ProductionPlanItem.plan_no == ProductionPlan.no).outerjoin(
-        completed, completed.c.plan_id == ProductionPlanItem.id,
-    ).where(ProductionPlan.order_no.in_(numbers), ProductionPlan.status.in_(("published", "completed"))).group_by(
-        ProductionPlan.order_no,
-    ))}
+    details = _order_progress_lines(session, {row["order_no"] for row in page})
     for row in page:
-        total = totals[row["order_no"]]
-        row.update(plan_count=int(total.plan_count), planned_quantity=int(total.planned_quantity),
-                   completed_quantity=int(total.completed_quantity))
+        lines = details[row["order_no"]]
+        numbers = sorted({no for line in lines for no in line["plan_nos"]})
+        row.update(lines=lines, plan_nos=numbers, plan_count=len(numbers),
+                   planned_quantity=sum(line["planned_quantity"] for line in lines),
+                   completed_quantity=sum(line["completed_quantity"] for line in lines))
     return {"data": page, "total": count, "next_before_no": page[-1]["order_no"] if len(rows) > limit else None}
+
+
+def _order_progress_lines(session, numbers):
+    grouped = defaultdict(list)
+    if not numbers:
+        return grouped
+    lines = order_line_projection(numbers).c
+    item = ProductionPlanItem
+    items = select(item.id, item.order_item_id, item.plan_no, item.quantity).join(
+        ProductionPlan, ProductionPlan.no == item.plan_no,
+    ).where(ProductionPlan.order_no.in_(numbers), ProductionPlan.status.in_(("published", "completed"))).subquery()
+    completed = completion_statement("production", select(items.c.id)).subquery()
+    totals = select(
+        items.c.order_item_id,
+        func.array_agg(aggregate_order_by(items.c.plan_no.distinct(), items.c.plan_no)).label("plan_nos"),
+        func.sum(items.c.quantity).label("planned_quantity"),
+        func.sum(completed.c.completed_quantity).label("completed_quantity"),
+    ).outerjoin(completed, completed.c.plan_id == items.c.id).group_by(items.c.order_item_id).subquery()
+    query = select(
+        lines.order_no, lines.order_line_no, lines.customer_product_code, lines.quantity, lines.delivered_quantity,
+        totals.c.plan_nos, totals.c.planned_quantity, totals.c.completed_quantity,
+    ).outerjoin(totals, totals.c.order_item_id == lines.id).order_by(lines.order_no, lines.id)
+    for line in session.execute(query):
+        grouped[line.order_no].append({
+            "order_line_no": line.order_line_no, "customer_product_code": line.customer_product_code,
+            "quantity": line.quantity, "delivered_quantity": line.delivered_quantity, "plan_nos": line.plan_nos or [],
+            "planned_quantity": int(line.planned_quantity or 0), "completed_quantity": int(line.completed_quantity or 0),
+        })
+    return grouped
 
 
 _POSITION_FIELDS = (
@@ -182,16 +199,20 @@ _POSITION_FIELDS = (
 def _on_document():
     rows = document_lines(pending_only=True)
     line = rows.c
-    return select(
+    positions = select(
         line.position_id.label("id"), line.move_no, line.target_stock_id, line.stock_id,
         line.target_task_id, line.target_warehouse_code,
         StockInOperation.task_id.label("source_task_id"), StockInWarehouse.warehouse_code.label("source_warehouse_code"),
         func.coalesce(StockInOperation.progress_id, StockInWarehouse.progress_id).label("progress_id"),
         func.coalesce(StockInOperation.quality_status, StockInWarehouse.quality_status).label("quality_status"),
+        line.source_stock_in_operation_id, line.source_stock_in_warehouse_id, line.target_progress_id,
         line.reserved_quantity.label("quantity"),
     ).select_from(rows).outerjoin(
         StockInOperation, StockInOperation.id == line.source_stock_in_operation_id,
     ).outerjoin(StockInWarehouse, StockInWarehouse.id == line.source_stock_in_warehouse_id).subquery()
+    dimensions = [column for column in positions.c if column.key not in {"id", "quantity"}]
+    return select(func.min(positions.c.id).label("id"), *dimensions,
+                  func.sum(positions.c.quantity).label("quantity")).group_by(*dimensions).subquery()
 
 
 def current_material_query(session, actor, location_type):
@@ -212,6 +233,8 @@ def current_material_query(session, actor, location_type):
         position.update(warehouse_code=model.warehouse_code, department_code=WarehouseBin.department_code)
     else:
         headers = document_headers()
+        tasks = task_plan_statement(OperationTask.id).subquery()
+        position["frozen"] = func.coalesce(tasks.c.frozen, False)
         head = headers.c
         position.update(source_task_id=model.source_task_id, target_task_id=model.target_task_id,
                         source_warehouse_code=model.source_warehouse_code, target_warehouse_code=model.target_warehouse_code,
@@ -222,7 +245,7 @@ def current_material_query(session, actor, location_type):
     fields = [literal(None).label(key) if value is None else value.label(key) for key, value in position.items()]
     query = select(
         model.id, literal(location_type).label("location_type"), Stock.id.label("stock_id"),
-        Stock.product_code, Stock.version, Stock.edition, Stock.item_code, labels.c.item_name,
+        Stock.product_code, Stock.version, Stock.edition, Stock.item_code, labels.c.item_name, labels.c.product_name,
         model.progress_id, model.quality_status, quantity.label("quantity"),
         literal(0).label("reserved_quantity"),
         *fields,
@@ -234,71 +257,56 @@ def current_material_query(session, actor, location_type):
     if location_type == "warehouse":
         query = query.join(WarehouseBin, WarehouseBin.code == model.warehouse_code)
         return query if actor.actor_role == "planner" else query.where(WarehouseBin.department_code == actor.department_code)
-    return query.join(headers, head.no == model.move_no).where(head.received_at.is_(None),
-                                                               document_scope(session, actor, head))
+    return query.join(headers, head.no == model.move_no).outerjoin(
+        tasks, tasks.c.id == func.coalesce(model.source_task_id, model.target_task_id),
+    ).where(head.received_at.is_(None), document_scope(session, actor, head))
 
 
-def _transfer_batches(session, actor, ids):
-    source, line, result = StockSourceBalance, OperationLedgerLine, InspectionResult
-    available = select(
-        source.stock_in_operation_id.label("balance_id"), line.ledger_no,
-        func.sum(source.remaining_quantity - source.reserved_quantity).label("quantity"),
-    ).join(line, line.id == source.source_ledger_line_id).where(
-        source.stock_in_operation_id.in_(ids), source.remaining_quantity > source.reserved_quantity,
-    ).group_by(source.stock_in_operation_id, line.ledger_no).cte()
-
-    # Direct results originate at processing. Process QC material originates at the actual return receipt.
-    receipts = select(
-        MaterialMove.received_ledger_no.label("ledger_no"), MaterialMoveLine.inspection_result_no.label("no"),
-    ).join(MaterialMoveLine, MaterialMoveLine.move_no == MaterialMove.no).where(
-        MaterialMove.received_ledger_no.in_(select(available.c.ledger_no)),
-        MaterialMove.move_type == "passed_transfer", MaterialMove.received_at.is_not(None),
-        MaterialMoveLine.result_type == "passed",
-    ).distinct().subquery()
-    balance = StockInOperation
-    return select(available.c.balance_id, result.no, available.c.quantity, OperationTask, Stock).select_from(
-        available,
-    ).join(balance, balance.id == available.c.balance_id).join(
-        OperationTask, OperationTask.id == balance.task_id,
-    ).join(Stock, Stock.id == balance.stock_id).outerjoin(
-        receipts, receipts.c.ledger_no == available.c.ledger_no,
-    ).join(result, or_(
-        and_(result.inspection_no.is_(None), result.created_ledger_no == available.c.ledger_no,
-             result.passed_quantity == available.c.quantity),
-        and_(result.no == receipts.c.no, returned_quantity(result.no, "passed") == available.c.quantity),
-    )).where(result.task_id == balance.task_id, result.stock_id == balance.stock_id,
-             result_visibility(session, actor)).order_by(result.no)
+def _attach_scrap(session, actor, rows):
+    if actor.actor_role != "production" or actor.department_code == "qc" or p.SCRAP_IN not in actor.permissions:
+        return
+    candidates = {row["id"]: row for row in rows if row["work_status"] == "pending_scrap"}
+    if candidates:
+        for item in direct_scrap_results(session, actor, balances=candidates):
+            row = candidates[item.balance_id]
+            row.setdefault("scrap_result_nos", []).append(item.result_no)
+            row["scrap_quantity"] = row.get("scrap_quantity", 0) + int(item.quantity)
 
 
 def _attach_transfers(session, actor, rows, progresses, resolve):
     candidates = {}
     for row in rows:
-        row.update(transfer_targets=[], transfer_batches=[])
+        row.update(transfer_targets=[], transfer_quantity=0)
         if row["location_type"] != "operation":
             continue
-        node, frozen = row.pop("node_code"), row.pop("frozen")
+        node = row.pop("node_code")
         if (resolve and actor.actor_role == "production" and p.HANDOFF_CREATE in actor.permissions
                 and row["department_code"] == actor.department_code and row["plan_status"] == "published"
-                and not frozen and row["work_status"] == "idle" and row["quality_status"] == "passed"
+                and row["work_status"] == "idle" and row["quality_status"] == "passed"
                 and not row["processing_worker_code"] and not row["inspection_worker_code"]
                 and node in progresses[row["progress_id"]].completed_operations):
             candidates[row["id"]] = row
     if not candidates:
         return
-    for balance_id, number, quantity, task, stock in session.execute(_transfer_batches(session, actor, candidates.keys())):
+    credits = transfer_credits(session, actor, candidates.keys()).subquery()
+    totals = select(credits.c.balance_id, func.sum(credits.c.quantity).label("quantity")).group_by(
+        credits.c.balance_id,
+    ).subquery()
+    query = select(totals, OperationTask, Stock).join_from(
+        totals, StockInOperation, StockInOperation.id == totals.c.balance_id,
+    ).join(OperationTask, OperationTask.id == StockInOperation.task_id).join(Stock, Stock.id == StockInOperation.stock_id)
+    for balance_id, quantity, task, stock in session.execute(query):
         row = candidates[balance_id]
-        if not row["transfer_batches"]:
-            row["transfer_targets"] = resolve(task, stock, progresses[row["progress_id"]], int(quantity))
+        row["transfer_targets"] = resolve(task, stock, progresses[row["progress_id"]], int(quantity))
         if row["transfer_targets"]:
-            row["transfer_batches"].append({"result_no": number, "quantity": int(quantity)})
+            row["transfer_quantity"] = int(quantity)
 
 
 def list_current_materials(session, actor, *, transfer_targets=None, page_number=None, location_type, cursor=None, limit=50,
                            task_id=None, warehouse_code=None, qc_result=None):
     if actor.actor_role not in {"planner", "production"}:
         raise DomainError("material_reader_denied", "只能由PMC或负责部门文员查看物料", status_code=403)
-    permission = p.STOCK_VIEW if actor.actor_role == "planner" or location_type == "warehouse" else (
-        p.HANDOFF_VIEW if location_type == "document" else p.MATERIAL_VIEW)
+    permission = {"warehouse": p.STOCK_VIEW, "document": p.DOCUMENT_MATERIAL}.get(location_type, p.MATERIAL_VIEW)
     p.require_grant(actor.permissions, permission)
     query = current_material_query(session, actor, location_type)
     if qc_result is not None:
@@ -317,8 +325,29 @@ def list_current_materials(session, actor, *, transfer_targets=None, page_number
         query = query.where(StockInWarehouse.warehouse_code == warehouse_code)
     rows, following, total = read_list_page(session, query, ("id",), page_number=page_number, cursor=cursor, limit=limit)
     progresses = read_stock_progress(session, {row["progress_id"] for row in rows})
+    if location_type == "document":
+        bin_codes = {row[key] for row in rows for key in ("source_warehouse_code", "target_warehouse_code") if row[key]}
+        if bin_codes:
+            bins = dict(session.execute(
+                select(WarehouseBin.code, WarehouseBin.name).where(WarehouseBin.code.in_(bin_codes))
+            ).all())
+            for row in rows:
+                row["source_warehouse_name"] = bins.get(row["source_warehouse_code"])
+                row["target_warehouse_name"] = bins.get(row["target_warehouse_code"])
+    if location_type == "operation":
+        _attach_scrap(session, actor, rows)
     _attach_transfers(session, actor, rows, progresses, transfer_targets)
+    neighbors = task_neighbors(session, {row["task_id"] for row in rows if row["task_id"]})
     codes = {code for progress in progresses.values() for code in progress.completed_processes}
+    steps = {}
+    task_ids = {progress.process_task_id for progress in progresses.values() if progress.completed_processes}
+    if task_ids:
+        members = process_set_members_projection()
+        steps = {(task_id, code): step for task_id, code, step in session.execute(
+            select(OperationTask.id, members.c.process_code, members.c.step_no)
+            .join_from(OperationTask, members, OperationTask.process_set_id == members.c.process_set_id)
+            .where(OperationTask.id.in_(task_ids))
+        )}
     names = {}
     if codes:
         processes = staff_labels_projection("processes")
@@ -326,22 +355,24 @@ def list_current_materials(session, actor, *, transfer_targets=None, page_number
     for row in rows:
         progress = progresses[row["progress_id"]]
         row.update(
+            **neighbors.get(row["task_id"], {"upstream": [], "downstream": []}),
             available_quantity=0 if location_type == "document" else row["quantity"],
             entry_point_code=progress.entry_point_code, process_task_id=progress.process_task_id,
             completed_operations=sorted(progress.completed_operations),
             completed_processes=[{"process_code": code, "process_name": names[code]}
-                                 for code in sorted(progress.completed_processes)],
+                                 for code in sorted(progress.completed_processes,
+                                                    key=lambda code: steps.get((progress.process_task_id, code), 0))],
         )
     return {"data": rows, "total": total, "next_cursor": following}
 
 
 def list_stock_summary(session, actor, *, page_number=None, cursor=None, limit=50):
-    p.require_grant(actor.permissions, p.STOCK_VIEW)
+    p.require_grant(actor.permissions, p.STOCK_SUMMARY)
     if actor.actor_role != "planner":
-        raise DomainError("stock_total_denied", "全厂物料总量仅限有库存权限的PMC查看", status_code=403)
+        raise DomainError("stock_total_denied", "仅 PMC 可查看全厂总量", status_code=403)
     labels = material_labels_projection()
     query = select(Stock.id, Stock.product_code, Stock.version, Stock.edition, Stock.item_code,
-                   labels.c.item_name, Stock.quantity).join(labels, and_(
+                   labels.c.item_name, labels.c.product_name, Stock.quantity).join(labels, and_(
         labels.c.product_code == Stock.product_code, labels.c.version == Stock.version, labels.c.item_code == Stock.item_code,
     )).where(Stock.quantity > 0)
     rows, following, total = read_list_page(session, query, ("id",), page_number=page_number, cursor=cursor, limit=limit)

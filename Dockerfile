@@ -10,10 +10,10 @@ RUN apt-get update \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-COPY backend/requirements.txt /tmp/zzerp-requirements/
+COPY backend/requirements.txt /tmp/zzmes-requirements/
 
 RUN python -m pip install --no-cache-dir \
-        -r /tmp/zzerp-requirements/requirements.txt \
+        -r /tmp/zzmes-requirements/requirements.txt \
     && python --version \
     && node --version \
     && pnpm --version \

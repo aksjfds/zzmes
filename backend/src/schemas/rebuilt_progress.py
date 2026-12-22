@@ -95,7 +95,7 @@ class ProgressTask(ScheduledTaskData):
 
 class ProgressReceipt(PlanContract):
     source_task_id: int
-    qc_task_id: int
+    qc_task_id: int | None
     entry_point_code: str
     warehouse_code: str
     source_item_code: str
@@ -136,7 +136,18 @@ class ProductionProgressEnvelope(PlanContract):
     next_before_no: str | None
 
 
+class ProgressOrderLine(PlanContract):
+    order_line_no: int
+    customer_product_code: str
+    quantity: int
+    delivered_quantity: int
+    plan_nos: list[str]
+    planned_quantity: int
+    completed_quantity: int
+
+
 class ProgressOrder(PlanContract):
+    lines: list[ProgressOrderLine]
     order_no: str
     customer_code: str
     customer_name: str
@@ -145,6 +156,7 @@ class ProgressOrder(PlanContract):
     status: OrderStatus
     closed_at: str | None
     plan_count: int
+    plan_nos: list[str]
     planned_quantity: int
     completed_quantity: int
 
@@ -159,14 +171,15 @@ class MaterialProcess(CompletedProcessRow):
     process_name: str
 
 
-class TransferBatch(PlanContract):
-    result_no: str
-    quantity: Quantity
-
-
 class CurrentMaterial(PlanContract):
-    transfer_batches: list[TransferBatch]
+    frozen: bool = False
+    product_name: str
+    upstream: list[str]
+    downstream: list[str]
+    transfer_quantity: int
     transfer_targets: list[TransferOption]
+    scrap_result_nos: list[str] = Field(default_factory=list)
+    scrap_quantity: int = 0
     id: int
     location_type: LocationType
     stock_id: int
@@ -194,6 +207,8 @@ class CurrentMaterial(PlanContract):
     target_task_id: int | None
     source_warehouse_code: str | None
     target_warehouse_code: str | None
+    source_warehouse_name: str | None = None
+    target_warehouse_name: str | None = None
     processing_worker_code: str | None
     inspection_worker_code: str | None
     work_status: str | None
@@ -215,6 +230,7 @@ class CurrentMaterialEnvelope(PlanContract):
 
 
 class StockSummary(PlanContract):
+    product_name: str
     id: int
     product_code: str
     version: str

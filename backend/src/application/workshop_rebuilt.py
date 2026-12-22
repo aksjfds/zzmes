@@ -116,20 +116,8 @@ def inspection_destinations(kind, number, *, actor):
     return _read(read)
 
 
-def assignment_list(task_id, *, actor, page_number=None, before_no=None, limit=50):
-    return _read(lambda session: api.list_assignments(session, actor, task_id, before_no=before_no, page_number=page_number, limit=limit))
-
-
-def repair_list(task_id, *, actor, page_number=None, before_no=None, limit=50):
-    return _read(lambda session: api.list_repairs(session, actor, task_id, before_no=before_no, page_number=page_number, limit=limit))
-
-
 def dispatch_executions(actor, **filters):
     return _read(lambda session: api.list_dispatch_executions(session, actor, **filters))
-
-
-def dispatch_workers(actor, **filters):
-    return _read(lambda session: api.list_dispatch_workers(session, actor, **filters))
 
 
 def dispatch_materials(actor, **filters):
@@ -156,23 +144,12 @@ def assignment_stock_options(task_id, process_code, *, actor, after_id, limit, b
     ))
 
 
-def execution_source_options(kind, number, *, actor):
-    def read(session):
-        binding = api.discover_execution(session, **{kind: number})
-        return api.execution_source_options(session, actor, binding, execution_configuration(session, binding.task_id))
-    return _read(read)
-
-
 def repair_source_options(result_no, *, actor):
     return _read(lambda session: api.repair_source_options(session, actor, result_no))
 
 
 def result_detail(result_no, *, actor):
     return _read(lambda session: api.read_result(session, actor, result_no))
-
-
-def result_transfer_list(*, actor, page_number=None, state, before_no=None, limit=50):
-    return _read(lambda session: api.list_result_transfers(session, actor, state=state, before_no=before_no, page_number=page_number, limit=limit))
 
 
 def inspection_list(*, actor, page_number=None, state, before_no=None, limit=50):
@@ -183,3 +160,21 @@ def inspection_assignments(inspection_no, *, actor, before_no=None, limit=50):
     return _read(lambda session: api.list_quality_assignments(
         session, actor, inspection_no, before_no=before_no, limit=limit,
     ))
+
+
+def stamp_targets(task_id, actor):
+    def read(session):
+        config = execution_configuration(session, task_id)
+        return {"data": [asdict(target) for target in api.stamp_targets(session, actor, config)]}
+    return _read(read)
+
+
+def create_stamp_output(payload, *, request_id, actor):
+    def perform(session, journal):
+        config = _lock_configuration(session, payload.task_id, dispatch=True)
+        return {"data": api.create_stamp_output(session, journal, actor, config, payload)}
+    return execute_operation(request_id, actor, "stamp_output", payload, WorkshopMutationEnvelope, perform)
+
+
+def reinspect_stamp(result_no, payload, *, request_id, actor):
+    return _command("result_no", result_no, payload, request_id, actor, "stamp_reinspect", api.reinspect_stamp)

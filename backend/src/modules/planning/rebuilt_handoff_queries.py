@@ -7,6 +7,7 @@ from domain.material_moves import handoff_state
 from sqlalchemy import and_, func, literal, or_, select, tuple_
 from sqlalchemy.orm import aliased
 
+from modules.engineering.node_api import operation_nodes
 from modules.engineering.rebuilt_planning_api import material_labels_projection
 from modules.errors import DomainError
 from modules.organization.planning_catalog import staff_labels_projection
@@ -24,12 +25,14 @@ from modules.planning.rebuilt_read_paging import numbered_query
 from modules.planning.rebuilt_shipment_queries import shipment_query, shipment_rows
 from modules.planning.rebuilt_record_scope import direct_transfer_visibility, inspection_visibility
 
-ORDINARY_KINDS = ("requisition", "operation_transfer", "warehouse_in", "scrap_in")
+ORDINARY_KINDS = tuple(p.ORDINARY_RECEIVE)
 QC_KINDS = ("passed_transfer", "repair_transfer")
+INSPECTION_READ = (p.QC_RECEIVE, p.QC_HISTORY, p.GRIND_ISSUE, p.MAIN_INSPECTION, p.REPAIR_RETURN, p.STAMP_REINSPECT)
 OPEN_KINDS = {
     p.REQUEST_TICKET: ("requisition",),
-    p.HANDOFF_CREATE: ("operation_transfer", "warehouse_in", "scrap_in"),
-    p.QC_GOOD: ("warehouse_in",),
+    p.HANDOFF_CREATE: ("operation_transfer",),
+    p.SCRAP_IN: ("scrap_in",),
+    p.QC_IN: ("warehouse_in",),
     p.QC_SCRAP: ("scrap_in",),
 }
 
@@ -64,16 +67,18 @@ def document_actions(actor, row, *, receiver_scope):
     if row.reversed_by or row.received_at or actor.actor_role != "production" or actor.position not in {"clerk", "supervisor"}:
         return False, False, False
     permission = {
+        **p.ORDINARY_RECEIVE,
         "inspection": p.QC_RECEIVE, "passed_transfer": p.TRANSFER_CONFIRM, "repair_transfer": p.REPAIR_RECEIVE,
-    }.get(row.move_type, p.HANDOFF_RECEIVE)
+    }[row.move_type]
     receiver = (actor.department_code == row.to_department_code and permission in actor.permissions
                 and (row.move_type not in ORDINARY_KINDS or receiver_scope))
     sender = actor.department_code == row.from_department_code and (
         actor.position == "supervisor" or actor.actor_id == row.created_by
     )
+    can_cancel = p.HANDOFF_CANCEL in actor.permissions
     if row.sent_at is None:
-        return sender, False, sender
-    return False, receiver, sender or receiver
+        return sender and p.HANDOFF_SEND in actor.permissions, False, sender and can_cancel
+    return False, receiver, (sender or receiver) and can_cancel
 
 
 def receiver_numbers(session, actor, heads):
@@ -101,10 +106,11 @@ def material_document_lines(session, numbers):
     query = select(
         line.move_no, *(getattr(line, field) for field in line_fields),
         Stock.item_code, Stock.product_code, Stock.version, Stock.edition,
-        labels.c.item_name, labels.c.product_name, plans.c.plan_no,
+        labels.c.item_name, labels.c.product_name, plans.c.plan_no, func.coalesce(plans.c.frozen, False).label("frozen"),
         source.operation_node_code.label("source_operation"), target.operation_node_code.label("target_operation"),
         origin.name.label("source_bin"), destination.name.label("target_bin"),
         Inspection.qc_node_code.label("result_qc"),
+        Inspection.no.label("inspection_no"),
     ).select_from(rows).join(Stock, Stock.id == line.stock_id).outerjoin(labels, and_(
         labels.c.product_code == Stock.product_code, labels.c.version == Stock.version, labels.c.item_code == Stock.item_code,
     )).outerjoin(StockInOperation, StockInOperation.id == line.source_stock_in_operation_id).outerjoin(
@@ -118,9 +124,24 @@ def material_document_lines(session, numbers):
     ).outerjoin(Inspection, Inspection.no == InspectionResult.inspection_no).where(
         line.move_no.in_(numbers),
     ).order_by(line.move_no, line.line_no)
+    grouped = {}
     for result in session.execute(query).mappings():
         details = dict(result)
-        lines[details.pop("move_no")].append(details)
+        number = details.pop("move_no")
+        key = (number, details["source_stock_in_operation_id"], details["source_stock_in_warehouse_id"],
+               details["target_stock_id"], details["target_task_id"], details["target_warehouse_code"],
+               details["target_progress_id"])
+        if key not in grouped:
+            grouped[key] = details
+            lines[number].append(details)
+            continue
+        row = grouped[key]
+        row["quantity"] += details["quantity"]
+        if row["received_quantity"] is not None:
+            row["received_quantity"] += details["received_quantity"]
+        for field in ("inspection_result_no", "request_item_id", "result_qc", "inspection_no"):
+            if row[field] != details[field]:
+                row[field] = None
     return lines
 
 
@@ -178,44 +199,108 @@ def visible_document(session, actor, number):
     )).one_or_none()
 
 
-def read_material_document(session, actor, number):
+def _scan_destination(session, actor, number):
+    grants = (p.HANDOFF_VIEW, p.HISTORY_VIEW, *p.ORDINARY_RECEIVE.values(), *OPEN_KINDS,
+              p.QC_RECEIVE, p.QC_HISTORY, p.TRANSFER_CONFIRM, p.REPAIR_RECEIVE)
+    if (actor.actor_role != "production" or not actor.department_code
+            or not actor.permissions.intersection(grants)):
+        return None
+
+    head = document_headers()
+    line = MaterialMoveLine
+    query = select(
+        WarehouseBin.name, func.coalesce(Inspection.qc_node_code, OperationTask.operation_node_code),
+    ).select_from(head).outerjoin(
+        Inspection, Inspection.no == head.c.no,
+    ).outerjoin(line, line.move_no == head.c.no).outerjoin(
+        WarehouseBin, WarehouseBin.code == line.target_warehouse_code,
+    ).outerjoin(OperationTask, OperationTask.id == line.target_task_id).where(
+        head.c.no == number, head.c.sent_at.is_not(None), head.c.received_at.is_(None),
+        head.c.reversed_by.is_(None),
+    ).distinct()
+    destinations = session.execute(query).all()
+    if not destinations:
+        return None
+    nodes = operation_nodes(session) if any(not name for name, _ in destinations) else {}
+    labels = {name or nodes[code]["name"] + "工序" for name, code in destinations if name or code in nodes}
+    return "、".join(sorted(labels))
+
+
+def read_material_document(session, actor, number, *, scan=False):
     row = visible_document(session, actor, number)
     if row is None:
+        if scan:
+            destination = _scan_destination(session, actor, number)
+            if destination:
+                raise DomainError("scan_destination", f"请将物料移交到{destination}", status_code=404)
         raise DomainError("document_missing", "单据不存在或无权查看", status_code=404)
     return {"data": _document_rows(session, actor, [row])[0]}
 
 
-def document_visibility(session, actor, include_qc, head, *, allow_sales_only=False):
-    ordinary = (p.HANDOFF_VIEW, p.HISTORY_VIEW)
-    production = actor.actor_role == "production"
-    direct = p.RESULT_TRANSFER_READ if include_qc and production else ()
-    inspection = (p.HANDOFF_VIEW, p.QC_RECEIVE, p.QC_HISTORY, p.GRIND_ISSUE, p.REPAIR_RETURN) if include_qc and production else ()
-    opening = OPEN_KINDS if production else {}
-    permissions = (*ordinary, *direct, *inspection, *opening, p.HANDOFF_RECEIVE)
-    if allow_sales_only and not actor.permissions.intersection(permissions):
-        return False
-    require_material_reader(actor, *permissions)
+def _document_scope(session, actor, head, *, full, qc, stamp=False):
     scopes = []
-    if actor.permissions.intersection(ordinary):
+    if full:
         scopes.append(and_(MaterialMove.move_type.in_(ORDINARY_KINDS), handoff_scope(session, actor)))
-    elif actor.permissions.intersection(opening):
-        kinds = {kind for grant, kinds in opening.items() if grant in actor.permissions for kind in kinds}
-        scopes.append(and_(
-            MaterialMove.created_by == actor.actor_id, MaterialMove.from_department_code == actor.department_code,
-            MaterialMove.move_type.in_(kinds), handoff_scope(session, actor),
-        ))
-    if production and p.HANDOFF_RECEIVE in actor.permissions and not actor.permissions.intersection(ordinary):
-        scopes.append(and_(MaterialMove.move_type.in_(ORDINARY_KINDS), handoff_scope(session, actor, side="receiver")))
-    if actor.permissions.intersection(direct):
-        scopes.append(and_(MaterialMove.move_type.in_(QC_KINDS), direct_transfer_visibility(session, actor)))
+    elif actor.actor_role == "production":
+        opening = [kind for grant, kinds in OPEN_KINDS.items() if grant in actor.permissions for kind in kinds]
+        if opening:
+            scopes.append(and_(
+                MaterialMove.created_by == actor.actor_id, MaterialMove.from_department_code == actor.department_code,
+                MaterialMove.move_type.in_(opening), handoff_scope(session, actor),
+            ))
+        receipts = [kind for kind, grant in p.ORDINARY_RECEIVE.items() if grant in actor.permissions]
+        if receipts:
+            scopes.append(and_(MaterialMove.move_type.in_(receipts), handoff_scope(session, actor, side="receiver")))
+    if qc:
+        direct_types = {
+            "passed_transfer": (p.QC_GOOD, p.TRANSFER_CONFIRM),
+            "repair_transfer": (p.QC_REPAIR_ORIGINAL, p.REPAIR_RECEIVE),
+        }
+        kinds = [kind for kind, grants in direct_types.items()
+                 if full or actor.permissions.intersection((*grants, p.QC_HISTORY))]
+        if kinds:
+            scopes.append(and_(MaterialMove.move_type.in_(kinds), direct_transfer_visibility(session, actor)))
     visible = []
     if scopes:
         moves = select(MaterialMove.no).where(or_(*scopes))
         visible.append(and_(head.move_type != "inspection", head.no.in_(moves)))
-    if actor.permissions.intersection(inspection):
+    ticket_reader = full or actor.permissions.intersection(INSPECTION_READ)
+    if qc and (stamp or ticket_reader):
         tickets = select(Inspection.no).where(inspection_visibility(session, actor))
+        if not ticket_reader:
+            tickets = tickets.join(OperationLedger, OperationLedger.no == Inspection.created_ledger_no).where(
+                OperationLedger.action_kind == "stamp_output", Inspection.created_by == actor.actor_id,
+            )
         visible.append(and_(head.move_type == "inspection", head.no.in_(tickets)))
-    return or_(*visible)
+    return or_(False, *visible)
+
+
+def document_visibility(session, actor, include_qc, head, *, allow_sales_only=False, pending_only=False):
+    production = actor.actor_role == "production"
+    qc = include_qc and production
+    stamp = qc and actor.department_code == "stamp" and p.STAMP_OUTPUT in actor.permissions
+    permissions = [p.HANDOFF_VIEW]
+    if not pending_only:
+        permissions.append(p.HISTORY_VIEW)
+    if production:
+        permissions.extend((*OPEN_KINDS, *p.ORDINARY_RECEIVE.values()))
+    if qc:
+        permissions.extend((*p.RESULT_TRANSFER_READ, *INSPECTION_READ))
+    if stamp:
+        permissions.append(p.STAMP_OUTPUT)
+    if allow_sales_only and not actor.permissions.intersection(permissions):
+        return False
+    require_material_reader(actor, *permissions)
+    full = p.HANDOFF_VIEW in actor.permissions
+    history = not pending_only and p.HISTORY_VIEW in actor.permissions
+    pending = _document_scope(session, actor, head, full=full, qc=qc, stamp=stamp)
+    if full and history:
+        return pending
+    closed = or_(head.reversed_by.is_not(None), head.received_at.is_not(None))
+    if not history:
+        return and_(~closed, pending)
+    past = _document_scope(session, actor, head, full=True, qc=qc)
+    return or_(and_(~closed, pending), and_(closed, past))
 
 
 def _with_shipments(query, head, actor, history, state):
@@ -244,13 +329,18 @@ def _handoff_rows(session, actor, heads):
 
 def list_material_documents(session, actor, *, page_number=None, before_no, limit, state=None, kind=None,
                             include_qc=True, include_sales=False, history=None, descending=True):
+    if state in {"confirmed", "cancelled"} or (history is True and not include_sales):
+        p.require_grant(actor.permissions, p.HISTORY_VIEW)
     if include_sales:
         if actor.actor_role != "production" or actor.department_code != "warehouse":
             raise DomainError("shipment_reader_denied", "销售出库交接仅限仓库部", status_code=403)
-        p.require_grant(actor.permissions, p.WAREHOUSE_SALE_CONFIRM)
+        p.require_grant(actor.permissions, p.SALES_RECORDS)
     feed = document_headers()
     head = feed.c
-    query = select(feed).where(document_visibility(session, actor, include_qc, head, allow_sales_only=include_sales))
+    query = select(feed).where(document_visibility(
+        session, actor, include_qc, head, allow_sales_only=include_sales,
+        pending_only=history is False or state in {"pending", "unsent"},
+    ))
     if history is not None:
         closed = or_(head.reversed_by.is_not(None), head.received_at.is_not(None))
         query = query.where(closed if history else ~closed)

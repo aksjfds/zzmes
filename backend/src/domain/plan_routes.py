@@ -77,7 +77,7 @@ class PlanRoute:
 @dataclass(frozen=True, slots=True)
 class FormalPreparationEntry:
     entry_node_code: str
-    qc_node_code: str
+    qc_node_code: str | None
     operation_node_code: str
 
 
@@ -246,6 +246,8 @@ def downstream_task_keys(route: PlanRoute, start: RouteKey) -> frozenset[RouteKe
 
 
 def _formal_preparation_entries(graph: _Graph, first_code: str) -> tuple[FormalPreparationEntry, ...]:
+    if graph.nodes[first_code].operation_node_code == "OP-BUY":
+        return (FormalPreparationEntry(first_code, None, "OP-BUY"),)
     return tuple(
         FormalPreparationEntry(entry, qc_code, graph.nodes[qc_code].operation_node_code)
         for qc_code in graph.outgoing[first_code]
@@ -295,6 +297,9 @@ def derive_part_plan(
         if qc_node_code is not None:
             raise DomainViolation("preparation_inspection_already_configured", "已配置入库质检，须沿用流程图", "qc_node_code")
         entry = candidates[0]
+        if entry.qc_node_code is None:
+            route = PlanRoute((first_task,), {first_task.key: ()}, frozenset({first_task.key}))
+            return PreparationRoute(route, entry.entry_node_code, None)
         inspection = _work_task(graph.nodes[entry.qc_node_code], part_code, plan_quantity, operation_nodes, "part")
         route = PlanRoute((first_task, inspection),
                           {first_task.key: (inspection.key,), inspection.key: ()}, frozenset({first_task.key}))

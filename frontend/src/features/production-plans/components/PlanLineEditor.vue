@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { formatFactoryCode } from '@/shared/format/factoryCode'
+import { DialogFieldGrid, DialogQuantity } from '@/shared/dialog'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { getApiErrorDetail } from '@/api/request'
 import type { CustomerOrder } from '@/features/customer-orders'
@@ -28,10 +30,10 @@ function identity(item: ProductEditionKey) {
 }
 const selected = computed(() => line.value.design && identity(line.value.design))
 const choices = computed(() => {
-  const items: { key: string; item: ProductEditionKey; label: string }[] = products.value.map(item => ({ key: identity(item), item, label: `${item.product_code} · ${item.product_name} · ${item.version} / ${item.edition}` }))
+  const items: { key: string; item: ProductEditionKey; label: string }[] = products.value.map(item => ({ key: identity(item), item, label: `${formatFactoryCode(item)} · ${item.product_name}` }))
   const current = line.value.design
   if (current && !items.some(item => item.key === selected.value)) {
-    items.unshift({ key: identity(current), label: `${current.product_code} · ${current.version} / ${current.edition}`, item: current })
+    items.unshift({ key: identity(current), label: formatFactoryCode(current), item: current })
   }
   return items
 })
@@ -65,7 +67,7 @@ async function search(term: string, target = 1, matchOrder = false): Promise<voi
 }
 
 function resetEntry() {
-  line.value.entry_node_code = undefined
+  line.value.entry_node_code = first.value?.operation_node_code === 'OP-BUY' ? first.value.first_node_code : undefined
   line.value.qc_node_code = undefined
 }
 
@@ -130,7 +132,7 @@ onBeforeUnmount(() => { request++ })
 </script>
 
 <template>
-  <div class="plan-fields" :class="kind">
+  <DialogFieldGrid>
     <ElFormItem v-if="props.kind === 'production'" label="订单明细 · 客编" required>
       <ElSelect v-model="line.order_item_id" filterable placeholder="选择订单明细">
         <ElOption v-for="(item, index) in order?.items" :key="item.id" :value="item.id"
@@ -139,7 +141,7 @@ onBeforeUnmount(() => { request++ })
         </ElOption>
       </ElSelect>
     </ElFormItem>
-    <ElFormItem class="product" label="厂编 / 版本 / 版号" required>
+    <ElFormItem label="厂编" required>
       <ElSelect :model-value="selected" filterable remote :remote-method="search" :loading="loading"
         placeholder="厂编、客编或品名" :disabled="kind === 'production' && !orderItem" @change="choose" @visible-change="(open: boolean) => open && !products.length && !loading && search('')">
         <ElOption v-for="choice in choices" :key="choice.key" :label="choice.label" :value="choice.key" />
@@ -150,8 +152,8 @@ onBeforeUnmount(() => { request++ })
       </ElSelect>
     </ElFormItem>
     <ElFormItem label="计划数（件）" required>
-      <ElInputNumber v-model="line.quantity" :controls="false" placeholder="输入数量" :min="1"
-        :disabled="kind === 'production' && !orderItem" :max="Number.MAX_SAFE_INTEGER" :precision="0" />
+      <DialogQuantity label="计划数" v-model="line.quantity"
+        :disabled="kind === 'production' && !orderItem" :max="Number.MAX_SAFE_INTEGER" />
     </ElFormItem>
     <div v-if="orderItem" class="order-amounts">
       <span>订单数 <b>{{ orderItem.quantity.toLocaleString('zh-CN') }}</b></span>
@@ -179,38 +181,28 @@ onBeforeUnmount(() => { request++ })
             :label="`${index + 1} · ${operationName(item.operation_node_code)}`" />
         </ElSelect>
       </ElFormItem>
-      <ElFormItem v-if="entries.length" label="质检入库路径" required>
+      <ElFormItem v-if="entries.length && first?.operation_node_code !== 'OP-BUY'" label="质检入库路径" required>
         <ElSelect v-model="line.entry_node_code">
           <ElOption v-for="(entry, index) in entries" :key="entry.entry_node_code" :value="entry.entry_node_code"
             :label="`${index + 1} · ${operationName(entry.operation_node_code)} → 入库`" />
         </ElSelect>
       </ElFormItem>
-      <ElFormItem v-else-if="first" label="独立备料质检" required>
+      <ElFormItem v-else-if="first && !entries.length" label="独立备料质检" required>
         <ElSelect v-model="line.qc_node_code">
           <ElOption v-for="code in options?.qc_options" :key="code" :value="code" :label="operationName(code)" />
         </ElSelect>
       </ElFormItem>
     </template>
-  </div>
+  </DialogFieldGrid>
   <ElAlert v-if="productError || optionError" type="error" :title="productError || optionError" :closable="false" />
 </template>
 
 <style scoped>
-.plan-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) 150px; gap: 14px 16px; }
-.plan-fields :deep(.el-form-item) { margin: 0; min-width: 0; }
-.plan-fields :deep(.el-input-number) { width: 100%; }
-.stocking { grid-template-columns: minmax(0, 1.6fr) minmax(160px, 1fr) minmax(160px, 1fr); }
 .order-amounts { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 22px; font-size: 13px; color: var(--erp-text-secondary); }
 .order-amounts b { color: var(--erp-text); margin-left: 4px; font-variant-numeric: tabular-nums; }
 .quantity-hint { font-size: 12px; color: var(--erp-text-muted); }
 .line-note { flex-basis: 100%; overflow-wrap: anywhere; }
-@media (max-width: 760px) {
-  .plan-fields { grid-template-columns: minmax(0, 1fr) minmax(130px, .7fr); }
-  .plan-fields .product { grid-column: 1 / -1; grid-row: 1; }
-  .production .product { grid-row: 2; }
-}
 @media (max-width: 500px) {
-  .plan-fields { grid-template-columns: minmax(0, 1fr); }
   .order-amounts { column-gap: 12px; }
 }
 </style>

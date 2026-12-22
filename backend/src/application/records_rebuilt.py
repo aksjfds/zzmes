@@ -27,17 +27,14 @@ def list_operations(filters, *, actor):
     return result
 
 
-def list_todos(*, actor, page_number=None, cursor=None, limit=50, record_kind=None):
-    with SessionLocal() as session:
-        session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
-        return api.list_workbench_todos(session, actor, cursor=cursor, page_number=page_number, limit=limit, record_kind=record_kind)
-
-
 def read_document(kind, number, *, actor, purpose):
     with SessionLocal() as session:
         session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         result = api.read_business_document(session, actor, kind, number, print_requested=purpose == "print")
         header = result["data"]["header"]
+        if kind == "stocking_plan":
+            creator = header["created_by"]
+            header["creator_name"] = operator_names(session, {creator})[creator]
         if "customer_code" in header:
             code = header["customer_code"]
             header["customer_name"] = customer_names_by_codes(session, {code})[code]

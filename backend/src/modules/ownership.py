@@ -33,6 +33,8 @@ TABLE_OWNERS = {
     "operation_task": "planning",
     "warehouse_bin": "planning",
     "stock": "planning",
+    "purchase_order": "planning",
+    "purchase_receipt": "planning",
     "stock_progress": "planning",
     "stock_progress_operation": "planning",
     "stock_progress_process": "planning",

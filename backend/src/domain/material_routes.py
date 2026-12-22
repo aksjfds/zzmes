@@ -72,7 +72,9 @@ class MaterialRoutes:
                     return key
             elif (
                 entry.entry_kind in {'warehouse', 'finished'} and entry.node_code == entry.entry_point_code
-                and self.design.entry_points.get(entry.entry_point_code) == {'warehouse': 'OP-WAREHOUSE', 'finished': 'OP-FINISHED'}[entry.entry_kind]
+                and self.design.entry_points.get(entry.entry_point_code) in (
+                    {'OP-WAREHOUSE', 'OP-BUY'} if entry.entry_kind == 'warehouse' else {'OP-FINISHED'}
+                )
             ):
                 key = entry.entry_point_code, item_code
                 if key in self.outgoing:

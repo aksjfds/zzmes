@@ -57,9 +57,7 @@ CROSS JOIN (VALUES
     ('14141980-71f2-49b1-86f0-6ce76ae11fbc', 'operation', NULL, 'OP-QC-IPQC', NULL, NULL, 900, 150, '{"label": "IPQC", "label_position": {"x": 900.0, "y": 150.0}}'::jsonb),
     ('042d3f02-6eaf-4bf3-b06a-117be2918390', 'operation', NULL, 'OP-WAREHOUSE', NULL, NULL, 1040, 150, '{"label": "入库", "label_position": {"x": 1040.0, "y": 150.0}}'::jsonb),
     ('ecaefc53-5e2a-44ba-a636-0c77cae1cd6e', 'part', 'Z8739-02', NULL, NULL, NULL, 120, 230, '{"label": "Z8739-02 · 过桥", "label_position": {"x": 120.0, "y": 230.0}}'::jsonb),
-    ('9c1c2912-ce61-4833-aed0-3dd0b3a2affa', 'operation', NULL, 'OP-BUY', NULL, NULL, 250, 230, '{"label": "外购", "label_position": {"x": 250.0, "y": 230.0}}'::jsonb),
-    ('b5019678-81a5-4472-9254-a09d68c1aaf8', 'operation', NULL, 'OP-QC-FQC', NULL, NULL, 380, 230, '{"label": "FQC", "label_position": {"x": 380.0, "y": 230.0}}'::jsonb),
-    ('f3b3794f-3015-414e-85ad-d6a55fb7f605', 'operation', NULL, 'OP-WAREHOUSE', NULL, NULL, 510, 230, '{"label": "入库", "label_position": {"x": 510.0, "y": 230.0}}'::jsonb),
+    ('9c1c2912-ce61-4833-aed0-3dd0b3a2affa', 'operation', NULL, 'OP-BUY', NULL, NULL, 250, 230, '{"label": "外购入库", "label_position": {"x": 250.0, "y": 230.0}}'::jsonb),
     ('d6de45ef-d949-4721-963e-ae1401c6bee8', 'operation', NULL, 'OP-GRINDING', NULL, NULL, 640, 230, '{"label": "打磨", "label_position": {"x": 640.0, "y": 230.0}}'::jsonb),
     ('aa0b7740-c3a2-43d0-beef-1e71f87253c2', 'operation', NULL, 'OP-VIBRATION', NULL, NULL, 770, 230, '{"label": "振机", "label_position": {"x": 770.0, "y": 230.0}}'::jsonb),
     ('089258ca-7ba0-4c50-895b-3aa0290a8c06', 'operation', NULL, 'OP-QC-OQC', NULL, NULL, 900, 230, '{"label": "OQC", "label_position": {"x": 900.0, "y": 230.0}}'::jsonb),
@@ -87,9 +85,7 @@ CROSS JOIN (VALUES
     ('06cb375b-3531-43c9-8c6b-2dcc3ff23e38', '14141980-71f2-49b1-86f0-6ce76ae11fbc', '042d3f02-6eaf-4bf3-b06a-117be2918390', '{"points": [{"x": 947.0, "y": 150.0}, {"x": 996.0, "y": 150.0}], "end_point": {"x": 996.0, "y": 150.0}, "start_point": {"x": 947.0, "y": 150.0}, "source_anchor_id": "14141980-71f2-49b1-86f0-6ce76ae11fbc_1", "target_anchor_id": "042d3f02-6eaf-4bf3-b06a-117be2918390_3"}'::jsonb),
     ('ac91a200-84ed-4827-9ef8-57320b8262ee', '042d3f02-6eaf-4bf3-b06a-117be2918390', '6ddde4f8-3acd-41ab-95e2-082a6658f0f9', '{"points": [{"x": 1084.0, "y": 150.0}, {"x": 1160.0, "y": 150.0}, {"x": 1160.0, "y": 212.5}], "end_point": {"x": 1160.0, "y": 212.5}, "start_point": {"x": 1084.0, "y": 150.0}, "source_anchor_id": "042d3f02-6eaf-4bf3-b06a-117be2918390_1", "target_anchor_id": "6ddde4f8-3acd-41ab-95e2-082a6658f0f9_0"}'::jsonb),
     ('f078c9d2-03f2-4e2d-b87b-e40882120cd8', 'ecaefc53-5e2a-44ba-a636-0c77cae1cd6e', '9c1c2912-ce61-4833-aed0-3dd0b3a2affa', '{"points": [{"x": 164.0, "y": 230.0}, {"x": 206.0, "y": 230.0}], "end_point": {"x": 206.0, "y": 230.0}, "start_point": {"x": 164.0, "y": 230.0}, "source_anchor_id": "ecaefc53-5e2a-44ba-a636-0c77cae1cd6e_1", "target_anchor_id": "9c1c2912-ce61-4833-aed0-3dd0b3a2affa_3"}'::jsonb),
-    ('1406a2fd-3327-4092-b242-4da88a10fcc0', '9c1c2912-ce61-4833-aed0-3dd0b3a2affa', 'b5019678-81a5-4472-9254-a09d68c1aaf8', '{"points": [{"x": 294.0, "y": 230.0}, {"x": 335.0, "y": 230.0}], "end_point": {"x": 335.0, "y": 230.0}, "start_point": {"x": 294.0, "y": 230.0}, "source_anchor_id": "9c1c2912-ce61-4833-aed0-3dd0b3a2affa_1", "target_anchor_id": "b5019678-81a5-4472-9254-a09d68c1aaf8_3"}'::jsonb),
-    ('94d40c22-7e1b-4bf8-a20d-3156516a9462', 'b5019678-81a5-4472-9254-a09d68c1aaf8', 'f3b3794f-3015-414e-85ad-d6a55fb7f605', '{"points": [{"x": 425.0, "y": 230.0}, {"x": 466.0, "y": 230.0}], "end_point": {"x": 466.0, "y": 230.0}, "start_point": {"x": 425.0, "y": 230.0}, "source_anchor_id": "b5019678-81a5-4472-9254-a09d68c1aaf8_1", "target_anchor_id": "f3b3794f-3015-414e-85ad-d6a55fb7f605_3"}'::jsonb),
-    ('e8ceaad4-707b-4152-874c-b2fd903cd3c3', 'f3b3794f-3015-414e-85ad-d6a55fb7f605', 'd6de45ef-d949-4721-963e-ae1401c6bee8', '{"points": [{"x": 554.0, "y": 230.0}, {"x": 596.0, "y": 230.0}], "end_point": {"x": 596.0, "y": 230.0}, "start_point": {"x": 554.0, "y": 230.0}, "source_anchor_id": "f3b3794f-3015-414e-85ad-d6a55fb7f605_1", "target_anchor_id": "d6de45ef-d949-4721-963e-ae1401c6bee8_3"}'::jsonb),
+    ('e8ceaad4-707b-4152-874c-b2fd903cd3c3', '9c1c2912-ce61-4833-aed0-3dd0b3a2affa', 'd6de45ef-d949-4721-963e-ae1401c6bee8', '{"points": [{"x": 294.0, "y": 230.0}, {"x": 596.0, "y": 230.0}], "end_point": {"x": 596.0, "y": 230.0}, "start_point": {"x": 294.0, "y": 230.0}, "source_anchor_id": "9c1c2912-ce61-4833-aed0-3dd0b3a2affa_1", "target_anchor_id": "d6de45ef-d949-4721-963e-ae1401c6bee8_3"}'::jsonb),
     ('1f14c0c8-5641-430c-b793-e534f2540f1f', 'd6de45ef-d949-4721-963e-ae1401c6bee8', 'aa0b7740-c3a2-43d0-beef-1e71f87253c2', '{"points": [{"x": 684.0, "y": 230.0}, {"x": 726.0, "y": 230.0}], "end_point": {"x": 726.0, "y": 230.0}, "start_point": {"x": 684.0, "y": 230.0}, "source_anchor_id": "d6de45ef-d949-4721-963e-ae1401c6bee8_1", "target_anchor_id": "aa0b7740-c3a2-43d0-beef-1e71f87253c2_3"}'::jsonb),
     ('364b5039-07a1-4d3e-ae0d-ad57eb131c93', 'aa0b7740-c3a2-43d0-beef-1e71f87253c2', '089258ca-7ba0-4c50-895b-3aa0290a8c06', '{"points": [{"x": 814.0, "y": 230.0}, {"x": 854.0, "y": 230.0}], "end_point": {"x": 854.0, "y": 230.0}, "start_point": {"x": 814.0, "y": 230.0}, "source_anchor_id": "aa0b7740-c3a2-43d0-beef-1e71f87253c2_1", "target_anchor_id": "089258ca-7ba0-4c50-895b-3aa0290a8c06_3"}'::jsonb),
     ('45af2217-ca52-4555-805b-eedbfc4f88dc', '089258ca-7ba0-4c50-895b-3aa0290a8c06', 'fb9991a4-8558-44e9-b0a1-4e75b21b0fbf', '{"points": [{"x": 946.0, "y": 230.0}, {"x": 986.0, "y": 230.0}], "end_point": {"x": 986.0, "y": 230.0}, "start_point": {"x": 946.0, "y": 230.0}, "source_anchor_id": "089258ca-7ba0-4c50-895b-3aa0290a8c06_1", "target_anchor_id": "fb9991a4-8558-44e9-b0a1-4e75b21b0fbf_3"}'::jsonb),
@@ -105,11 +101,11 @@ WHERE r.product_code = 'Z8739' AND r.version = 'B' AND r.edition = '01';
 INSERT INTO process_set (scope_kind, scope_code, department_code, product_code, set_version) VALUES
     ('group', 'G-CNC', 'machining', 'Z8739', '02');
 
-INSERT INTO process_set_member (process_set_id, process_code, unit_price)
-SELECT route.id, input.process_code, input.unit_price
+INSERT INTO process_set_member (process_set_id, step_no, process_code, unit_price)
+SELECT route.id, input.step_no, input.process_code, input.unit_price
 FROM (VALUES
-    ('group', 'G-CNC', '02', 'P-CNC1-01', 0.20::NUMERIC),
-    ('group', 'G-CNC', '02', 'P-CNC2-02', 0.35::NUMERIC)
-) AS input(scope_kind, scope_code, set_version, process_code, unit_price)
+    ('group', 'G-CNC', '02', 1, 'P-CNC1-01', 0.20::NUMERIC),
+    ('group', 'G-CNC', '02', 2, 'P-CNC2-02', 0.35::NUMERIC)
+) AS input(scope_kind, scope_code, set_version, step_no, process_code, unit_price)
 JOIN process_set route ON route.product_code = 'Z8739' AND route.scope_kind = input.scope_kind
     AND route.scope_code = input.scope_code AND route.set_version = input.set_version;

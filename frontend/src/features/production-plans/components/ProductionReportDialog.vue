@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SearchFilters from '@/shared/layout/SearchFilters.vue'
 import { computed, ref } from 'vue'
 import { departmentNames } from '@/features/production-departments'
 import { useAuthStore } from '@/stores/auth'
@@ -26,30 +27,27 @@ const request = computed<ReportRequest | undefined>(() => scope.value
   ? { filters: { ...scope.value, plans: plans.value } } : undefined)
 </script>
 <template>
-  <template v-if="auth.user?.role === 'planner' && auth.hasPermission(PLAN_PERMISSIONS.report)">
-    <div class="fields">
-      <ElRadioGroup v-model="type">
-        <ElRadioButton value="summary">生产进度总表</ElRadioButton>
-        <ElRadioButton value="department">部门进度</ElRadioButton>
-        <ElRadioButton value="facts">部门业务报表</ElRadioButton>
-      </ElRadioGroup>
+  <template v-if="auth.user?.role === 'planner' && auth.hasPermission([PLAN_PERMISSIONS.reportView, PLAN_PERMISSIONS.report])">
+    <SearchFilters aria-label="报表类型与部门">
+      <ElSelect v-model="type" aria-label="报表类型">
+        <ElOption value="summary" label="生产进度总表" />
+        <ElOption value="department" label="部门进度" />
+        <ElOption value="facts" label="部门业务报表" />
+      </ElSelect>
       <ElSelect v-if="type !== 'summary'" v-model="department" placeholder="选择部门">
         <ElOption v-for="(name, code) in departmentNames" :key="code" :label="name" :value="code" />
       </ElSelect>
-    </div>
-    <ReportPreview v-if="scope && request" :request="request" :title="type === 'summary' ? '生产进度总表' : departmentNames[department] + '生产进度'" can-preview can-export>
-      <div class="fields">
+    </SearchFilters>
+    <ReportPreview v-if="scope && request" :request="request" :title="type === 'summary' ? '生产进度总表' : departmentNames[department] + '生产进度'"
+      :can-preview="auth.hasPermission(PLAN_PERMISSIONS.reportView)" :can-export="auth.hasPermission(PLAN_PERMISSIONS.report)">
+      <SearchFilters aria-label="生产报表筛选">
         <ElInput v-model.trim="product" placeholder="厂编或物料" maxlength="200" clearable />
         <ElDatePicker v-model="dates" type="daterange" value-format="YYYY-MM-DD" range-separator="至"
           start-placeholder="订单交期开始" end-placeholder="订单交期结束" />
-      </div>
+      </SearchFilters>
       <ReportPlans :initial-plan-no="initialPlanNo" v-model="plans" :scope="scope" />
     </ReportPreview>
     <DepartmentReportPanel v-else-if="type === 'facts' && department" :key="department" :department-code="department" />
   </template>
   <ElEmpty v-else description="需 PMC 计划报表权限" />
 </template>
-<style scoped>
-.fields { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
-.el-input, .el-select { width: min(100%, 235px); }
-</style>

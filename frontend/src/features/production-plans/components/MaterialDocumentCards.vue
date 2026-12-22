@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { formatFactoryCode } from '@/shared/format/factoryCode'
 import { computed, ref, watch } from 'vue'
+import { useAuthStore } from '@/stores/auth'
+import { HANDOFF_LIST_PERMISSIONS, QC_HANDOFF_ACTIONS } from '@/permission/constants'
 import { departmentNames } from '@/features/production-departments'
 import { operationName } from '@/features/process-designer'
 import { formatBusinessDateTime } from '@/shared/format/dateTime'
@@ -23,22 +26,29 @@ const emit = defineEmits<{
 const keyword = ref('')
 const kind = ref('')
 type ShipmentCard = Shipment & { document_type: 'sales_shipment' }
-const state = ref('active')
+const auth = useAuthStore()
+const canViewPending = props.includeSales || auth.hasPermission([
+  ...HANDOFF_LIST_PERMISSIONS.filter(code => code !== 'handoff:history'),
+  ...QC_HANDOFF_ACTIONS,
+])
+const defaultState = canViewPending ? 'active' : 'all'
+const state = ref(defaultState)
 const states = computed(() => ({
-  ...(kind.value !== 'sales_shipment' && stateLabels),
+  ...(kind.value !== 'sales_shipment' && canViewPending && { pending: stateLabels.pending, unsent: stateLabels.unsent }),
+  ...(kind.value !== 'sales_shipment' && auth.hasPermission('handoff:history')
+    && { confirmed: stateLabels.confirmed, cancelled: stateLabels.cancelled }),
   ...(props.includeSales && (!kind.value || kind.value === 'sales_shipment') && {
     sales_pending: shipmentStateLabels.pending, sales_confirmed: shipmentStateLabels.confirmed,
   }),
 }))
 watch(states, options => {
-  if (!['active', 'all'].includes(state.value) && !Object.hasOwn(options, state.value)) state.value = 'active'
+  if (!['active', 'all'].includes(state.value) && !Object.hasOwn(options, state.value)) state.value = defaultState
 })
-const descending = ref(true)
 const page = usePage((cursor, page_number) => readRows<MaterialDocument | ShipmentCard>('/material-documents', {
-  before_no: cursor, page_number, include_qc: props.includeQc, include_sales: props.includeSales, descending: descending.value,
+  before_no: cursor, page_number, include_qc: props.includeQc, include_sales: props.includeSales, descending: true,
   kind: kind.value || undefined, history: state.value === 'active' ? false : undefined,
   state: state.value === 'active' || state.value === 'all' ? undefined : state.value,
-}), [kind, state, descending, () => props.includeQc, () => props.includeSales])
+}), [kind, state, () => props.includeQc, () => props.includeSales])
 defineExpose({ refresh: page.refresh })
 
 function materialRoute(row: MaterialDocument, line: MaterialDocument['lines'][number]) {
@@ -62,10 +72,8 @@ const rows = computed(() => localFilter(page.rows.value.map(row => row.document_
 </script>
 
 <template>
-  <SearchFilters class="ticket-filters" aria-label="物料交接筛选">
-    <ElFormItem class="ticket-search">
-      <ElInput v-model="keyword" clearable maxlength="200" :placeholder="includeSales ? '本页搜单号、客户、客编或物料' : '本页搜单号、物料或工序'" aria-label="搜索单据" />
-    </ElFormItem>
+  <SearchFilters v-model:search="keyword" aria-label="物料交接筛选"
+    :placeholder="includeSales ? '本页搜单号、客户、客编或物料' : '本页搜单号、物料或工序'">
     <ElFormItem>
       <ElSelect v-model="kind" clearable placeholder="全部类型" aria-label="单据类型">
         <ElOption v-for="(label, value) in kinds" :key="value" :value="value" :label="label" />
@@ -73,13 +81,12 @@ const rows = computed(() => localFilter(page.rows.value.map(row => row.document_
     </ElFormItem>
     <ElFormItem>
       <ElSelect v-model="state" aria-label="单据状态">
-        <ElOption value="active" label="待办理" />
+        <ElOption v-if="canViewPending" value="active" label="待办理" />
         <ElOption value="all" label="全部状态" />
         <ElOption v-for="(label, value) in states" :key="value" :value="value" :label="label" />
       </ElSelect>
     </ElFormItem>
     <div class="search-actions">
-      <ElButton @click="descending = !descending">{{ descending ? '最新优先' : '最早优先' }}</ElButton>
       <ElButton :loading="page.loading.value" @click="page.refresh()">刷新</ElButton>
     </div>
   </SearchFilters>
@@ -106,7 +113,7 @@ const rows = computed(() => localFilter(page.rows.value.map(row => row.document_
             </div>
             <div class="material">
               <strong>{{ line.warehouse_name }}</strong>
-              <span class="muted">{{ line.product_code }} · {{ line.version }} / {{ line.edition }}</span>
+              <span class="muted">{{ formatFactoryCode(line) }}</span>
             </div>
             <strong class="quantity">{{ line.quantity.toLocaleString('zh-CN') }} <small>件</small></strong>
           </div>
@@ -122,7 +129,6 @@ const rows = computed(() => localFilter(page.rows.value.map(row => row.document_
           <span class="ticket-title">
             {{ row.typeLabel }}单
             <ElTag :type="stateColors[row.state]">{{ stateLabels[row.state] }}</ElTag>
-            <span v-if="row.inspection_type" class="muted">{{ row.inspection_type === 'main' ? '主流程 QC' : '过程 QC' }}</span>
           </span>
         </template>
         <template #actions>
@@ -134,8 +140,8 @@ const rows = computed(() => localFilter(page.rows.value.map(row => row.document_
           <div v-for="line in row.items" :key="line.line_no" class="ticket-line">
             <div class="material">
               <strong>{{ [line.item_code, line.item_name || line.product_name].filter(Boolean).join(' · ') }}</strong>
-              <span v-if="line.product_code !== line.item_code" class="muted">{{ [line.product_code, line.product_name].filter(Boolean).join(' · ') }}</span>
-              <span v-if="line.plan_no" class="muted">计划 {{ line.plan_no }}</span>
+              <span v-if="line.product_code !== line.item_code" class="muted">{{ [formatFactoryCode(line), line.product_name].filter(Boolean).join(' · ') }}</span>
+              <span v-if="line.plan_no" class="muted">计划 {{ line.plan_no }} <ElTag v-if="line.frozen" type="warning" size="small">已冻结</ElTag></span>
             </div>
             <strong class="route">{{ line.route }}</strong>
             <strong class="quantity">
@@ -164,8 +170,6 @@ const rows = computed(() => localFilter(page.rows.value.map(row => row.document_
 </template>
 
 <style scoped>
-.ticket-filters :deep(.el-form-item) { flex: 0 1 165px; }
-.ticket-filters :deep(.ticket-search) { flex-basis: 380px; }
 .ticket-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-height: 80px; }
 .ticket { overflow-wrap: anywhere; }
 .ticket :deep(.data-table-card__header) { margin-bottom: 16px; }
@@ -190,9 +194,5 @@ const rows = computed(() => localFilter(page.rows.value.map(row => row.document_
   .ticket-line { grid-template-columns: minmax(0, 1fr) auto; }
   .quantity { grid-column: 2; grid-row: 1; }
   .route { grid-column: 1 / -1; }
-}
-@media (max-width: 600px) {
-  .ticket-filters :deep(.el-form-item) { flex: 1 1 130px; }
-  .ticket-filters :deep(.ticket-search) { flex-basis: 100%; }
 }
 </style>

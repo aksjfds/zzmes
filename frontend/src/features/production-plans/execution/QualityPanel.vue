@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { FormDialog, DetailDialog, useConfirm } from '@/shared/dialog'
+import TableIdentity from '@/shared/table/TableIdentity.vue'
+import QuantityPair from '@/shared/table/QuantityPair.vue'
+import ProductCell from '../components/ProductCell.vue'
+import { DialogSummary, OperationDialog, DetailDialog, useConfirm } from '@/shared/dialog'
 import { operationName } from '@/features/process-designer'
 import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -20,7 +23,9 @@ const inspectionStates = {
   assigned: '待检验',
   inspected: '已检验',
 }
-const state = ref<keyof typeof inspectionStates | ''>('')
+const stateOptions = computed(() => Object.entries(inspectionStates).filter(([key]) =>
+  key !== 'inspected' || can('qc:history')))
+const state = ref<keyof typeof inspectionStates>()
 const page = useDocuments<Inspection>(() => '/quality/inspections', () => ({
   state: state.value || undefined,
 }), state)
@@ -92,7 +97,7 @@ const visibleRows = computed(() => {
     }
   })
   return localFilter(tickets, keyword.value, [
-    'no', 'item_code', 'item_name', 'assignment_no', 'repair_no', 'quality_assignment_no',
+    'no', 'product_code', 'product_name', 'version', 'edition', 'item_code', 'item_name', 'assignment_no', 'repair_no', 'quality_assignment_no',
     'inspector_name', 'stage', 'workshop', 'statusText',
   ])
 })
@@ -101,34 +106,36 @@ const visibleRows = computed(() => {
 <template>
   <PagedTableCard :page="page" title="送检单" v-model:search="keyword" search-placeholder="本页搜单号、物料或检验人">
     <template #filters>
-      <ElRadioGroup v-model="state">
-        <ElRadioButton value="">全部</ElRadioButton>
-        <ElRadioButton v-for="(label, value) in inspectionStates" :key="value" :value="value">{{ label }}</ElRadioButton>
-      </ElRadioGroup>
+      <ElSelect v-model="state" clearable placeholder="全部状态" aria-label="送检状态">
+        <ElOption v-for="[value, label] in stateOptions" :key="value" :value="value" :label="label" />
+      </ElSelect>
     </template>
     <ElAlert v-if="actionError && !assigning" :title="actionError" type="error" @close="actionError = ''" />
     <ResizableTable width-key="execution.inspections" v-loading="loading" :data="visibleRows" row-key="no"
       :empty-text="keyword.trim() ? '本页无匹配送检单' : '暂无送检单'">
       <ElTableColumn label="送检单" min-width="140">
         <template #default="{ row }">
-          <div>{{ row.no }}</div>
-          <div v-if="row.assignment_no" class="erp-muted">派工 {{ row.assignment_no }}</div>
-          <div v-if="row.repair_no" class="erp-muted">返修 {{ row.repair_no }}</div>
+          <TableIdentity :primary="row.no"
+            :secondary="row.repair_no ? '返修 ' + row.repair_no : row.assignment_no ? '派工 ' + row.assignment_no : ''" />
         </template>
       </ElTableColumn>
+      <ElTableColumn label="厂编" min-width="165">
+        <template #default="{ row }"><ProductCell :product="row" /></template>
+      </ElTableColumn>
       <ElTableColumn label="物料" min-width="140">
-        <template #default="{ row }">
-          <div>{{ row.item_name }}</div>
-          <div class="erp-muted">{{ row.item_code }}</div>
-        </template>
+        <template #default="{ row }"><TableIdentity :primary="row.item_name" :secondary="row.item_code" /></template>
       </ElTableColumn>
       <ElTableColumn label="检验类型" min-width="100">
         <template #default="{ row }">
-          <div>{{ row.workshop }}</div>
-          <div class="erp-muted">{{ row.stage }}{{ row.repair_no ? ' · 复检' : '' }}</div>
+          <TableIdentity :primary="row.workshop" :secondary="row.stage + (row.is_reinspection ? ' · 复检' : '')" />
         </template>
       </ElTableColumn>
-      <ElTableColumn prop="quantity" label="数量（件）" width="105" align="right" />
+      <ElTableColumn label="实收 / 送检" min-width="124" align="right">
+        <template #default="{ row }">
+          <QuantityPair v-if="row.received_at" :actual="row.quantity" :total="row.submitted_quantity" />
+          <span v-else>— / {{ row.submitted_quantity }}</span>
+        </template>
+      </ElTableColumn>
       <ElTableColumn label="检验人 / 派检单" min-width="135">
         <template #default="{ row }">
           <div v-if="row.inspector_name">{{ row.inspector_name }}</div>
@@ -137,7 +144,7 @@ const visibleRows = computed(() => {
           <span v-else>{{ row.quality_assignment_no || '—' }}</span>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="检验结果" min-width="165">
+      <ElTableColumn label="质检结果" min-width="165">
         <template #default="{ row }">
           <div v-if="row.inspection_result_no" class="inspection-results">
             <ElText v-if="row.passed_quantity" type="success">合格 {{ row.passed_quantity }}</ElText>
@@ -151,6 +158,7 @@ const visibleRows = computed(() => {
       <ElTableColumn label="状态" width="95">
         <template #default="{ row }">
           <ElTag size="small" :type="row.statusText === inspectionStates.inspected ? 'success' : 'warning'">{{ row.statusText }}</ElTag>
+          <ElTag v-if="row.frozen" type="warning" size="small">已冻结</ElTag>
         </template>
       </ElTableColumn>
       <ElTableColumn label="操作" fixed="right" width="160">
@@ -162,7 +170,7 @@ const visibleRows = computed(() => {
               @click="transfer(row, 'repair')">返修回料</ElButton>
             <span v-if="!row.canReturnPassed && !row.canReturnRepair">—</span>
           </template>
-          <ElButton v-else-if="row.quality_assignment_no && can(row.repair_no ? 'qc:reinspect' : 'qc:inspect')"
+          <ElButton v-else-if="row.quality_assignment_no && can(row.is_reinspection ? 'qc:reinspect' : 'qc:inspect')"
             link type="primary" @click="execution = { kind: 'quality_assignment', no: row.quality_assignment_no, quantity: row.quantity }">录入结果</ElButton>
           <ElButton v-else-if="row.received_at && !row.quality_assignment_no && can('qc:assign')" link type="primary"
             @click="worker = ''; assigning = row; actionError = ''">派检</ElButton>
@@ -173,14 +181,15 @@ const visibleRows = computed(() => {
       </ElTableColumn>
     </ResizableTable>
   </PagedTableCard>
-  <FormDialog v-if="assigning" :model-value="true" :title="'派检 · ' + assigning.no" @closed="assigning = undefined" size="sm" :busy="saving">
-    <p>派检数量 {{ assigning.quantity }} 件</p>
+  <OperationDialog section="质检工人"
+    :summary="{ 送检单: assigning.no, 派检数量: assigning.quantity + ' 件' }"
+    v-if="assigning" :model-value="true" title="派检" @closed="assigning = undefined; actionError = ''" :busy="saving">
     <StaffChoice v-model="worker" kind="workers" :node="assigning.qc_node_code" :workshop="assigning.inspection_workshop_code" piece-only />
     <ElAlert v-if="actionError" :title="actionError" type="error" :closable="false" />
     <template #footer><ElButton type="primary" :loading="saving" :disabled="!worker" @click="assign">确认派检</ElButton></template>
-  </FormDialog>
+  </OperationDialog>
   <DetailDialog v-if="assignment" :model-value="true" :title="'派检单 · ' + assignment.no" @closed="assignment = undefined" size="sm">
-    检验人 {{ assignment.name }} · {{ assignment.inspector_worker_code }}
+    <DialogSummary :items="{ 检验人: assignment.name, 工号: assignment.inspector_worker_code }" />
   </DetailDialog>
   <SubmissionDialog v-if="execution" :execution="execution" @close="execution = undefined" @saved="execution = undefined; load()" />
 </template>

@@ -88,11 +88,7 @@ class OperationPermission(UserModel):
     code: str
     label: str
     group: str
-
-
-class BasicPermissionGroup(UserModel):
-    label: str
-    codes: list[str]
+    supervisor_only: bool
 
 
 class AccountWorkshop(UserModel):
@@ -114,7 +110,6 @@ class AccountDepartment(UserModel):
     code: str
     name: str
     permissions: list[OperationPermission]
-    basic_permission_groups: list[BasicPermissionGroup]
     supervisor: list[str]
     clerk: list[str]
     workshops: list[AccountWorkshop]

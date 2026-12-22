@@ -1,15 +1,17 @@
 <script setup lang="ts">
+import QuantityPair from '@/shared/table/QuantityPair.vue'
+import TableIdentity from '@/shared/table/TableIdentity.vue'
 import { useConfirm } from '@/shared/dialog'
 import ResizableTable from '@/shared/table/ResizableTable.vue'
 import { useTableTimeSort } from '@/shared/table/useTableTimeSort'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getApiErrorDetail } from '@/api/request'
 import { useAuthStore } from '@/stores/auth'
 import DataTableCard from '@/shared/layout/DataTableCard.vue'
 import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
 import CustomerOrderCreateDialog from './CustomerOrderCreateDialog.vue'
-import { changeOrderStatus, type OrderAction, queryOrders, orderStatusLabels, type OrderStatus, type CustomerOrder, type OrderProduct } from './api'
+import { changeOrderStatus, type OrderAction, queryOrders, orderStatusLabels, type OrderStatus, type CustomerOrder } from './api'
 const confirmAction = useConfirm()
 const props = defineProps<{ refreshVersion?: number; focusOrder?: { orderNo: string } }>()
 const statusColors = {
@@ -55,11 +57,6 @@ const emit = defineEmits<{ loaded: [orders: CustomerOrder[]]; changed: [] }>()
 const auth = useAuthStore()
 const rows = ref<CustomerOrder[]>([]), page = ref(1), total = ref(0), keyword = ref('')
 const { timeQuery, onTimeSort } = useTableTimeSort(search)
-type OrderRow = { key: string; order: CustomerOrder; product?: OrderProduct; lineNo?: number; children?: OrderRow[] }
-const tableRows = computed<OrderRow[]>(() => rows.value.map(order => ({
-  key: `order:${order.no}`, order,
-  children: order.items.map((product, index) => ({ lineNo: index + 1, key: `item:${product.id}`, order, product })),
-})))
 const loading = ref(false), error = ref(''), editing = ref(false)
 let active = true, revision = 0
 
@@ -119,47 +116,61 @@ onBeforeUnmount(() => { active = false; revision++ })
           </ElSelect>
         </ElFormItem>
       </template>
-      <ResizableTable width-key="sales.customer-orders" @sort-change="onTimeSort" :data="tableRows" row-key="key" :expand-row-keys="focusedOrderNo ? [`order:${focusedOrderNo}`] : undefined"
-        highlight-current-row :current-row-key="focusedOrderNo ? `order:${focusedOrderNo}` : undefined" v-loading="loading">
-        <ElTableColumn label="客户单号" width="180">
-          <template #default="{ row }">
-            <slot v-if="row.product" name="product-plans" :line-no="row.lineNo" :order="row.order" :product="row.product" />
-            <template v-else-if="!row.product">
-              {{ row.order.no }}
-            </template>
+      <ResizableTable width-key="sales.customer-orders" @sort-change="onTimeSort" :data="rows" row-key="no"
+        :row-expandable="(order: CustomerOrder) => order.items.length > 0"
+        :expand-row-keys="focusedOrderNo ? [focusedOrderNo] : undefined"
+        highlight-current-row :current-row-key="focusedOrderNo" v-loading="loading">
+        <ElTableColumn type="expand" width="46">
+          <template #default="{ row: order }">
+            <div class="order-lines">
+              <ElTable :data="order.items" row-key="id">
+                <ElTableColumn type="index" label="订单行" width="90" />
+                <ElTableColumn label="客编" min-width="160">
+                  <template #default="{ row }">
+                    <TableIdentity :primary="row.customer_product_code" :secondary="row.note" />
+                  </template>
+                </ElTableColumn>
+                <ElTableColumn v-if="$slots['product-plans']" label="生产计划" min-width="160">
+                  <template #default="{ row }">
+                    <slot name="product-plans" :order="order" :product="row" />
+                  </template>
+                </ElTableColumn>
+                <ElTableColumn label="已发货 / 订单数" min-width="160" align="right">
+                  <template #default="{ row }">
+                    <QuantityPair :actual="row.delivered_quantity" :total="row.quantity" />
+                  </template>
+                </ElTableColumn>
+              </ElTable>
+            </div>
           </template>
         </ElTableColumn>
+        <ElTableColumn label="客户单号" min-width="180">
+          <template #default="{ row }">
+            <TableIdentity :primary="row.no" :secondary="row.upstream_no ? '上游单号 ' + row.upstream_no : ''" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn prop="customer_name" label="客户" min-width="155" />
+        <ElTableColumn sortable="custom" prop="order_date" label="订单日期" width="125" />
+        <ElTableColumn sortable="custom" prop="delivery_date" label="交货日期" width="125" />
         <ElTableColumn label="状态" width="96">
           <template #default="{ row }">
-            <ElTag v-if="!row.product" :type="statusColors[(row as OrderRow).order.status]" size="small">
-              {{ orderStatusLabels[(row as OrderRow).order.status] }}
+            <ElTag :type="statusColors[(row as CustomerOrder).status]" size="small">
+              {{ orderStatusLabels[(row as CustomerOrder).status] }}
             </ElTag>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="客户/客编" min-width="190">
-          <template #default="{ row }">{{ row.product ? row.product.customer_product_code : row.order.customer_name }}</template>
-        </ElTableColumn>
-        <ElTableColumn label="订单数" width="100"><template #default="{ row }">{{ row.product?.quantity }}</template></ElTableColumn>
-        <ElTableColumn label="已交货" width="100"><template #default="{ row }">{{ row.product?.delivered_quantity }}</template></ElTableColumn>
-        <ElTableColumn label="未交货" width="100"><template #default="{ row }">{{ row.product && row.product.quantity - row.product.delivered_quantity }}</template></ElTableColumn>
-        <ElTableColumn sortable="custom" prop="order.order_date" label="下单日期" width="120"><template #default="{ row }">{{ row.product ? '' : row.order.order_date }}</template></ElTableColumn>
-        <ElTableColumn sortable="custom" prop="order.delivery_date" label="交货日期" width="120"><template #default="{ row }">{{ row.product ? '' : row.order.delivery_date }}</template></ElTableColumn>
-        <ElTableColumn label="备注" min-width="160"><template #default="{ row }">{{ row.product ? row.product.note : row.order.note }}</template></ElTableColumn>
-        <ElTableColumn v-if="$slots['order-actions'] || auth.hasPermission(['order:add', 'order:close'])" label="操作" width="220">
+        <ElTableColumn v-if="rows.some(order => order.note)" prop="note" label="备注" min-width="140" />
+        <ElTableColumn v-if="$slots['order-actions'] || auth.hasPermission(['order:edit', 'order:publish', 'order:cancel', 'order:close'])" label="操作" width="220" fixed="right" :show-overflow-tooltip="false">
           <template #default="{ row }">
-            <template v-if="!row.product">
-              <template v-if="row.order.status === 'draft' && auth.hasPermission('order:add')">
-                <ElButton link type="primary" :disabled="changing || loading" @click="editDraft(row.order)">编辑</ElButton>
-                <ElButton link type="primary" :disabled="changing || loading" @click="changeStatus(row.order, 'publish')">发布</ElButton>
-              </template>
-              <slot v-if="row.order.status === 'published'" name="order-actions" :order="row.order" />
-              <template v-if="auth.hasPermission('order:close')">
-                <ElButton v-if="row.order.status === 'draft' || row.order.status === 'published'" link type="danger"
-                  :disabled="changing || loading" @click="changeStatus(row.order, 'cancel')">取消</ElButton>
-                <ElButton v-if="row.order.status === 'published' || row.order.status === 'completed'" link type="warning"
-                  :disabled="changing || loading" @click="changeStatus(row.order, 'close')">结单</ElButton>
-              </template>
+            <template v-if="row.status === 'draft'">
+              <ElButton v-if="auth.hasPermission('order:edit')" link type="primary" :disabled="changing || loading" @click="editDraft(row)">编辑</ElButton>
+              <ElButton v-if="auth.hasPermission('order:publish')" link type="primary" :disabled="changing || loading" @click="changeStatus(row, 'publish')">发布</ElButton>
             </template>
+            <slot v-if="row.status === 'published'" name="order-actions" :order="row" />
+            <ElButton v-if="auth.hasPermission('order:cancel') && (row.status === 'draft' || row.status === 'published')" link type="danger"
+              :disabled="changing || loading" @click="changeStatus(row, 'cancel')">取消</ElButton>
+            <ElButton v-if="auth.hasPermission('order:close') && (row.status === 'published' || row.status === 'completed')" link type="warning"
+              :disabled="changing || loading" @click="changeStatus(row, 'close')">结单</ElButton>
           </template>
         </ElTableColumn>
       </ResizableTable>
@@ -168,3 +179,7 @@ onBeforeUnmount(() => { active = false; revision++ })
     </DataTableCard>
     <CustomerOrderCreateDialog v-model="editing" :draft="draft" @saved="load" />
 </template>
+
+<style scoped>
+.order-lines { padding: 12px 20px; }
+</style>

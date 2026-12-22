@@ -9,7 +9,7 @@ from modules.errors import DomainError
 
 
 def lock_keys(session, namespace, keys):
-    numbers = {int.from_bytes(sha256(f"zzerp:{namespace}:{key}".encode()).digest()[:8], "big", signed=True)
+    numbers = {int.from_bytes(sha256(f"zzmes:{namespace}:{key}".encode()).digest()[:8], "big", signed=True)
                for key in keys}
     for number in sorted(numbers):
         session.execute(select(func.pg_advisory_xact_lock(cast(number, BigInteger))))

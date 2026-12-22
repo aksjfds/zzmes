@@ -8,13 +8,11 @@ from domain.operation_actor import OperationActor
 from fastapi import APIRouter, Header, Query, status
 from schemas.rebuilt_materials import ReceiptInput
 from schemas.rebuilt_workshop import (
-    AssignmentList,
     CreateAssignmentInput,
     CreateRepairInput,
     DirectResultInput,
     DispatchExecutionList,
     DispatchMaterialList,
-    DispatchWorkerList,
     InspectionDestinationEnvelope,
     InspectionList,
     InspectionSendInput,
@@ -22,12 +20,12 @@ from schemas.rebuilt_workshop import (
     QualityAssignmentInput,
     QualityAssignmentList,
     QualityResultInput,
-    RepairList,
     ResultEnvelope,
     ResultTransferInput,
-    ResultTransferList,
     SourceList,
     StampInput,
+    StampOutput,
+    StampReinspection,
     WorkshopMutationEnvelope,
 )
 
@@ -48,36 +46,16 @@ def _reference(execution_type):
     return f"{execution_type}_no"
 
 
-@rebuilt_router.get("/workshop/assignments", response_model=AssignmentList)
-def list_assignments(task_id: TaskId, *, user: CurrentUser, before_no: str | None = Query(None, min_length=1, max_length=200),
-                     page_number: int | None = Query(None, ge=1, le=100_000_000), limit: int = Query(50, ge=1, le=200)):
-    return workshop.assignment_list(task_id, actor=_actor(user, p.DEPARTMENT_WORK_ORDER_VIEW), before_no=before_no, page_number=page_number, limit=limit)
-
-
-@rebuilt_router.get("/workshop/repairs", response_model=RepairList)
-def list_repairs(task_id: TaskId, *, user: CurrentUser, before_no: str | None = Query(None, min_length=1, max_length=200),
-                 page_number: int | None = Query(None, ge=1, le=100_000_000), limit: int = Query(50, ge=1, le=200)):
-    return workshop.repair_list(task_id, actor=_actor(user, p.DEPARTMENT_WORK_ORDER_VIEW), before_no=before_no, page_number=page_number, limit=limit)
-
-
 @rebuilt_router.get("/workshop/executions", response_model=DispatchExecutionList)
 def dispatch_executions(*, user: CurrentUser, worker_code: str | None = Query(None, min_length=1, max_length=100),
                         balance_id: int | None = Query(None, gt=0, le=9_223_372_036_854_775_807),
                         pending: bool = False, cursor: str | None = Query(None, min_length=1, max_length=4096),
                         page_number: int | None = Query(None, ge=1, le=100_000_000),
                         limit: int = Query(20, ge=1, le=200)):
-    return workshop.dispatch_executions(_actor(user, p.GRIND_ASSIGN), worker_code=worker_code,
+    actor = _actor(user, *p.DISPATCH_READ)
+    return workshop.dispatch_executions(actor, worker_code=worker_code,
                                         balance_id=balance_id, pending=pending, cursor=cursor,
                                         page_number=page_number, limit=limit)
-
-
-@rebuilt_router.get("/workshop/assignments/workers", response_model=DispatchWorkerList)
-def dispatch_workers(*, user: CurrentUser, keyword: str = Query("", max_length=100),
-                     cursor: str | None = Query(None, min_length=1, max_length=4096),
-                     page_number: int | None = Query(None, ge=1, le=100_000_000),
-                     limit: int = Query(20, ge=1, le=200)):
-    return workshop.dispatch_workers(_actor(user, p.GRIND_ASSIGN), keyword=keyword, cursor=cursor,
-                                     page_number=page_number, limit=limit)
 
 
 @rebuilt_router.get("/workshop/assignments/materials", response_model=DispatchMaterialList)
@@ -86,7 +64,8 @@ def dispatch_materials(*, user: CurrentUser, keyword: str = Query("", max_length
                        cursor: str | None = Query(None, min_length=1, max_length=4096),
                        page_number: int | None = Query(None, ge=1, le=100_000_000),
                        limit: int = Query(20, ge=1, le=200)):
-    return workshop.dispatch_materials(_actor(user, p.GRIND_ASSIGN), keyword=keyword, workshop_code=workshop_code,
+    actor = _actor(user, *p.DISPATCH_READ)
+    return workshop.dispatch_materials(actor, keyword=keyword, workshop_code=workshop_code,
                                        cursor=cursor, page_number=page_number, limit=limit)
 
 
@@ -102,7 +81,7 @@ def assignment_stock_options(task_id: TaskId, *, user: CurrentUser,
 
 @rebuilt_router.get("/workshop/repairs/stock-options", response_model=SourceList)
 def repair_stock_options(result_no: DocumentNo, *, user: CurrentUser):
-    return workshop.repair_source_options(result_no.strip(), actor=_actor(user, p.GRIND_ASSIGN))
+    return workshop.repair_source_options(result_no.strip(), actor=_actor(user, p.REPAIR_ASSIGN))
 
 
 @rebuilt_router.post("/workshop/stamp-inputs", response_model=WorkshopMutationEnvelope, status_code=status.HTTP_201_CREATED)
@@ -117,29 +96,20 @@ def dispatch(payload: CreateAssignmentInput, *, user: CsrfUser, request_id: Oper
 
 @rebuilt_router.post("/workshop/repairs", response_model=WorkshopMutationEnvelope, status_code=status.HTTP_201_CREATED)
 def repair(result_no: DocumentNo, payload: CreateRepairInput, *, user: CsrfUser, request_id: OperationKey):
-    return workshop.create_repair(result_no.strip(), payload, actor=_actor(user, p.GRIND_ASSIGN), request_id=request_id)
-
-
-@rebuilt_router.get("/workshop/executions/sources", response_model=SourceList)
-def execution_sources(reference_type: Literal["assignment", "repair", "quality_assignment", "inspection"],
-                      record_no: DocumentNo, *, user: CurrentUser):
-    return workshop.execution_source_options(
-        _reference(reference_type), record_no.strip(),
-        actor=_actor(user, p.DEPARTMENT_WORK_ORDER_VIEW, p.GRIND_ISSUE, p.REPAIR_RETURN, p.QC_HISTORY,
-                     p.QC_ASSIGN, p.QC_RECEIVE, p.QC_INSPECT, p.QC_REINSPECT),
-    )
+    return workshop.create_repair(result_no.strip(), payload, actor=_actor(user, p.REPAIR_ASSIGN), request_id=request_id)
 
 
 @rebuilt_router.get("/workshop/assignments/inspection-options", response_model=InspectionDestinationEnvelope)
 def inspection_options(execution_type: ExecutionType, execution_no: DocumentNo, *, user: CurrentUser):
     return workshop.inspection_destinations(
-        _reference(execution_type), execution_no.strip(), actor=_actor(user, p.GRIND_ISSUE, p.REPAIR_RETURN),
+        _reference(execution_type), execution_no.strip(),
+        actor=_actor(user, p.REPAIR_RETURN if execution_type == "repair" else p.GRIND_ISSUE),
     )
 
 
 @rebuilt_router.post("/quality/inspections/send-main", response_model=WorkshopMutationEnvelope)
 def send_main_inspection(payload: MainInspectionInput, *, user: CsrfUser, request_id: OperationKey):
-    return workshop.send_main_inspection(payload, actor=_actor(user, p.GRIND_ISSUE), request_id=request_id)
+    return workshop.send_main_inspection(payload, actor=_actor(user, p.MAIN_INSPECTION), request_id=request_id)
 
 
 @rebuilt_router.post("/quality/inspections/send", response_model=WorkshopMutationEnvelope)
@@ -147,7 +117,7 @@ def send_inspection(execution_type: ExecutionType, execution_no: DocumentNo, pay
                     *, user: CsrfUser, request_id: OperationKey):
     return workshop.send_inspection(
         _reference(execution_type), execution_no.strip(), payload,
-        actor=_actor(user, p.GRIND_ISSUE, p.REPAIR_RETURN), request_id=request_id,
+        actor=_actor(user, p.REPAIR_RETURN if execution_type == "repair" else p.GRIND_ISSUE), request_id=request_id,
     )
 
 
@@ -156,7 +126,7 @@ def record_direct_result(execution_type: ExecutionType, execution_no: DocumentNo
                          *, user: CsrfUser, request_id: OperationKey):
     return workshop.record_direct_result(
         _reference(execution_type), execution_no.strip(), payload,
-        actor=_actor(user, p.GRIND_ISSUE, p.REPAIR_RETURN), request_id=request_id,
+        actor=_actor(user, p.REPAIR_RESULT if execution_type == "repair" else p.GRIND_RESULT), request_id=request_id,
     )
 
 
@@ -164,7 +134,7 @@ def record_direct_result(execution_type: ExecutionType, execution_no: DocumentNo
 def list_inspections(*, user: CurrentUser,
                      state: Literal["pending", "unassigned", "assigned", "inspected"] | None = None,
                      before_no: str | None = Query(None, min_length=1, max_length=200), page_number: int | None = Query(None, ge=1, le=100_000_000), limit: int = Query(50, ge=1, le=200)):
-    return workshop.inspection_list(actor=_actor(user, p.QC_HISTORY, p.QC_ASSIGN, p.QC_RECEIVE, p.QC_INSPECT, p.QC_REINSPECT),
+    return workshop.inspection_list(actor=_actor(user, *p.INSPECTION_READ),
                                     state=state, before_no=before_no, page_number=page_number, limit=limit)
 
 
@@ -200,19 +170,11 @@ def open_result_transfer(result_no: DocumentNo, payload: ResultTransferInput, *,
     return workshop.open_transfer(result_no.strip(), payload, actor=_actor(user, permission), request_id=request_id)
 
 
-@rebuilt_router.get("/quality/result-transfers", response_model=ResultTransferList)
-def list_result_transfers(*, user: CurrentUser, state: Literal["pending", "received"] | None = "pending",
-                         before_no: str | None = Query(None, min_length=1, max_length=200), page_number: int | None = Query(None, ge=1, le=100_000_000), limit: int = Query(50, ge=1, le=200)):
-    return workshop.result_transfer_list(
-        actor=_actor(user, *p.RESULT_TRANSFER_READ), state=state, before_no=before_no, page_number=page_number, limit=limit,
-    )
-
-
 @rebuilt_router.get("/quality/results/detail", response_model=ResultEnvelope)
 def result_detail(result_no: DocumentNo, *, user: CurrentUser):
     return workshop.result_detail(
-        result_no.strip(), actor=_actor(user, p.DEPARTMENT_WORK_ORDER_VIEW, p.GRIND_ASSIGN, p.GRIND_ISSUE,
-                                       p.REPAIR_RETURN, p.QC_HISTORY, p.QC_ASSIGN, p.QC_INSPECT, p.QC_REINSPECT),
+        result_no.strip(), actor=_actor(user, p.DEPARTMENT_WORK_ORDER_VIEW, *p.DISPATCH_READ,
+                                       p.QC_HISTORY, p.QC_ASSIGN, p.QC_INSPECT, p.QC_REINSPECT),
     )
 
 
@@ -221,3 +183,18 @@ def receive_result_transfer(move_no: DocumentNo, payload: ReceiptInput, *, user:
     return workshop.receive_transfer(
         move_no.strip(), payload, actor=_actor(user, p.TRANSFER_CONFIRM, p.REPAIR_RECEIVE), request_id=request_id,
     )
+
+
+@rebuilt_router.get("/workshop/stamp-outputs", response_model=InspectionDestinationEnvelope)
+def stamp_targets(task_id: TaskId, *, user: CurrentUser):
+    return workshop.stamp_targets(task_id, _actor(user, p.STAMP_OUTPUT))
+
+
+@rebuilt_router.post("/workshop/stamp-outputs", response_model=WorkshopMutationEnvelope, status_code=status.HTTP_201_CREATED)
+def create_stamp_output(payload: StampOutput, *, user: CsrfUser, request_id: OperationKey):
+    return workshop.create_stamp_output(payload, actor=_actor(user, p.STAMP_OUTPUT), request_id=request_id)
+
+
+@rebuilt_router.post("/workshop/stamp-reinspections", response_model=WorkshopMutationEnvelope, status_code=status.HTTP_201_CREATED)
+def reinspect_stamp(result_no: DocumentNo, payload: StampReinspection, *, user: CsrfUser, request_id: OperationKey):
+    return workshop.reinspect_stamp(result_no.strip(), payload, actor=_actor(user, p.STAMP_REINSPECT), request_id=request_id)

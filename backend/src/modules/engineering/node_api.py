@@ -30,7 +30,7 @@ def planning_nodes(session, *, lock=False):
 
 
 def processing_scope_key(placement):
-    if placement.workshop_code is not None or placement.department_code in {"qc", "warehouse", "outsource"}:
+    if placement.workshop_code is not None or placement.department_code in {"qc", "warehouse", "outsource", "purchase"}:
         return None
     if placement.group_code is not None:
         return "group", placement.group_code
@@ -54,7 +54,7 @@ def processing_node_scopes(session, scope, *, department=None, lock=False):
 
 
 def requires_process_set(session, operation_node_code, department_code):
-    # 工序是否必选集合不随当前文员的车间授权或可选集合数量变化。
+    # 工序是否必选路线不随当前文员的车间授权或可选路线数量变化。
     return operation_node_code in processing_node_scopes(session, None, department=department_code)
 
 

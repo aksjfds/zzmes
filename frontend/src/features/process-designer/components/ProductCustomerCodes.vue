@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { FormDialog } from '@/shared/dialog'
+import { PRODUCT_PERMISSIONS } from '@/permission/constants'
+import { DialogSection, ComplexFormDialog } from '@/shared/dialog'
 import { showActionError } from '@/shared/feedback/actionMessage'
 import { ElMessage } from 'element-plus'
 import { computed, onMounted, ref } from 'vue'
@@ -31,6 +32,10 @@ async function loadCustomers() {
 
 async function addCustomer() {
   if (!newCustomer.value || loading.value) return
+  if (!newCustomer.value.name.trim()) {
+    customerError.value = '请填写客户名称'
+    return
+  }
   loading.value = true
   customerError.value = ''
   try {
@@ -75,17 +80,19 @@ onMounted(loadCustomers)
   </ElTable>
   <div v-if="!readonly" class="customer-actions">
     <ElButton :disabled="saving" @click="codes.push({ customer_code: '', customer_product_code: '' })">添加客编</ElButton>
-    <ElButton :disabled="saving || loading" @click="newCustomer = { name: '' }; customerError = ''">新建客户</ElButton>
+    <ElButton v-permission="PRODUCT_PERMISSIONS.customerAdd" :disabled="saving || loading" @click="newCustomer = { name: '' }; customerError = ''">新建客户</ElButton>
   </div>
-  <FormDialog :model-value="!!newCustomer" title="新建客户" @closed="newCustomer = undefined" size="sm" :busy="loading">
-    <ElForm v-if="newCustomer" :disabled="loading" label-position="top" @submit.prevent="addCustomer">
-      <ElFormItem label="客户名称" required><ElInput v-model.trim="newCustomer.name" maxlength="200" /></ElFormItem>
-      <ElAlert v-if="customerError" :title="customerError" type="error" />
-    </ElForm>
+  <ComplexFormDialog :model-value="!!newCustomer" title="新建客户" @closed="newCustomer = undefined" size="complex" :busy="loading">
+    <DialogSection title="基本资料">
+      <ElForm v-if="newCustomer" :disabled="loading" label-position="top" @submit.prevent="addCustomer">
+        <ElFormItem label="客户名称" required><ElInput v-model.trim="newCustomer.name" @input="customerError = ''" maxlength="200" /></ElFormItem>
+        <ElAlert v-if="customerError" :title="customerError" type="error" :closable="false" />
+      </ElForm>
+    </DialogSection>
     <template #footer>
       <ElButton type="primary" :loading="loading" :disabled="!newCustomer?.name" @click="addCustomer">创建客户</ElButton>
     </template>
-  </FormDialog>
+  </ComplexFormDialog>
 </template>
 
 <style scoped>

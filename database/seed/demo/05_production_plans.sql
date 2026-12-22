@@ -32,7 +32,6 @@ CROSS JOIN (VALUES
     (1,  'b26674b0-cbd9-4ab2-95e9-45878d0d9699', 'OP-ST',        'stamp',     'part',     'Z8739-01'),
     (2,  '9c1c2912-ce61-4833-aed0-3dd0b3a2affa', 'OP-BUY',       'purchase',  'part',     'Z8739-02'),
     (3,  '67a7b325-f364-4fb2-b8cd-6ae6e7b008ae', 'OP-QC-IQC',    'qc',        'part',     'Z8739-01'),
-    (4,  'b5019678-81a5-4472-9254-a09d68c1aaf8', 'OP-QC-FQC',    'qc',        'part',     'Z8739-02'),
     (5,  '5f0a40a1-1e91-4dce-a9fb-94ebb3a603fc', 'OP-CNC',       'machining', 'part',     'Z8739-01'),
     (6,  'd6de45ef-d949-4721-963e-ae1401c6bee8', 'OP-GRINDING',  'polishing', 'part',     'Z8739-02'),
     (7,  'd7bc532a-3745-4e64-8875-7ad87c1b3525', 'OP-NC',        'machining', 'part',     'Z8739-01'),

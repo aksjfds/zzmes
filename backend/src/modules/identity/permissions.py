@@ -4,212 +4,153 @@ from domain import permissions as p
 
 PRODUCTION = frozenset(p.DEPARTMENT_NAMES.keys() - p.MANAGEMENT_ROLES.keys())
 CATALOG_DEPARTMENTS = PRODUCTION - {'warehouse'}
+ROUTE_DEPARTMENTS = {'stamp', 'machining', 'polishing', 'assembly'}
 REPORTING = PRODUCTION - {'warehouse', 'outsource'}
 
+PROCESSING = PRODUCTION - {'warehouse', 'qc'}
+
 GROUPS = (
-    ('工序任务、库存与记录', PRODUCTION, {
+    ('生产查询', PRODUCTION, {
         p.DEPARTMENT_WORK_ORDER_VIEW: '查看工序任务', p.MATERIAL_VIEW: '查看工序内物料',
-        p.STOCK_VIEW: '查看库存', p.TODO_VIEW: '查看待办', p.LEDGER_VIEW: '查看操作流水',
-        p.HANDOFF_VIEW: '查看待处理单据', p.HISTORY_VIEW: '查看物料交接历史', p.REQUEST_VIEW: '查看领料申请',
+        p.STOCK_VIEW: '查看库存',
     }),
-    ('工序任务、库存与记录', REPORTING, {p.REPORT_VIEW: '查看出料明细'}),
-    ('物料交接', PRODUCTION - {'warehouse', 'qc'}, {p.HANDOFF_CREATE: '创建移料单或入库单'}),
-    ('物料交接', PRODUCTION, {
-        p.HANDOFF_CONFIRM: '确认发出', p.HANDOFF_CANCEL: '取消待处理单据',
+    ('生产查询', PROCESSING, {p.DOCUMENT_MATERIAL: '查看在单物料'}),
+    ('冲压首工序', {'stamp'}, {
+        p.STAMP_INPUT: '投料', p.STAMP_OUTPUT: '出料', p.STAMP_REINSPECT: '直接复检',
     }),
-    ('物料接收', PRODUCTION - {'stamp', 'qc'}, {p.HANDOFF_RECEIVE: '确认接收'}),
-    ('领料接收', {'stamp'}, {p.HANDOFF_RECEIVE: '接收领料单'}),
-    ('返修接收与加工结果', PRODUCTION, {
-        p.REPAIR_RECEIVE: '接收返修回料', p.REPAIR_RETURN: '返修复检或录入结果',
+    ('派工与加工', PROCESSING - {'outsource'}, {p.GRIND_ASSIGN: '派工'}),
+    ('派工与加工', {'outsource'}, {p.GRIND_ASSIGN: '委外派工'}),
+    ('派工与加工', PROCESSING, {
+        p.GRIND_RESULT: '录入加工结果', p.GRIND_ISSUE: '过程送检', p.MAIN_INSPECTION: '主流程送检',
     }),
-    ('领料申请', PRODUCTION - {'warehouse'}, {
-        p.REQUEST_CREATE: '提交领料申请', p.REQUEST_CANCEL: '取消领料申请',
+    ('返修', PROCESSING, {
+        p.REPAIR_RECEIVE: '接收返修回料', p.REPAIR_ASSIGN: '返修派工',
+        p.REPAIR_RESULT: '录入返修结果', p.REPAIR_RETURN: '返修复检',
     }),
-    ('工序回料', PRODUCTION - {'warehouse', 'qc'}, {p.TRANSFER_CONFIRM: '接收合格回料'}),
-    ('撤回已办操作', PRODUCTION - {'warehouse'}, {p.REVOKE_PERMISSIONS['issue']: '撤回出料'}),
-    ('撤回已办操作', PRODUCTION - {'stamp', 'qc'}, {p.REVOKE_PERMISSIONS['receipt']: '撤回到料'}),
-    ('撤回已办操作', {'stamp'}, {p.REVOKE_PERMISSIONS['receipt']: '撤回工序回料'}),
-    ('撤回已办操作', PRODUCTION, {p.REVOKE_PERMISSIONS['rework']: '撤回返修操作'}),
-    ('单据打印与报表', PRODUCTION, {p.DOCUMENT_PRINT: '打印或重打单据'}),
-    ('单据打印与报表', REPORTING, {p.REPORT_EXPORT: '导出出料明细'}),
-    ('生产投料', {'stamp'}, {p.STAMP_INPUT: '冲压首工序投料'}),
-    ('车间派工', {'stamp', 'machining', 'polishing', 'assembly', 'outsource', 'purchase'}, {
-        p.GRIND_ASSIGN: '创建生产派工或返修单', p.GRIND_ISSUE: '送检或录入结果',
+    ('质检', {'qc'}, {
+        p.QC_HISTORY: '查看质检记录', p.QC_RECEIVE: '接收送检单', p.QC_ASSIGN: '派检',
+        p.QC_INSPECT: '录入初检结果', p.QC_REINSPECT: '录入复检结果',
     }),
-    ('表面处理计件', {'polishing'}, {p.GRIND_STATS: '查看工人计件及质检'}),
-    ('工人与工艺', CATALOG_DEPARTMENTS, {
-        p.GRIND_WORKER_MANAGE: '维护车间工人', p.GRIND_PROCESS_MANAGE: '维护车间工艺',
+    ('质检处置', {'qc'}, {
+        p.QC_GOOD: '合格回料', p.QC_REPAIR_ORIGINAL: '返修回料', p.QC_IN: '合格入库', p.QC_SCRAP: '报废入库',
     }),
-    ('撤回已办操作', {'stamp', 'machining', 'polishing', 'assembly'}, {p.REVOKE_PERMISSIONS['assignment']: '撤回派工和加工回交'}),
-    ('单据打印与报表', {'polishing'}, {
-        p.REPORT_PERMISSIONS['grinding_workers'][0]: '查看表面处理工人统计',
-        p.REPORT_PERMISSIONS['grinding_workers'][1]: '导出表面处理工人统计',
+    ('领料', PRODUCTION, {p.REQUEST_VIEW: '查看领料申请'}),
+    ('领料', PRODUCTION - {'warehouse'}, {p.REQUEST_CREATE: '申请领料'}),
+    ('领料', {'warehouse', 'assembly', 'polishing'}, {p.REQUEST_TICKET: '开领料单'}),
+    ('物料交接', PRODUCTION | {'pmc'}, {p.HANDOFF_VIEW: '查看待处理单据', p.HISTORY_VIEW: '查看交接历史'}),
+    ('物料交接', PRODUCTION, {p.HANDOFF_SEND: '确认发出', p.HANDOFF_CANCEL: '取消单据'}),
+    ('物料交接', PROCESSING, {
+        p.HANDOFF_CREATE: '开移料单', p.SCRAP_IN: '开报废入库单', p.TRANSFER_CONFIRM: '接收合格回料',
+        p.HANDOFF_RECEIVE: '接收领料单', p.MOVE_RECEIVE: '接收移料单',
     }),
-    ('送检接收、派检与结果录入', {'qc'}, {
-        p.QC_RECEIVE: '接收送检单', p.QC_ASSIGN: '派检', p.QC_INSPECT: '录入初检结果',
-        p.QC_REINSPECT: '录入复检结果', p.QC_HISTORY: '查看质检记录', p.QC_WORKER_STATS: '查看质检工人工作情况',
-    }),
-    ('质检返修处理', {'qc'}, {
-        p.QC_REPAIR_ORIGINAL: '发起原部门返修',
-    }),
-    ('合格回料与入库', {'qc'}, {
-        p.QC_GOOD: '创建合格回料单或合格入库单', p.QC_SCRAP: '创建报废入库单', p.QC_SCRAP_BATCH: '批量创建报废入库单',
-        p.QC_SCRAP_CONFIRM: '确认报废出料',
-    }),
-    ('撤回已办操作', {'qc'}, {
-        p.REVOKE_PERMISSIONS['qc_receipt']: '撤回质检到料',
-        p.REVOKE_PERMISSIONS['inspection']: '撤回质检结果及处置',
-    }),
-    ('单据打印与报表', {'qc'}, {
-        p.REPORT_PERMISSIONS['qc_workers'][0]: '查看质检工人统计', p.REPORT_PERMISSIONS['qc_workers'][1]: '导出质检工人统计',
-    }),
-    ('领料申请', {'warehouse', 'assembly', 'polishing'}, {
-        p.REQUEST_REJECT: '驳回领料申请', p.REQUEST_TICKET: '按申请创建领料单',
-    }),
-    ('仓库出料与入库登记', {'warehouse'}, {
-        p.WAREHOUSE_TRANSFER_RECEIVE: '登记冻结或完成转仓入库', p.WAREHOUSE_FINISHED_RECEIVE: '登记成品入库',
-        p.WAREHOUSE_MANUAL: '无来源入库',
+    ('仓库作业', {'warehouse', 'assembly'}, {p.STOCK_RECEIVE: '接收合格入库单'}),
+    ('仓库作业', {'warehouse'}, {
+        p.SCRAP_RECEIVE: '接收报废入库单', p.PURCHASE_RECEIVE: '外购入库',
+        p.WAREHOUSE_MANUAL: '登记入库',
     }),
     ('销售出库', {'warehouse'}, {
-        p.WAREHOUSE_SALE_CONFIRM: '确认出库', p.WAREHOUSE_SALE_CANCEL: '取消销售待发或撤回误确认',
+        p.SALES_RECORDS: '查看销售出库单', p.WAREHOUSE_SALE_CONFIRM: '确认销售出库',
     }),
-    ('撤回已办操作', {'warehouse'}, {
-        p.REVOKE_PERMISSIONS['warehouse']: '撤回仓库出料', p.REVOKE_PERMISSIONS['manual_stock']: '撤回无来源入库',
+    ('工人', CATALOG_DEPARTMENTS - {'outsource'}, {
+        p.WORKER_VIEW: '查看工人', p.WORKER_ADD: '新增工人', p.GRIND_WORKER_MANAGE: '编辑工人',
     }),
-    ('客户订单查询', {'business'}, {'order:view': '查看客户订单'}),
-    ('客户订单管理', {'business'}, {'order:add': '录入、编辑和发布订单', p.ORDER_CLOSE: '取消订单和结单'}),
-    ('销售库存与出库记录', {'business'}, {'sales:view': '查看可售库存和销售出库记录'}),
-    ('销售出库与打印', {'business'}, {
-        'sales:add': '创建销售出库单', p.DOCUMENT_PRINT: '打印销售出库单',
+    ('加工商', {'outsource'}, {
+        p.WORKER_VIEW: '查看加工商', p.WORKER_ADD: '新增加工商', p.GRIND_WORKER_MANAGE: '编辑加工商',
     }),
-    ('订单、生产与物料查询', {'pmc'}, {
-        'order:view': '查看客户订单',
-        p.PLAN_VIEW: '查看生产及备料计划', p.PLAN_PROGRESS: '查看生产进度', p.QC_HISTORY: '查看质检记录',
-        p.STOCK_VIEW: '查看仓库库存',
-        p.HISTORY_VIEW: '查看物料交接历史', p.LEDGER_VIEW: '查看操作流水',
+    ('工艺', CATALOG_DEPARTMENTS, {
+        p.PROCESS_VIEW: '查看工艺', p.PROCESS_ADD: '新增工艺', p.GRIND_PROCESS_MANAGE: '编辑工艺',
     }),
-    ('计划编制与排产', {'pmc'}, {
-        p.PLAN_ADD: '创建生产计划', p.PLAN_EDIT: '编辑生产计划', p.PREPARATION_ADD: '创建备料计划',
-        p.PREPARATION_EDIT: '编辑备料计划', p.PLAN_SCHEDULE: '排产',
+    ('工艺路线', ROUTE_DEPARTMENTS, {
+        p.ROUTE_VIEW: '查看路线', p.ROUTE_CREATE: '新建路线', p.ROUTE_CONFIGURE: '配置任务路线',
     }),
-    ('计划状态管理', {'pmc'}, {
-        p.PLAN_CONFIRM: '发布计划', p.PLAN_UNCONFIRM: '撤回发布计划',
-        p.PLAN_FREEZE: '冻结计划产品', p.PLAN_UNFREEZE: '解冻计划产品',
-        p.PLAN_COMPLETE: '完成计划',
-        p.PLAN_CANCEL: '取消计划',
+    ('客户订单', {'business', 'pmc'}, {'order:view': '查看客户订单'}),
+    ('客户订单', {'business'}, {
+        'order:add': '录入订单', p.ORDER_EDIT: '编辑订单', p.ORDER_PUBLISH: '发布订单',
+        p.ORDER_CANCEL: '取消订单', p.ORDER_CLOSE: '结单',
     }),
-    ('单据打印与报表', {'pmc'}, {p.DOCUMENT_PRINT: '打印单据', p.PLAN_REPORT: '导出报表'}),
-    ('产品基础资料', {'engineering'}, {
-        p.PRODUCT_VIEW: '查看产品及版本', p.PRODUCT_ADD: '创建产品', p.PRODUCT_EDIT: '编辑产品基础资料',
+    ('销售出库', {'business'}, {
+        p.SALES_STOCK: '查看成品库存', 'sales:view': '查看出库记录', 'sales:add': '创建销售出库单',
+        p.DOCUMENT_PRINT: '打印销售出库单',
     }),
-    ('版本设计与流程图', {'engineering'}, {
-        p.PRODUCT_VERSION: '创建产品版本', p.PRODUCT_BOM: '编辑配件 BOM',
-        p.PRODUCT_ASSEMBLY_BOM: '编辑装配体 BOM', p.PRODUCT_FLOW_EDIT: '编辑流程图',
+    ('生产计划', {'pmc'}, {
+        p.PLAN_VIEW: '查看计划', p.PLAN_ADD: '创建计划', p.PLAN_EDIT: '编辑计划',
+        p.PLAN_CONFIRM: '发布计划', p.PLAN_UNCONFIRM: '撤回发布',
+        p.PLAN_FREEZE: '冻结明细', p.PLAN_UNFREEZE: '解冻明细',
+        p.PLAN_COMPLETE: '完成计划', p.PLAN_CANCEL: '取消计划',
     }),
-    ('发布版号', {'engineering'}, {p.PRODUCT_VERSION_PUBLISH: '发布版号'}),
+    ('备料计划', {'pmc'}, {
+        p.PREPARATION_VIEW: '查看计划', p.PREPARATION_ADD: '创建计划', p.PREPARATION_EDIT: '编辑计划',
+        p.PREPARATION_CONFIRM: '发布计划', p.PREPARATION_UNCONFIRM: '撤回发布',
+        p.PREPARATION_COMPLETE: '完成计划', p.PREPARATION_CANCEL: '取消计划',
+    }),
+    ('生产进度', {'pmc'}, {
+        p.PLAN_PROGRESS: '查看生产进度', p.PREPARATION_PROGRESS: '查看备料进度', p.ORDER_PROGRESS: '查看订单进度',
+        p.TASK_VIEW: '查看工序任务', p.PLAN_SCHEDULE: '排产', p.QC_HISTORY: '查看质检记录',
+    }),
+    ('物料', {'pmc'}, {
+        p.MATERIAL_VIEW: '查看工序内物料', p.DOCUMENT_MATERIAL: '查看在单物料', p.STOCK_VIEW: '查看库存',
+        p.SALES_RECORDS: '查看销售出库记录', p.STOCK_SUMMARY: '查看全厂总量',
+    }),
+    ('工程产品', {'engineering'}, {
+        p.PRODUCT_VIEW: '查看工程资料', p.PRODUCT_ADD: '创建产品', p.PRODUCT_EDIT: '编辑产品资料',
+        p.CUSTOMER_ADD: '新增客户', p.PRODUCT_CODES: '维护客编',
+    }),
+    ('版本与流程图', {'engineering'}, {
+        p.PRODUCT_VERSION: '创建版本', p.PRODUCT_EDITION: '创建版号',
+        p.PRODUCT_FLOW_EDIT: '编辑流程图', p.PRODUCT_VERSION_PUBLISH: '发布版号',
+        p.PRODUCT_ROUTE_CREATE: '新建工艺路线',
+    }),
+    ('BOM', {'engineering'}, {p.PRODUCT_BOM: '编辑配件 BOM', p.PRODUCT_ASSEMBLY_BOM: '编辑装配体 BOM'}),
+    ('操作流水', PRODUCTION | {'pmc'}, {p.LEDGER_VIEW: '查看操作流水'}),
+    ('操作流水', {'business'}, {p.SALES_LEDGER: '查看销售流水'}),
+    ('操作流水', PRODUCTION | {'business'}, {p.LEDGER_REVERSE: '撤回操作'}),
+    ('单据打印', PRODUCTION | {'pmc'}, {p.DOCUMENT_PRINT: '打印单据'}),
+    ('生产报表', {'pmc'}, {p.PLAN_REPORT_VIEW: '查看计划报表', p.PLAN_REPORT: '导出计划报表'}),
+    ('生产报表', REPORTING, {p.REPORT_VIEW: '查看出料明细', p.REPORT_EXPORT: '导出出料明细'}),
+    ('生产报表', REPORTING, {
+        p.REPORT_PERMISSIONS['assignments'][0]: '查看派工明细', p.REPORT_PERMISSIONS['assignments'][1]: '导出派工明细',
+    }),
+    ('生产报表', {'qc'}, {
+        p.REPORT_PERMISSIONS['quality'][0]: '查看质检明细', p.REPORT_PERMISSIONS['quality'][1]: '导出质检明细',
+    }),
+    ('生产报表', {'polishing'}, {
+        p.REPORT_PERMISSIONS['grinding_workers'][0]: '查看工人统计',
+        p.REPORT_PERMISSIONS['grinding_workers'][1]: '导出工人统计',
+    }),
+    ('生产报表', {'qc'}, {
+        p.REPORT_PERMISSIONS['qc_workers'][0]: '查看质检工人统计', p.REPORT_PERMISSIONS['qc_workers'][1]: '导出质检工人统计',
+    }),
 )
 
-# Basic categories combine permissions from different advanced groups into a job.
-BASIC_GROUPS = (
-    ('查阅生产记录和库存', PRODUCTION, (
-        p.DEPARTMENT_WORK_ORDER_VIEW, p.MATERIAL_VIEW, p.TODO_VIEW, p.LEDGER_VIEW, p.STOCK_VIEW,
-        p.HANDOFF_VIEW, p.HISTORY_VIEW, p.GRIND_STATS, p.QC_HISTORY, p.QC_WORKER_STATS,
-    )),
-    ('物料发出与回料接收', {'stamp'}, (
-        p.HANDOFF_CREATE, p.HANDOFF_CONFIRM, p.HANDOFF_CANCEL, p.TRANSFER_CONFIRM,
-    )),
-    ('接收领料单', {'stamp'}, (p.HANDOFF_RECEIVE,)),
-    ('物料收发与回料接收', PRODUCTION - {'stamp', 'qc', 'warehouse'}, (
-        p.HANDOFF_CREATE, p.HANDOFF_CONFIRM, p.HANDOFF_CANCEL, p.HANDOFF_RECEIVE,
-        p.TRANSFER_CONFIRM,
-    )),
-    ('送检接收、派检与合格料处理', {'qc'}, (
-        p.QC_RECEIVE, p.QC_ASSIGN, p.QC_GOOD, p.HANDOFF_CONFIRM, p.HANDOFF_CANCEL,
-    )),
-    ('仓库收发', {'warehouse'}, (
-        p.HANDOFF_RECEIVE, p.WAREHOUSE_TRANSFER_RECEIVE, p.WAREHOUSE_FINISHED_RECEIVE,
-        p.HANDOFF_CONFIRM, p.HANDOFF_CANCEL,
-    )),
-    ('提交与跟踪领料申请', PRODUCTION - {'warehouse'}, (p.REQUEST_VIEW, p.REQUEST_CREATE, p.REQUEST_CANCEL)),
-    ('领料处理与开单', {'warehouse', 'assembly', 'polishing'}, (p.REQUEST_VIEW, p.REQUEST_TICKET)),
-    ('返修接收与结果提交', PRODUCTION - {'qc'}, (p.REPAIR_RECEIVE, p.REPAIR_RETURN)),
-    ('发起返修与办理返修交接', {'qc'}, (
-        p.QC_REPAIR_ORIGINAL, p.REPAIR_RECEIVE, p.REPAIR_RETURN,
-    )),
-    ('冲压首工序投料', {'stamp'}, (p.STAMP_INPUT,)),
-    ('派工、录入与送检', {'stamp', 'machining', 'polishing', 'assembly'}, (p.GRIND_ASSIGN, p.GRIND_ISSUE)),
-    ('录入质检结果', {'qc'}, (p.QC_INSPECT, p.QC_REINSPECT)),
-    ('报废入库', {'qc'}, (p.QC_SCRAP, p.QC_SCRAP_BATCH, p.QC_SCRAP_CONFIRM)),
-    ('无来源入库', {'warehouse'}, (p.WAREHOUSE_MANUAL,)),
-    ('确认出库', {'warehouse'}, (p.WAREHOUSE_SALE_CONFIRM, p.WAREHOUSE_SALE_CANCEL)),
-    ('维护工人与工艺', {'stamp', 'machining', 'polishing', 'assembly', 'qc'}, (p.GRIND_WORKER_MANAGE, p.GRIND_PROCESS_MANAGE)),
-    ('撤回已登记业务', PRODUCTION, tuple(p.REVOKE_PERMISSIONS.values())),
-    ('单据打印与报表', PRODUCTION - {'warehouse'}, (
-        p.DOCUMENT_PRINT, *(code for report in p.REPORT_PERMISSIONS.values() for code in report),
-    )),
-    ('打印单据', {'warehouse', 'business'}, (p.DOCUMENT_PRINT,)),
-    ('查阅订单和销售出库记录', {'business'}, ('order:view', 'sales:view')),
-    ('录入、编辑和发布订单', {'business'}, ('order:add',)),
-    ('取消订单和结单', {'business'}, (p.ORDER_CLOSE,)),
-    ('创建销售出库单', {'business'}, ('sales:add',)),
-    ('查阅订单、生产与物料记录', {'pmc'}, (
-        'order:view', p.PLAN_VIEW, p.PLAN_PROGRESS, p.QC_HISTORY, p.STOCK_VIEW,
-        p.HISTORY_VIEW, p.LEDGER_VIEW,
-    )),
-    ('编制计划与排产', {'pmc'}, (
-        p.PLAN_ADD, p.PLAN_EDIT, p.PREPARATION_ADD, p.PREPARATION_EDIT, p.PLAN_SCHEDULE,
-    )),
-    ('发布或撤回计划', {'pmc'}, (p.PLAN_CONFIRM, p.PLAN_UNCONFIRM)),
-    ('冻结或解冻产品', {'pmc'}, (p.PLAN_FREEZE, p.PLAN_UNFREEZE)),
-    ('完成或取消计划', {'pmc'}, (p.PLAN_COMPLETE, p.PLAN_CANCEL)),
-    ('打印单据与导出报表', {'pmc'}, (p.DOCUMENT_PRINT, p.PLAN_REPORT)),
-    ('查看工程资料', {'engineering'}, (p.PRODUCT_VIEW,)),
-    ('维护产品、BOM 和流程图', {'engineering'}, (
-        p.PRODUCT_ADD, p.PRODUCT_EDIT, p.PRODUCT_VERSION, p.PRODUCT_BOM, p.PRODUCT_ASSEMBLY_BOM, p.PRODUCT_FLOW_EDIT,
-    )),
-    ('发布版号', {'engineering'}, (p.PRODUCT_VERSION_PUBLISH,)),
-)
-
-SUPERVISOR_DEFAULTS = frozenset(p.REVOKE_PERMISSIONS.values()) | {
-    p.GRIND_WORKER_MANAGE, p.GRIND_PROCESS_MANAGE, p.WAREHOUSE_MANUAL,
-    p.WAREHOUSE_SALE_CONFIRM, p.WAREHOUSE_SALE_CANCEL, p.ORDER_CLOSE, p.PLAN_CONFIRM, p.PLAN_UNCONFIRM,
+CATALOG_WRITES = {p.GRIND_WORKER_MANAGE, p.GRIND_PROCESS_MANAGE, p.WORKER_ADD, p.PROCESS_ADD, p.ROUTE_CREATE}
+SUPERVISOR_DEFAULTS = CATALOG_WRITES | {
+    p.WAREHOUSE_MANUAL, p.ORDER_CANCEL, p.PREPARATION_CONFIRM, p.PREPARATION_UNCONFIRM,
+    p.PREPARATION_CANCEL, p.PREPARATION_COMPLETE,
+    p.WAREHOUSE_SALE_CONFIRM, p.ORDER_CLOSE, p.PLAN_CONFIRM, p.PLAN_UNCONFIRM,
     p.PLAN_COMPLETE, p.PLAN_CANCEL, p.PLAN_FREEZE, p.PLAN_UNFREEZE,
     p.PRODUCT_VERSION_PUBLISH,
-    p.QC_SCRAP_BATCH, *[export for _, export in p.REPORT_PERMISSIONS.values()],
-}
-
-DEFERRED_ACTIONS = frozenset(p.REVOKE_PERMISSIONS.values()) | {
-    p.HANDOFF_CANCEL, p.REQUEST_CANCEL, p.REQUEST_REJECT, p.WAREHOUSE_MANUAL, p.WAREHOUSE_SALE_CANCEL,
+    *[export for _, export in p.REPORT_PERMISSIONS.values()],
 }
 
 
 def department_permissions(department: str) -> dict[str, dict[str, str]]:
     return {code: {'code': code, 'label': label, 'group': group}
             for group, departments, options in GROUPS if department in departments
-            for code, label in options.items() if code not in DEFERRED_ACTIONS}
-
-
-def basic_permission_groups(department: str, catalogue: dict[str, dict[str, str]]) -> list[dict]:
-    groups = []
-    for label, departments, permissions in BASIC_GROUPS:
-        if department not in departments:
-            continue
-        codes = [code for code in permissions if code in catalogue]
-        if codes:
-            groups.append({'label': label, 'codes': codes})
-    return groups
+            for code, label in options.items()}
 
 
 def assignable_permissions(department: str, position: str) -> set[str]:
     codes = set(department_permissions(department))
     if position == 'clerk':
-        codes.difference_update((p.GRIND_WORKER_MANAGE, p.GRIND_PROCESS_MANAGE))
+        codes.difference_update(CATALOG_WRITES)
     return codes
 
 
 def defaults(department: str, position: str) -> list[str]:
     return [code for code in department_permissions(department)
-            if position == 'supervisor' or code not in SUPERVISOR_DEFAULTS]
+            if not (department == 'stamp' and code == p.REPAIR_ASSIGN)
+            and not (department == 'warehouse' and position == 'clerk' and code == p.SALES_RECORDS)
+            and (position == 'supervisor' or code not in SUPERVISOR_DEFAULTS)]
 
 
 def account_department(user) -> str | None:

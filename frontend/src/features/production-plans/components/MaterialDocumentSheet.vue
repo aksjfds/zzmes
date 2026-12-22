@@ -1,82 +1,68 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { formatFactoryCode } from '@/shared/format/factoryCode'
 import { departmentNames } from '@/features/production-departments'
 import { operationName } from '@/features/process-designer'
 import ProductionDocumentSheet from '@/shared/printing/ProductionDocumentSheet.vue'
+import { documentScanText } from '@/shared/printing/documentScanText'
+import type { Field, PrintSheet } from '@/shared/printing/sheet'
 import type { MaterialDocument } from '../api/materials'
 import { kindLabels } from '../materialStatus'
 
-const props = defineProps<{
-  document: MaterialDocument
-  mode?: 'send' | 'receive' | 'cancel'
-}>()
-const quantities = defineModel<(number | undefined)[]>('quantities', { default: () => [] })
-const note = defineModel<string>('note', { default: '' })
-const title = computed(() => kindLabels[props.document.document_type] + '单'
-  + (props.document.state === 'cancelled' ? '（已取消）' : ''))
+const props = defineProps<{ document: MaterialDocument }>()
 
-const items = computed(() => {
-  const row = props.document
-  const from = departmentNames[row.from_department_code]
-  const to = departmentNames[row.to_department_code]
-  return row.lines.map((line, index) => {
-    const origin = row.from_department_code === 'qc' && line.result_qc ? line.result_qc : line.source_operation
-    const target = row.qc_node_code || line.target_operation
-    const source = line.source_bin || (origin && operationName(origin))
-    const destination = line.target_bin || (target && operationName(target))
-    const route = [from, source].filter(Boolean).join(' · ') + ' → ' + [to, destination].filter(Boolean).join(' · ')
-    const received = props.mode === 'receive' ? quantities.value[index] : line.received_quantity
-    return {
-      line, route, received,
-      product: [line.product_code, line.product_name].filter(Boolean).join(' · '),
-      material: [line.item_code, line.item_name].filter(Boolean).join(' · '),
-      lost: received != null && received >= 0 && received < line.quantity ? line.quantity - received : 0,
+function location(department: string, bin: string | null, operation: string | null) {
+  return [departmentNames[department], bin || (operation && operationName(operation))].filter(Boolean).join(' · ')
+}
+
+const sheet = computed<PrintSheet>(() => {
+  const doc = props.document
+  const kind = doc.document_type
+  const title = kindLabels[kind] + '单'
+  const fields: Field[] = []
+  const columns: string[] = []
+  const rows: string[][] = doc.lines.map(() => [])
+  // 不同明细的去向或单号不同时，逐行列出，避免把首行信息套给整单。
+  function dimension(label: string, values: (string | null)[]) {
+    if (!values.some(Boolean)) return
+    if (new Set(values).size === 1) fields.push([label, values[0]!])
+    else {
+      columns.push(label)
+      rows.forEach((row, index) => row.push(values[index] || '—'))
     }
-  })
-})
-
-const fields = computed(() => {
-  const row = props.document
-  const values: [string, string | null, string?][] = []
-  if (row.worker_name) values.push([[row.from_department_code, row.to_department_code].includes('outsource') ? '加工商' : '工人', row.worker_name])
-  if (row.process_name) values.push(['工艺', row.process_name])
-  if (row.inspection_type) values.push(['送检类型', row.inspection_type === 'main' ? '主流程 QC' : '过程 QC'])
-  items.value.forEach((item, index) => {
-    const suffix = items.value.length > 1 ? ' ' + (index + 1) : ''
-    values.push(['产品' + suffix, item.product], ['物料' + suffix, item.material],
-      ['交接' + suffix, null, 'handoff-' + index])
-  })
-  values.push(['备注', row.receipt_note, 'note'])
-  return values
+  }
+  dimension('发出', doc.lines.map(line => location(doc.from_department_code, line.source_bin,
+    doc.from_department_code === 'qc' && line.result_qc ? line.result_qc : line.source_operation)))
+  dimension('接收', doc.lines.map(line => location(doc.to_department_code, line.target_bin,
+    doc.qc_node_code || line.target_operation)))
+  dimension('计划号', doc.lines.map(line => line.plan_no))
+  if (doc.request_no) fields.push(['领料申请单', doc.request_no])
+  if (doc.assignment_no) fields.push(['派工单', doc.assignment_no])
+  if (doc.process_name) fields.push(['工艺', doc.process_name])
+  if (doc.worker_name) fields.push([doc.from_department_code === 'outsource' ? '加工商' : '工人', doc.worker_name])
+  if (kind === 'operation_transfer' && doc.receiver_name) fields.push(['接收人', doc.receiver_name])
+  if (kind === 'warehouse_in') dimension('送检单', doc.lines.map(line => line.inspection_no))
+  else dimension('检验结果单', doc.lines.map(line => line.inspection_result_no))
+  return {
+    no: doc.no, title: title + (doc.state === 'cancelled' ? '（已取消）' : ''),
+    createdAt: doc.created_at, qr: documentScanText(doc.no), fields,
+    columns: [...columns, '厂编', '物料编码', '名称', '发出数量', '实收数量', '遗失数量'],
+    rows: doc.lines.map((line, index) => [
+      ...rows[index]!, formatFactoryCode(line), line.item_code, line.item_name || '—', line.quantity,
+      line.received_quantity ?? '', line.received_quantity == null ? '' : line.quantity - line.received_quantity,
+    ]),
+    signatures: ['开单人', '发出人', '接收人'], note: doc.receipt_note || '',
+  }
 })
 </script>
 
 <template>
-  <ProductionDocumentSheet :title="title" :number="document.no" :time="document.created_at"
-    :fields="fields">
-    <template v-for="(item, index) in items" :key="item.line.line_no" #[`handoff-${index}`]>
-      <div class="receipt-quantity">
-        <span>{{ item.route }}，出料 {{ item.line.quantity }}</span>
-        <template v-if="mode === 'receive'">
-          <label :for="'receipt-' + item.line.line_no">实收</label>
-          <ElInputNumber v-model="quantities[index]" :id="'receipt-' + item.line.line_no"
-            :min="0" :max="item.line.quantity" :precision="0" :aria-label="item.material + '实收数量'" />
-        </template>
-        <span v-else-if="item.received != null">实收 {{ item.received }}</span>
-        <ElText v-if="item.lost" type="danger">遗失 {{ item.lost }}</ElText>
-      </div>
+  <ProductionDocumentSheet :sheet="sheet">
+    <template v-if="$slots.received" #cell="{ index, column, value }">
+      <slot v-if="column === sheet.columns.length - 2" name="received" :line="document.lines[index]!" :index="index" />
+      <slot v-else-if="column === sheet.columns.length - 1" name="lost" :line="document.lines[index]!" :index="index" />
+      <template v-else>{{ value }}</template>
     </template>
-    <template #note>
-      <ElInput v-if="mode === 'receive' || mode === 'cancel'" v-model="note" type="textarea" :rows="3"
-        :maxlength="mode === 'cancel' ? 500 : 1000" show-word-limit
-        :aria-label="mode === 'cancel' ? '取消原因' : '接收备注'"
-        :placeholder="mode === 'cancel' ? '请输入取消原因（必填）' : items.some(item => item.lost) ? '少收须填写原因' : '接收备注'" />
-      <template v-else>{{ document.receipt_note || '—' }}</template>
-    </template>
+    <template v-if="$slots.note" #note><slot name="note" /></template>
   </ProductionDocumentSheet>
 </template>
-
-<style scoped>
-.receipt-quantity { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; white-space: normal; }
-.receipt-quantity :deep(.el-input-number) { width: 152px; }
-</style>

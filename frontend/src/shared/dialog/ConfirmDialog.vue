@@ -27,7 +27,7 @@ async function submit() {
     confirmed.value = true
     if (options.successMessage) ElMessage.success(options.successMessage)
   } catch (cause) {
-    if (pendingConfirm.value === request) error.value = showActionError(cause, '操作失败，请重试')
+    if (pendingConfirm.value === request) error.value = showActionError(cause, `「${options.title}」未完成，请刷新核对结果`)
   } finally {
     if (pendingConfirm.value === request) busy.value = false
   }

@@ -6,6 +6,8 @@ from sqlalchemy.orm import defer
 from modules.engineering.rebuilt_planning_api import material_labels_projection
 from modules.errors import DomainError
 from modules.organization.planning_catalog import staff_labels_projection
+from modules.planning.rebuilt_manual_stock import manual_stock_lines
+from modules.planning.rebuilt_purchase_facts import purchase_lines
 from modules.planning.persistence_rebuilt_execution import Inspection, OperationTask
 from modules.planning.persistence_rebuilt_inventory import (
     MaterialMoveLine, MaterialRequestItem, SalesShipmentLine, Stock, StockInWarehouse,
@@ -33,8 +35,8 @@ def _original(session, actor, number, *, lock):
 
 
 def _document_summary(session, ledger):
-    if ledger.record_kind == "stamp_input":
-        lines = stamp_input_lines()
+    if ledger.record_kind in {"stamp_input", "purchase_receipt"}:
+        lines = purchase_lines() if ledger.record_kind == "purchase_receipt" else stamp_input_lines()
         task = OperationTask
         labels = material_labels_projection()
         query = select(labels.c.item_name, lines.c.quantity_delta.label("quantity")).join_from(
@@ -43,7 +45,10 @@ def _document_summary(session, ledger):
             labels.c.product_code == task.product_code, labels.c.version == task.version, labels.c.item_code == task.item_code,
         )).where(lines.c.ledger_no == ledger.no)
         return dict(session.execute(query).mappings().one())
-    if ledger.record_kind == "material_move":
+    if ledger.record_kind == "manual_stock":
+        manual = manual_stock_lines().c
+        query = select(manual.stock_id, manual.quantity_delta.label("quantity")).where(manual.ledger_no == ledger.no)
+    elif ledger.record_kind == "material_move":
         line = MaterialMoveLine
         query = select(line.stock_id, line.quantity).where(line.move_no == ledger.record_no)
     else:

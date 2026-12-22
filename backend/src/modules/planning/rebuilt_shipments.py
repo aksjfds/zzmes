@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from domain import permissions as p
-from domain.material_moves import FINISHED_WAREHOUSES, require_totals, shipment_state
+from domain.material_moves import FINISHED_WAREHOUSES, shipment_state
 from domain.material_posting import (
     MaterialLine,
     PostingBatch,
@@ -23,7 +23,7 @@ from modules.planning.rebuilt_execution_facts import fact_values, found
 from modules.planning.rebuilt_material_facts import (
     material_outcome,
     require_warehouse_access,
-    warehouse_source_groups,
+    fifo_groups,
     warehouse_stocks,
 )
 
@@ -119,17 +119,12 @@ def confirm_sales_shipment(session, journal, actor, number, payload, items, mapp
     if head.confirmed_at is not None:
         raise DomainError("shipment_already_confirmed", "销售出库单已确认，不能重复出库", status_code=409)
     lines = shipment_lines(session, number)
-    chosen = {item.shipment_line_id: item for item in payload.lines}
-    if len(chosen) != len(payload.lines):
-        raise DomainError("shipment_source_duplicate", "出库明细不能重复")
-    require_totals({line.id: line.quantity for line in lines},
-                   {key: sum(source.quantity for source in item.sources) for key, item in chosen.items()})
     stocks = warehouse_stocks(session, [line.stock_in_warehouse_id for line in lines])
     _, totals = validate_sale_lines(lines, stocks, items, mappings, material_kinds)
     for code in sorted({balance.warehouse_code for balance, _ in stocks.values()}):
         require_warehouse_access(session, actor, code, p.WAREHOUSE_SALE_CONFIRM)
-    groups = warehouse_source_groups(session, {
-        line.id: (line.stock_in_warehouse_id, chosen[line.id].sources) for line in lines
+    groups = fifo_groups(session, {
+        line.id: (line.stock_in_warehouse_id, line.quantity) for line in lines
     })
     movements = []
     for line in lines:

@@ -1,5 +1,9 @@
 <script setup lang="ts">
+import { formatFactoryCode } from '@/shared/format/factoryCode'
+import QuantityPair from '@/shared/table/QuantityPair.vue'
+import TableIdentity from '@/shared/table/TableIdentity.vue'
 import { computed, ref } from 'vue'
+import { operationName } from '@/features/process-designer'
 import { departmentNames } from '@/features/production-departments'
 import type { ProgressItem } from '../api/progress'
 
@@ -14,8 +18,8 @@ const percentage = computed(() => {
 <template>
   <section>
     <button class="summary" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
-      <strong>{{ item.product_code }} · {{ item.version }} / {{ item.edition }}</strong>
-      <span>{{ item.item_kind === 'part' ? '配件 ' + item.part_code : '成品' }}{{ item.frozen ? ' · 已冻结' : '' }}</span>
+      <strong>{{ formatFactoryCode(item) }}</strong>
+      <span>{{ item.item_kind === 'part' ? '配件 ' + item.part_code : '成品' }} <ElTag v-if="item.frozen" type="warning" size="small">已冻结</ElTag></span>
       <span>合格实收 {{ item.completed_quantity }} / {{ item.quantity }}</span>
       <ElProgress :percentage="percentage" :status="percentage >= 100 ? 'success' : undefined" />
       <span class="toggle">{{ expanded ? '收起' : '展开' }} {{ item.tasks.length }} 项工序</span>
@@ -24,10 +28,14 @@ const percentage = computed(() => {
       <ElTable :data="item.tasks" row-key="id" empty-text="暂无工序任务" stripe>
         <ElTableColumn label="部门"><template #default="{ row }">{{ departmentNames[row.department_code] }}</template></ElTableColumn>
         <ElTableColumn label="物料" min-width="170">
-          <template #default="{ row }">{{ row.item_code }} · {{ row.item_name }}</template>
+          <template #default="{ row }"><TableIdentity :primary="row.item_name" :secondary="row.item_code" /></template>
         </ElTableColumn>
-        <ElTableColumn prop="task_quantity" label="任务量" width="95" />
-        <ElTableColumn prop="metrics.completed_quantity" label="完成量" width="95" />
+        <ElTableColumn label="工序" min-width="105">
+          <template #default="{ row }">{{ operationName(row.operation_node_code) }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="完成数 / 任务量" min-width="155" align="right">
+          <template #default="{ row }"><QuantityPair :actual="row.metrics.completed_quantity" :total="row.task_quantity" /></template>
+        </ElTableColumn>
         <ElTableColumn label="交料日期" width="120">
           <template #default="{ row }">{{ row.due_date || '未安排' }}</template>
         </ElTableColumn>

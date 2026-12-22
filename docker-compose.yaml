@@ -1,20 +1,21 @@
+name: zzmes
 services:
   app:
     build:
       context: .
       dockerfile: Dockerfile
-    image: zzerp
+    image: zzmes
     container_name: app
-    working_dir: /zzerp
+    working_dir: /zzmes
     stdin_open: true
     tty: true
     volumes:
-      - .:/zzerp
-      - frontend_node_modules:/zzerp/frontend/node_modules
+      - .:/zzmes
+      - frontend_node_modules:/zzmes/frontend/node_modules
     command:
       - /bin/bash
       - -lc
-      - pnpm --dir frontend install --frozen-lockfile && exec /bin/bash
+      - (test -x frontend/node_modules/.bin/vite || pnpm --dir frontend install --frozen-lockfile) && exec /bin/bash
     ports:
       - 5173:5173
       - 8000:8000
@@ -22,12 +23,17 @@ services:
       - db
 
   db:
-    image: postgres:17
+    image: postgres:18.4
     container_name: db
+    volumes:
+      - postgres_data:/var/lib/postgresql
     environment:
-      POSTGRES_USER: zzerp
+      POSTGRES_USER: zzmes
       POSTGRES_PASSWORD: 1
-      POSTGRES_DB: zzerp
+      POSTGRES_DB: zzmes
 
 volumes:
   frontend_node_modules:
+  postgres_data:
+    name: ${ZZMES_PG_VOLUME:-zzmes_postgres_data}
+    external: ${ZZMES_PG_EXTERNAL:-false}

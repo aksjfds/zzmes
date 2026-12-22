@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatFactoryCode } from '@/shared/format/factoryCode'
 import { computed } from 'vue'
 import type { ProductEditionDetail } from '../domain/types'
 import { toCanvas } from '../domain/productRoute'
@@ -12,7 +13,7 @@ const flow = computed(() => toCanvas(props.detail))
 
 <template>
   <div class="product-preview">
-    <strong>{{ detail.product_code }} · {{ detail.product_name }} · 版本 {{ detail.version }} / 版号 {{ detail.edition }}</strong>
+    <strong>{{ formatFactoryCode(detail) }} · {{ detail.product_name }}</strong>
     <BomEditor :model-value="detail.bom_items" :factory-code="detail.product_code" :product-name="detail.product_name"
       :version-value="detail.version" readonly />
     <AssemblyBomCard :items="detail.assembly_bom_items" :version-value="detail.version" />

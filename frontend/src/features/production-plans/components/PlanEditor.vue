@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { FormDialog } from '@/shared/dialog'
+import { quantityIssue } from '@/shared/feedback/quantityMessage'
+import { DialogSection, DialogSummary, DialogFieldGrid, DialogDetailList, ComplexFormDialog } from '@/shared/dialog'
 import { showActionError, warnInput } from '@/shared/feedback/actionMessage'
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -18,6 +19,7 @@ const title = (props.plan ? '编辑' : '创建') + (kind === 'production' ? '生
 const order = ref(props.order)
 const details = ref<HTMLElement>()
 const invalidKey = ref<number>()
+const detailList = ref<{ lineLabel: (key: number) => string }>()
 const no = ref(props.plan?.no ?? '')
 const note = ref(props.plan?.note ?? '')
 const error = ref('')
@@ -41,16 +43,15 @@ function draft(item?: PlanItem): PlanLineDraft {
 const lines = ref(props.plan?.items.map(draft) ?? [draft()])
 
 const total = computed(() => lines.value.reduce((sum, line) =>
-  sum + (Number.isSafeInteger(line.quantity) ? BigInt(line.quantity ?? 0) : 0n), 0n).toLocaleString('zh-CN'))
+  sum + (Number.isSafeInteger(line.quantity) && (line.quantity ?? 0) > 0 ? BigInt(line.quantity ?? 0) : 0n), 0n).toLocaleString('zh-CN'))
 
 function revealLine(key: number) {
   void nextTick(() => details.value?.querySelector(`[data-line="${key}"]`)?.scrollIntoView({ block: 'nearest' }))
 }
 
 function addLine() {
-  const line = draft()
-  lines.value.push(line)
-  revealLine(line.key)
+  clearError()
+  lines.value.push(draft())
 }
 
 function clearError() {
@@ -79,11 +80,11 @@ async function save() {
     const input = toInput(line)
     if (!input) {
       invalidKey.value = line.key
-      const missing = kind === 'production' && !line.order_item_id ? '选择订单明细'
-        : !line.design ? '选择已发布产品'
-        : !line.quantity || line.quantity < 1 || !Number.isSafeInteger(line.quantity) ? '填写有效计划数'
-        : '补全配件、首工序和质检入库路径'
-      error.value = warnInput(`第 ${items.length + 1} 行请${missing}`)
+      const issue = kind === 'production' && !line.order_item_id ? '请选择订单明细'
+        : !line.design ? '请选择已发布产品'
+        : quantityIssue('计划数', line.quantity)
+          || (!line.part_code ? '请选择配件' : !line.first_node_code ? '请选择首工序' : '请选择质检或入库路径')
+      error.value = warnInput((detailList.value?.lineLabel(line.key) ?? '') + issue)
       revealLine(line.key)
       return
     }
@@ -113,37 +114,31 @@ onMounted(async () => {
 </script>
 
 <template>
-  <FormDialog v-model="visible" :title="title" @closed="emit('close')" size="lg" :busy="saving">
+  <ComplexFormDialog v-model="visible" :title="title" @closed="emit('close')" size="complex" :busy="saving">
     <ElForm label-position="top" :disabled="saving || !ready" @submit.prevent="save">
-      <div v-if="order" class="order-summary">
-        <div><span>客户</span><strong>{{ order.customer_name }}</strong></div>
-        <div><span>客户单号</span><strong>{{ order.no }}</strong></div>
-        <div><span>交货日期</span><strong>{{ order.delivery_date }}</strong></div>
-      </div>
-      <ElAlert v-if="order && !ready" type="warning" :closable="false"
-        :title="`订单状态为「${orderStatusLabels[order.status]}」，无法保存生产计划`" />
-      <div class="plan-meta">
-        <ElFormItem label="计划号">
-          <ElInput v-model="no" :disabled="!!plan" maxlength="200" placeholder="留空自动生成" />
-        </ElFormItem>
-        <ElFormItem label="备注">
-          <ElInput v-model="note" maxlength="1000" placeholder="选填" clearable />
-        </ElFormItem>
-      </div>
-      <div ref="details">
-        <div class="line-heading">
-          <strong>计划明细</strong>
-          <ElButton plain type="primary" size="small" :disabled="lines.length >= 200" @click="addLine">添加明细</ElButton>
+      <DialogSection title="计划资料">
+        <DialogSummary v-if="order" :items="{ 客户: order.customer_name, 客户单号: order.no, 交货日期: order.delivery_date }" />
+        <ElAlert v-if="order && !ready" type="warning" :closable="false"
+          :title="`订单状态为「${orderStatusLabels[order.status]}」，无法保存生产计划`" />
+        <DialogFieldGrid>
+          <ElFormItem label="计划号">
+            <ElInput v-model="no" :disabled="!!plan" maxlength="200" placeholder="留空自动生成" />
+          </ElFormItem>
+          <ElFormItem label="备注"><ElInput v-model="note" maxlength="1000" placeholder="选填" clearable /></ElFormItem>
+        </DialogFieldGrid>
+      </DialogSection>
+      <DialogSection title="计划明细">
+        <template #actions>
+          <ElButton link type="primary" :disabled="lines.length >= 200" @click="addLine">添加明细</ElButton>
+        </template>
+        <div ref="details" @change="clearError">
+          <DialogDetailList ref="detailList" :lines="lines" :invalid-key="invalidKey" :removable="lines.length > 1"
+            @remove="lines.splice($event, 1); clearError()" v-slot="{ line, index }">
+            <PlanLineEditor :model-value="line" @update:model-value="lines[index] = $event"
+              :kind="kind" :order="order" :prefill="!plan && index === 0" />
+          </DialogDetailList>
         </div>
-        <section v-for="(line, index) in lines" :key="line.key" :data-line="line.key"
-          class="plan-line" :class="{ invalid: invalidKey === line.key }" @change="clearError">
-          <div v-if="lines.length > 1" class="line-heading line-index">
-            <span>明细 {{ index + 1 }}</span>
-            <ElButton link type="danger" @click="lines.splice(index, 1); clearError()">移除</ElButton>
-          </div>
-          <PlanLineEditor :model-value="line" @update:model-value="lines[index] = $event" :kind="kind" :order="order" :prefill="!plan && index === 0" />
-        </section>
-      </div>
+      </DialogSection>
     </ElForm>
     <template #leading>
       <ElAlert v-if="error" type="error" :title="error" :closable="false" class="save-error" />
@@ -152,26 +147,14 @@ onMounted(async () => {
     <template #footer>
       <ElButton type="primary" :loading="saving" :disabled="!ready" @click="save">{{ plan ? '保存修改' : '保存草稿' }}</ElButton>
     </template>
-  </FormDialog>
+  </ComplexFormDialog>
 </template>
 
 <style scoped>
-.order-summary, .plan-meta { display: grid; gap: 12px 20px; }
-.order-summary { grid-template-columns: 1.2fr 1fr 1fr; background: var(--erp-primary-soft); padding: 14px 18px; border-radius: 8px; margin-bottom: 18px; }
-.order-summary span { display: block; font-size: 12px; color: var(--erp-text-secondary); margin-bottom: 4px; }
-.order-summary strong { overflow-wrap: anywhere; }
-.plan-meta { grid-template-columns: 1fr 2fr; }
-.line-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.line-index { font-size: 13px; color: var(--erp-text-secondary); margin-bottom: 10px; }
-.plan-line { margin-top: 12px; padding: 14px 16px; border: 1px solid var(--erp-border); border-radius: 8px; }
-.plan-line.invalid { border-color: var(--erp-danger); }
 .total { align-self: center; margin-right: auto; color: var(--erp-text-secondary); font-size: 14px; }
 .total strong { font-size: 18px; color: var(--erp-primary); font-variant-numeric: tabular-nums; }
 .save-error { text-align: left; flex-basis: 100%; }
 @media (max-width: 640px) {
-  .order-summary { grid-template-columns: 1fr 1fr; }
-  .order-summary > :first-child { grid-column: 1 / -1; }
-  .plan-meta { grid-template-columns: 1fr; gap: 0; }
   .total { flex-basis: 100%; text-align: left; }
 }
 </style>

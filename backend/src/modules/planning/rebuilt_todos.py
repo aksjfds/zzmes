@@ -22,6 +22,7 @@ from modules.planning.rebuilt_document_feed import returned_quantity
 from modules.planning.rebuilt_read_paging import read_list_page
 from modules.planning.persistence_rebuilt_execution import (
     Inspection,
+    InspectionResult,
     OperationTask,
     Repair,
 )
@@ -56,9 +57,10 @@ def _handoffs(session, actor, tasks):
     head, line = MaterialMove, MaterialMoveLine
     quantity = select(func.sum(line.quantity)).where(line.move_no == head.no).correlate(head).scalar_subquery()
     queries = []
-    if p.HANDOFF_RECEIVE in actor.permissions:
+    receipts = [kind for kind, grant in p.ORDINARY_RECEIVE.items() if grant in actor.permissions]
+    if receipts:
         queries.append(_row("receive_handoff", "material_move", head.no, quantity, head.sent_at).where(
-            head.move_type.in_(("requisition", "operation_transfer", "warehouse_in", "scrap_in")),
+            head.move_type.in_(receipts),
             head.sent_at.is_not(None), head.received_at.is_(None),
             handoff_visibility(session, actor, side="receiver"),
         ))
@@ -125,8 +127,15 @@ def _completed_material(facts, actor):
 def _execution(session, actor, tasks):
     facts = dispatch_facts()
     queries = []
-    submit = or_(and_(facts.c.record_kind == "assignment", p.GRIND_ISSUE in actor.permissions),
-                 and_(facts.c.record_kind == "repair", p.REPAIR_RETURN in actor.permissions))
+    direct = select(Repair.no).join(
+        InspectionResult, InspectionResult.no == Repair.source_inspection_result_no,
+    ).where(Repair.no == facts.c.record_no, InspectionResult.inspection_no.is_(None)).exists()
+    submit = or_(
+        and_(facts.c.record_kind == "assignment", bool(actor.permissions.intersection((p.GRIND_ISSUE, p.GRIND_RESULT)))),
+        and_(facts.c.record_kind == "repair", or_(
+            and_(direct, p.REPAIR_RESULT in actor.permissions), and_(~direct, p.REPAIR_RETURN in actor.permissions),
+        )),
+    )
     query = select(
         case((facts.c.record_kind == "repair", "submit_repair"), else_="submit_assignment").label("action"),
         facts.c.record_kind, facts.c.record_no, facts.c.quantity, facts.c.created_at.label("occurred_at"),
@@ -141,8 +150,8 @@ def _execution(session, actor, tasks):
             record_visibility(session, actor, literal("inspection"), facts.c.inspection_no),
         ))
     if actor.department_code == "qc" and {p.QC_INSPECT, p.QC_REINSPECT} & actor.permissions:
-        allowed = or_(and_(facts.c.record_kind.in_(("assignment", "inspection")), p.QC_INSPECT in actor.permissions),
-                      and_(facts.c.record_kind == "repair", p.QC_REINSPECT in actor.permissions))
+        allowed = or_(and_(~facts.c.is_recheck, p.QC_INSPECT in actor.permissions),
+                      and_(facts.c.is_recheck, p.QC_REINSPECT in actor.permissions))
         queries.append(_row("record_inspection_result", "quality_assignment", facts.c.quality_assignment_no,
                             facts.c.inspection_received_quantity, facts.c.quality_assigned_at, facts.c.qc_task_id).where(
             facts.c.quality_assignment_no.is_not(None), facts.c.inspection_result_no.is_(None),
@@ -150,14 +159,18 @@ def _execution(session, actor, tasks):
         ))
     for kind, action, grant in (
         ("passed", "open_passed_handoff", p.QC_GOOD),
+        ("passed", "open_passed_handoff", p.QC_IN),
         ("repair", "open_repair_transfer", p.QC_REPAIR_ORIGINAL),
         ("scrap", "open_scrap_handoff", p.QC_SCRAP),
     ):
         if actor.department_code == "qc":
             if grant not in actor.permissions:
                 continue
-        elif kind != "scrap" or p.HANDOFF_CREATE not in actor.permissions:
+        elif kind != "scrap" or p.SCRAP_IN not in actor.permissions:
             continue
+        scope = True
+        if grant in (p.QC_GOOD, p.QC_IN):
+            scope = facts.c.inspection_type == ("main" if grant == p.QC_IN else "process")
         amount = getattr(facts.c, f"{kind}_quantity")
         claimed = select(MaterialMoveLine.id).where(
             MaterialMoveLine.inspection_result_no == facts.c.inspection_result_no,
@@ -165,10 +178,10 @@ def _execution(session, actor, tasks):
         ).exists()
         queries.append(_row(action, "inspection_result", facts.c.inspection_result_no, amount,
                             facts.c.result_at, func.coalesce(facts.c.qc_task_id, facts.c.task_id)).where(
-            facts.c.inspection_result_no.is_not(None), amount > 0, ~claimed,
+            facts.c.inspection_result_no.is_not(None), amount > 0, ~claimed, scope,
             record_visibility(session, actor, literal("inspection_result"), facts.c.inspection_result_no),
         ))
-    if p.GRIND_ASSIGN in actor.permissions:
+    if p.REPAIR_ASSIGN in actor.permissions:
         returned = select(MaterialMove.no).join(
             MaterialMoveLine, MaterialMoveLine.move_no == MaterialMove.no,
         ).where(MaterialMoveLine.inspection_result_no == facts.c.inspection_result_no,
@@ -195,7 +208,7 @@ def _execution(session, actor, tasks):
 
 
 def _sales(actor):
-    if p.WAREHOUSE_SALE_CONFIRM not in actor.permissions:
+    if not {p.SALES_RECORDS, p.WAREHOUSE_SALE_CONFIRM} <= actor.permissions:
         return []
     sale = SalesShipment
     orders = order_dates_projection()

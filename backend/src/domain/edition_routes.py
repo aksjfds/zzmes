@@ -111,6 +111,11 @@ def _validate_route_order(by_no, incoming, outgoing):
 
 def _validate_node_connections(by_no, incoming, outgoing):
     for code, node in by_no.items():
+        if node.operation_node_code == 'OP-BUY':
+            if any(by_no[source].node_kind != 'part' for source in incoming[code]):
+                raise _node_error('purchase_origin', '外购入库须直接连接配件', code)
+            if any(by_no[target].operation_node_code in QC_NODES | ENTRY_NODES for target in outgoing[code]):
+                raise _node_error('purchase_target', '外购入库已含质检和入库，请直接连接后续工序', code)
         if node.operation_node_code in ENTRY_NODES and any(
             by_no[source].operation_node_code not in QC_NODES for source in incoming[code]
         ):
@@ -149,7 +154,7 @@ def _validate_complete_route(by_no, incoming, outgoing, reachable):
 def _validate_department_transfers(by_no, outgoing, operation_nodes):
     for node_code, node in by_no.items():
         operation = node.operation_node_code
-        if operation is None or operation in ENTRY_NODES or operation in QC_NODES:
+        if operation in {None, 'OP-BUY'} or operation in ENTRY_NODES or operation in QC_NODES:
             continue
         department = operation_nodes[operation]
         pending = deque(sorted(outgoing[node_code]))

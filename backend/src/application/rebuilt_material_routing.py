@@ -56,7 +56,7 @@ class MaterialPolicy:
 
     def eligible(self, stock, progress, task):
         if ((stock.product_code, stock.version, stock.edition) != (task.product_code, task.version, task.edition)
-                or task.department_code in {"qc", "warehouse"} or task.node_code in progress.completed_operations
+                or task.department_code in {"qc", "warehouse", "purchase"} or task.node_code in progress.completed_operations
                 or progress.entry_point_code is None):
             return False
         route = self.route(task)

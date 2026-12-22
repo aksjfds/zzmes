@@ -25,7 +25,7 @@ async function save() {
     completed.value = true
     emit('success', result)
   } catch (cause) {
-    showActionError(cause, '提交失败，请重试')
+    showActionError(cause, props.title ? `「${props.title}」提交失败，请刷新核对结果` : '提交失败，请刷新核对结果')
   } finally {
     submitting.value = false
     void base.value?.focusError()

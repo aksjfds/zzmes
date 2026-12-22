@@ -521,10 +521,13 @@ class ProcessSetMember(Base):
             name="fk_process_set_member_process_set_id",
         ),
         ForeignKeyConstraint(["process_code"], ["process.code"], name="fk_process_set_member_process_code"),
+        UniqueConstraint("process_set_id", "step_no", name="uq_process_set_member_step"),
+        CheckConstraint("step_no > 0", name="ck_process_set_member_step"),
         CheckConstraint("unit_price >= 0", name="ck_process_set_member_unit_price_5"),
         Index("idx_process_set_member_process_code", "process_code"),
     )
 
+    step_no: Mapped[int] = mapped_column(Integer, nullable=False)
     process_set_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, nullable=False)
     process_code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
     unit_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)

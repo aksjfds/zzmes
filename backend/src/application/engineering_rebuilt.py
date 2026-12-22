@@ -145,14 +145,14 @@ def process_set_processes(scope, *, scope_kind, scope_code, **filters):
 def configure_process_set(product_code, payload, *, scope):
     with SessionLocal.begin() as session:
         if scope is not None and scope != payload.department_code:
-            raise DomainError("process_set_scope_denied", "只能维护本部门工艺集合", status_code=403)
+            raise DomainError("process_set_scope_denied", "只能维护本部门工艺路线", status_code=403)
         if payload.department_code in {"qc", "warehouse"}:
             raise DomainError("process_set_scope_invalid", "请选择生产工序所属部门", path="department_code")
         api.lock_rebuilt_product(session, product_code)
         allowed = _scope_shops(session, scope, payload.department_code, payload.scope_kind, payload.scope_code, lock=True)
         codes = {member.process_code for member in payload.members}
         if len(codes) != len(payload.members):
-            raise DomainError("process_set_duplicate", "集合内工艺不能重复", path="members")
+            raise DomainError("process_set_duplicate", "路线内工艺不能重复", path="members")
         locations = process_locations(session, codes)
         if locations.keys() != codes or any(
             place.department_code != payload.department_code or place.workshop_code not in allowed

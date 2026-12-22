@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { departmentRoutes } from './departments'
 import { setupRouterGuard } from '@/permission/guard'
-import { ADMIN_ACCOUNTS, PLAN_PERMISSIONS, PRODUCT_PERMISSIONS, PROGRESS_VIEW_PERMISSIONS } from '@/permission/constants'
+import { ADMIN_ACCOUNTS, SALES_WORKSPACE_PERMISSIONS, PLAN_PERMISSIONS, PRODUCT_PERMISSIONS, PROGRESS_VIEW_PERMISSIONS } from '@/permission/constants'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -27,7 +27,7 @@ const router = createRouter({
       path: '/production-plans',
       name: 'production-plans',
       component: () => import('@/features/production-plans/views/ProductionPlansView.vue'),
-      meta: { requiresAuth: true, permissions: [PLAN_PERMISSIONS.view] },
+      meta: { requiresAuth: true, permissions: [PLAN_PERMISSIONS.view, PLAN_PERMISSIONS.preparationView] },
     },
     {
       path: '/department-work-orders',
@@ -35,7 +35,7 @@ const router = createRouter({
       component: () => import('@/features/production-plans').then(module => module.ProductionProgressView),
       meta: { requiresAuth: true, permissions: PROGRESS_VIEW_PERMISSIONS },
     },
-    { path: '/sales-dispatch', name: 'sales-dispatch', component: () => import('@/features/production-plans').then(module => module.SalesDispatchView), meta: { requiresAuth: true, permissions: ['sales:view'] } },
+    { path: '/sales-dispatch', name: 'sales-dispatch', component: () => import('@/features/production-plans').then(module => module.SalesDispatchView), meta: { requiresAuth: true, permissions: SALES_WORKSPACE_PERMISSIONS } },
     { path: '/customer-orders', name: 'customer-orders', component: () => import('@/features/customer-orders').then(module => module.CustomerOrdersView), meta: { requiresAuth: true, permissions: ['order:view'] } },
     { path: '/admin', redirect: '/admin/accounts' },
     { path: '/admin/permissions', redirect: '/admin/accounts' },
@@ -67,6 +67,14 @@ const router = createRouter({
     },
   ],
 })
+
+if (import.meta.env.DEV) {
+  router.addRoute({
+    path: '/test',
+    name: 'print-samples',
+    component: () => import('@/views/TestSamplesView.vue'),
+  })
+}
 
 setupRouterGuard(router)
 

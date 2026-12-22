@@ -23,7 +23,7 @@ export type DepartmentReportFilters = {
 export type ReportPage = {
   title: string
   columns: { key: string; label: string; numeric: boolean }[]
-  data: Record<string, string | number | null>[]
+  data: Record<string, string | number | boolean | null>[]
   next_cursor: string | null
   total: number | null
 }
@@ -42,7 +42,7 @@ export async function queryReport(request: ReportRequest, cursor: string | null,
   const path = request.department
     ? `/departments/${encodeURIComponent(request.department)}/reports/query`
     : '/production-plans/reports/query'
-  return (await service.post<ReportPage>(path, { ...request.filters, cursor, limit: 50, include_total: false }, { signal })).data
+  return (await service.post<ReportPage>(path, { ...request.filters, cursor, limit: 50, include_total: false }, { signal, readOnly: true })).data
 }
 
 export async function exportReport(request: ReportRequest, signal: AbortSignal) {
@@ -50,16 +50,16 @@ export async function exportReport(request: ReportRequest, signal: AbortSignal) 
     ? `/departments/${encodeURIComponent(request.department)}/reports.xlsx`
     : '/production-plans/reports/production.xlsx'
   try {
-    const response = await service.post<Blob>(path, request.filters, { responseType: 'blob', signal, timeout: 120000 })
+    const response = await service.post<Blob>(path, request.filters, { responseType: 'blob', signal, readOnly: true, timeout: 120000 })
     if (!response.data.size || !String(response.headers['content-type']).includes('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')) {
-      throw new Error('未收到有效的 XLSX 报表')
+      throw new Error('报表文件无效，请重新导出')
     }
     return response.data
   } catch (cause) {
     if (axios.isAxiosError(cause) && cause.response?.data instanceof Blob) {
       const text = await cause.response.data.text()
       try { cause.response.data = JSON.parse(text) }
-      catch { throw new Error('导出失败，无法识别服务响应') }
+      catch { throw new Error('报表导出失败，请稍后重试') }
     }
     throw cause
   }

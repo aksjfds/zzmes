@@ -32,6 +32,20 @@ from modules.engineering.rebuilt_queries import (
 from modules.errors import DomainError
 
 
+def product_names_by_codes(session, codes: set[str]) -> dict[str, str]:
+    if not codes:
+        return {}
+    return dict(session.execute(select(Product.code, Product.product_name).where(Product.code.in_(codes))).all())
+
+
+def part_names_by_codes(session, keys: set[tuple[str, str]]) -> dict[tuple[str, str], str]:
+    if not keys:
+        return {}
+    part = ProductPart
+    query = select(part.product_code, part.code, part.part_name).where(tuple_(part.product_code, part.code).in_(keys))
+    return {(product, code): name for product, code, name in session.execute(query)}
+
+
 def material_labels_projection():
     material = ProductMaterial
     return select(
@@ -53,6 +67,23 @@ def part_first_operations():
     ).where(origin.part_code.is_not(None)).subquery()
 
 
+def operation_neighbors(session, keys):
+    """Only the immediate operation on each side of the requested route nodes."""
+    if not keys:
+        return {}
+    edge, node = ProductRouteEdge, ProductRouteNode
+    neighbors = defaultdict(lambda: (set(), set()))
+    for direction, (origin, other) in enumerate((
+        (edge.target_node_code, edge.source_node_code), (edge.source_node_code, edge.target_node_code),
+    )):
+        query = select(edge.route_id, origin, node.operation_node_code).join_from(
+            edge, node, and_(node.route_id == edge.route_id, node.code == other),
+        ).where(tuple_(edge.route_id, origin).in_(sorted(keys)), node.operation_node_code.is_not(None))
+        for route, code, operation in session.execute(query):
+            neighbors[route, code][direction].add(operation)
+    return neighbors
+
+
 def route_edge_references():
     return select(ProductRouteEdge.route_id, ProductRouteEdge.source_node_code, ProductRouteEdge.target_node_code).subquery()
 
@@ -62,6 +93,18 @@ def customer_product_mappings(session, customer_code, codes):
             for row in session.scalars(select(ProductMapping).where(
                 ProductMapping.customer_code == customer_code, ProductMapping.customer_product_code.in_(set(codes)),
             ))}
+
+
+def search_published_editions(session, keyword, limit):
+    edition = ProductEdition
+    query = select(edition.product_code, edition.version, edition.edition, Product.product_name).join_from(
+        edition, Product, Product.code == edition.product_code,
+    ).where(edition.state == "published")
+    if term := keyword.strip():
+        factory = edition.product_code + "-" + edition.version + edition.edition
+        query = query.where(or_(factory.icontains(term, autoescape=True), Product.product_name.icontains(term, autoescape=True)))
+    query = query.order_by(edition.product_code, edition.version.desc(), edition.edition.desc()).limit(limit)
+    return [dict(row) for row in session.execute(query).mappings()]
 
 
 def published_editions(product_code, version):
@@ -124,7 +167,7 @@ def read_published_designs(session, keys):
             route_id=route.id, nodes=tuple(graph.nodes), edges=tuple(graph.edges),
             part_quantities=parts[key[:2]], assemblies={code: tuple(sorted(children, key=lambda child: (child.kind, child.item_code)))
                                                       for code, children in boms.get(key[:2], {}).items()},
-            entry_points={node.code: node.operation_node_code for node in graph.nodes if node.operation_node_code in ENTRY_NODES},
+            entry_points={node.code: node.operation_node_code for node in graph.nodes if node.operation_node_code in ENTRY_NODES | {"OP-BUY"}},
             material_kinds=materials[key[:2]],
         )
     return result
@@ -135,11 +178,11 @@ def read_published_design(session, key):
 
 
 def process_set_members_projection():
-    return select(ProcessSetMember.process_set_id, ProcessSetMember.process_code).subquery()
+    return select(ProcessSetMember.process_set_id, ProcessSetMember.process_code, ProcessSetMember.step_no).subquery()
 
 
 def process_set_summary_projection():
-    return select(ProcessSet.id, ProcessSet.set_version, ProcessSetMember.process_code).join(
+    return select(ProcessSet.id, ProcessSet.set_version, ProcessSetMember.process_code, ProcessSetMember.step_no).join(
         ProcessSetMember, ProcessSetMember.process_set_id == ProcessSet.id,
     ).subquery()
 
@@ -162,7 +205,7 @@ def _process_set_rows(session, records):
     members = defaultdict(list)
     for member in session.scalars(select(ProcessSetMember).where(
         ProcessSetMember.process_set_id.in_([row.id for row in records]),
-    ).order_by(ProcessSetMember.process_set_id, ProcessSetMember.process_code)):
+    ).order_by(ProcessSetMember.process_set_id, ProcessSetMember.step_no)):
         members[member.process_set_id].append({
             "process_code": member.process_code, "unit_price": member.unit_price,
         })
@@ -211,7 +254,10 @@ def create_process_set(session, product_code, payload):
         raise DomainError("process_set_version_exists", "该范围已配置此版本，请创建新版本", status_code=409)
     members = [{"process_code": member.process_code, "unit_price": member.unit_price}
              for member in payload.members]
-    session.add_all(ProcessSetMember(process_set_id=set_id, **member) for member in members)
+    session.add_all(
+        ProcessSetMember(process_set_id=set_id, step_no=step, **member)
+        for step, member in enumerate(members, start=1)
+    )
     session.flush()
     return {"id": set_id, "set_version": payload.set_version, "scope_kind": payload.scope_kind,
             "scope_code": payload.scope_code, "members": members}
@@ -224,7 +270,7 @@ def read_material_entries(session, key):
     return {node.code: MaterialEntry(
         node.code, "finished" if node.operation_node_code == "OP-FINISHED" else "warehouse",
         route.id, node.code, None, None,
-    ) for node in graph.nodes if node.operation_node_code in ENTRY_NODES}
+    ) for node in graph.nodes if node.operation_node_code in ENTRY_NODES | {"OP-BUY"}}
 
 
 def lock_process_sets(session, set_ids):
@@ -233,4 +279,4 @@ def lock_process_sets(session, set_ids):
         ProcessSet.id.in_(ids),
     ).order_by(ProcessSet.id).with_for_update(read=True)))
     if found != ids:
-        raise DomainError("process_set_missing", "工艺集合版本已变化，请刷新后重试", status_code=409)
+        raise DomainError("process_set_missing", "工艺路线版本已变化，请刷新后重试", status_code=409)

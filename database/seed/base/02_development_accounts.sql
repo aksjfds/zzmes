@@ -1,6 +1,7 @@
 -- 开发预置账户初始密码为 1；身份和授权按新版字段重新建立。
 WITH account_scopes AS (
     SELECT code AS scope_code, name, 'production'::TEXT AS role, code AS department_code FROM department
+    WHERE code <> 'purchase'
     UNION ALL
     SELECT * FROM (VALUES
         ('engineering', '工程部', 'engineer', NULL::TEXT),
@@ -49,7 +50,6 @@ FROM (VALUES
     ('OP-QC-OQC', 'qc-oqc', 'OQC文员'),
     ('OP-QC-LINE', 'qc-line', '线检文员'),
     ('OP-OUTSOURCE', 'outsource-clerk', '委外部文员'),
-    ('OP-BUY', 'purchase-clerk', '外购部文员'),
     ('OP-WAREHOUSE', 'warehouse-clerk', '仓库部文员')
 ) AS label(node_code, login, title)
 JOIN product_operation_node n ON n.code = label.node_code
@@ -60,3 +60,25 @@ INSERT INTO users (username, display_name, role, department_code, position, pass
 SELECT username, display_name, 'production', department_code, 'clerk', 'scrypt$a0b967ad9337361d0d21400e6c213cb2$784c5468fe2e3de64b8da9c9854dfdf5511baa60848f8c1b42fd50425c34d4d8c1d9b5da7b142ac151de2f8eab9f53bf2478bfb601834b4cdcafb0cbf3842a12',
        clerk_scope, clerk_group_code, clerk_workshop_code
 FROM clerks ORDER BY username;
+
+-- 冲压部预置账户关闭工艺路线和返修派工，保留普通派工、返修接收和复检。
+UPDATE users
+SET permissions = concat_ws(',',
+    'department:work-order:view', 'material:view', 'stock:view', 'ledger:view',
+    'stamp:input', 'stamp:output', 'grinding:assign', 'grinding:assignment-issue',
+    'material-request:view', 'material-request:create',
+    'handoff:view', 'handoff:history', 'handoff:create', 'transfer:confirm', 'handoff:receive',
+    'repair:receive', 'repair:return', 'repair:result', 'stamp:reinspect',
+    'grinding:result', 'grinding:main-inspection', 'material:document',
+    'handoff:send', 'handoff:cancel', 'handoff:move-receive', 'handoff:scrap-in', 'ledger:reverse',
+    'grinding:workers:view', 'grinding:processes:view',
+    CASE WHEN position = 'supervisor' THEN 'grinding:workers:add' END,
+    CASE WHEN position = 'supervisor' THEN 'grinding:processes:add' END,
+    'assignment-report:view',
+    CASE WHEN position = 'supervisor' THEN 'assignment-report:export' END,
+    CASE WHEN position = 'supervisor' THEN 'grinding:workers:manage' END,
+    CASE WHEN position = 'supervisor' THEN 'grinding:processes:manage' END,
+    'document:print', 'department-report:view',
+    CASE WHEN position = 'supervisor' THEN 'department-report:export' END
+)
+WHERE department_code = 'stamp' AND username IN ('stamp-supervisor', 'stamp-clerk');

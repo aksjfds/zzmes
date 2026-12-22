@@ -5,6 +5,8 @@ from collections import defaultdict
 from sqlalchemy import and_, func, literal, or_, select, union_all
 from sqlalchemy.orm import aliased
 
+from modules.planning.rebuilt_execution_facts import inspection_action
+from modules.planning.rebuilt_purchase_facts import active_purchases, purchase_totals
 from modules.planning.rebuilt_document_feed import document_headers, document_lines, move_received_quantity
 from modules.planning.persistence_rebuilt_execution import (
     Assignment,
@@ -45,6 +47,7 @@ def dispatch_facts():
             getattr(root, "worker_code", literal(None)).label("worker_code"), root.quantity, root.created_at,
             (literal(None) if main else ProcessingRecord.no).label("processing_record_no"),
             (literal(None) if main else ProcessingRecord.actual_work_hours).label("actual_work_hours"),
+            (inspection_action("stamp_reinspect") if main else literal(root is Repair)).label("is_recheck"),
             Inspection.no.label("inspection_no"), Inspection.qc_task_id, Inspection.inspection_type, Inspection.qc_node_code,
             Inspection.inspection_workshop_code,
             Inspection.created_at.label("inspection_created_at"),
@@ -111,7 +114,7 @@ def task_metrics(session, task_ids):
         func.sum(facts.c.quantity).filter(facts.c.inspection_no.is_not(None)),
         func.sum(facts.c.inspection_received_quantity),
         func.sum(actual).filter(facts.c.inspection_result_no.is_not(None)),
-        func.sum(actual).filter(and_(facts.c.record_kind == "repair", facts.c.inspection_result_no.is_not(None))),
+        func.sum(actual).filter(and_(facts.c.is_recheck, facts.c.inspection_result_no.is_not(None))),
         *(func.sum(getattr(facts.c, f"{kind}_quantity")) for kind in ("passed", "repair", "scrap", "lost")),
     )
     for task_id, *values in session.execute(select(facts.c.task_id, *columns).where(
@@ -127,6 +130,9 @@ def task_metrics(session, task_ids):
     for quality in (False, True):
         for task_id, quantity in _completed_nodes(session, ids, quality=quality).items():
             result[task_id]["completed_quantity"] = int(quantity)
+    totals = purchase_totals().c
+    for task_id, quantity in session.execute(select(totals.task_id, totals.accepted).where(totals.task_id.in_(ids))):
+        result[task_id]["completed_quantity"] = int(quantity)
     return result
 
 
@@ -182,7 +188,18 @@ def warehouse_receipts(session, task_ids):
         MaterialMoveLine.result_type == "passed",
         or_(InspectionResult.task_id.in_(ids), StockInOperation.task_id.in_(ids)),
     )
-    return [dict(row) for row in session.execute(query.group_by(
+    ordinary = query.group_by(
         InspectionResult.task_id, StockInOperation.task_id, StockProgress.entry_point_code,
         MaterialMoveLine.target_warehouse_code, Stock.item_code, target.item_code,
-    )).mappings()]
+    )
+    receipts = active_purchases()
+    purchases = receipts.c
+    bought = select(
+        OperationTask.id, literal(None), OperationTask.node_code, purchases.warehouse_code,
+        OperationTask.item_code, OperationTask.item_code, func.sum(purchases.quantity_delta),
+    ).select_from(OperationTask).join(
+        receipts, purchases.task_id == OperationTask.id,
+    ).where(purchases.task_id.in_(ids), purchases.quantity_delta > 0).group_by(
+        OperationTask.id, purchases.warehouse_code,
+    )
+    return [dict(row) for row in session.execute(ordinary.union_all(bought)).mappings()]

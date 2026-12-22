@@ -215,7 +215,7 @@ def set_rebuilt_process_set(
     task = next(row for row in tasks if row.id == task_id)
     if task.process_set_id != process_set_id:
         if process_set_locked(session, task_id):
-            raise DomainError("process_set_locked", "已有派工记录，工艺集合已锁定", status_code=409)
+            raise DomainError("process_set_locked", "已有派工记录，工艺路线已锁定", status_code=409)
         validate_choice(context)
         task.process_set_id = process_set_id
         plan.revision += 1

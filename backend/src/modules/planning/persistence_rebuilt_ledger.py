@@ -24,7 +24,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 class OperationLedger(Base):
     __tablename__ = "operation_ledger"
     __table_args__ = (
-        CheckConstraint("receipt_note IS NULL OR (action_kind IN ('inspection_receive', 'qc_direct_transfer_receive', 'material_move_receive') AND length(btrim(receipt_note)) BETWEEN 1 AND 1000)", name="ck_operation_ledger_receipt_note"),
+        CheckConstraint("receipt_note IS NULL OR (action_kind IN ('inspection_receive', 'qc_direct_transfer_receive', 'material_move_receive', 'manual_stock') AND length(btrim(receipt_note)) BETWEEN 1 AND 1000)", name="ck_operation_ledger_receipt_note"),
         CheckConstraint("btrim(no) <> ''", name="ck_operation_ledger_btrim_1"),
         ForeignKeyConstraint(["actor_id"], ["users.id"], name="fk_operation_ledger_actor_id"),
         ForeignKeyConstraint(

@@ -9,7 +9,9 @@ import CreateShipmentDialog from '../components/CreateShipmentDialog.vue'
 import DepartmentLedgerPanel from '../components/DepartmentLedgerPanel.vue'
 
 const auth = useAuthStore()
-const tab = ref(auth.hasPermission('warehouse:sales-confirm') ? 'records' : 'stocks')
+const canViewRecords = auth.hasPermission(['sales:view', 'sales:records'])
+const tab = ref(auth.hasPermission('sales:stock') ? 'stocks'
+  : canViewRecords ? 'records' : auth.hasPermission('order:view') ? 'orders' : 'ledger')
 const selected = ref<CustomerOrder>()
 const revision = ref(0)
 const ordersRevision = ref(0)
@@ -17,7 +19,7 @@ const ordersRevision = ref(0)
 function saved() {
   selected.value = undefined
   revision.value++
-  tab.value = 'records'
+  if (canViewRecords) tab.value = 'records'
 }
 </script>
 <template>
@@ -25,21 +27,20 @@ function saved() {
     <PageHeader :section-name="auth.user?.department_code === 'warehouse' ? '仓库部' : '业务部'"
       :page-title="auth.user?.role === 'business' ? '工作台' : '销售出库'" />
     <ElTabs v-model="tab" class="workspace-tabs">
-      <ElTabPane v-if="auth.hasPermission(['sales:view', 'sales:add', 'stock:view'])" label="成品库存" name="stocks" lazy>
+      <ElTabPane v-if="auth.hasPermission('sales:stock')" label="成品库存" name="stocks" lazy>
         <FinishedStocksCard :refresh-version="revision" />
       </ElTabPane>
       <ElTabPane v-if="auth.hasPermission('order:view')" label="客户订单" name="orders" lazy>
         <CustomerOrdersCard :refresh-version="revision" @changed="ordersRevision++">
-          <template #product-plans="{ lineNo }">第 {{ lineNo }} 行</template>
           <template v-if="auth.hasPermission('sales:add')" #order-actions="{ order }">
             <ElButton link type="primary" :disabled="order.status !== 'published' || !order.items.some((item: CustomerOrder['items'][number]) => item.delivered_quantity < item.quantity)" @click="selected = order">销售出库</ElButton>
           </template>
         </CustomerOrdersCard>
       </ElTabPane>
-      <ElTabPane label="出库记录" name="records" lazy>
+      <ElTabPane v-if="canViewRecords" label="出库记录" name="records" lazy>
         <SalesDispatchRecordsCard :refresh-version="revision + ordersRevision" @changed="saved" />
       </ElTabPane>
-      <ElTabPane v-if="auth.hasPermission(['sales:add', 'ledger:view'])" label="操作流水" name="ledger" lazy>
+      <ElTabPane v-if="auth.hasPermission('sales:ledger')" label="操作流水" name="ledger" lazy>
         <DepartmentLedgerPanel v-if="tab === 'ledger'" @reversed="revision++" />
       </ElTabPane>
     </ElTabs>

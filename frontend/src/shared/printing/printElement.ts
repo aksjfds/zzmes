@@ -1,4 +1,4 @@
-export function printElement(element: HTMLElement, title: string): Promise<void> {
+export function printElement(element: HTMLElement, title: string, layout: 'a4' | 'stylesheet' = 'a4'): Promise<void> {
   return new Promise((resolve, reject) => {
     const frame = document.createElement('iframe')
     frame.setAttribute('aria-hidden', 'true')
@@ -24,7 +24,7 @@ export function printElement(element: HTMLElement, title: string): Promise<void>
     }, { once: true })
     const styles = [...document.head.querySelectorAll('style, link[rel="stylesheet"]')].map(node => node.outerHTML).join('')
     frame.srcdoc = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">${styles}
-      <style>@page { size: A4 portrait; margin: 14mm; }
+      <style>${layout === 'a4' ? '@page { size: A4 portrait; margin: 14mm; }' : ''}
       html, body { margin: 0 !important; padding: 0 !important; height: auto !important; min-height: 0 !important; overflow: visible !important; background: white !important; }
       </style></head><body>${element.outerHTML}</body></html>`
     document.body.appendChild(frame)

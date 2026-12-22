@@ -23,9 +23,15 @@ OperationNodeFilter = Annotated[str | None, Query(min_length=1, max_length=100)]
 
 
 def _records(kind, filters, user):
-    permission = p.GRIND_WORKER_MANAGE if kind == "workers" else p.GRIND_PROCESS_MANAGE
-    p.require_grant(user["permissions"], permission, p.WORKSHOP_CATALOG_VIEW, p.GRIND_ASSIGN,
-                    p.QC_ASSIGN, p.QC_INSPECT, p.QC_REINSPECT, p.GRIND_STATS)
+    permission = p.WORKER_VIEW if kind == "workers" else p.PROCESS_VIEW
+    if filters.enabled_only and filters.operation_node_code:
+        # 派工和派检只需要授权工序下的启用候选，不授予完整档案查询。
+        choices = (p.GRIND_ASSIGN, p.REPAIR_ASSIGN)
+        if kind == "workers":
+            choices += (p.QC_ASSIGN,)
+        p.require_grant(user["permissions"], permission, *choices)
+    else:
+        p.require_grant(user["permissions"], permission)
     return organization.list_staff(kind, filters, scope=production_scope(user))
 
 
@@ -41,7 +47,7 @@ def processes(filters: Annotated[RebuiltProcessQuery, Query()], *, user: Current
 
 @rebuilt_router.post("/workers", response_model=RebuiltWorkerRecord)
 def create_worker(payload: RebuiltWorkerCreate, *, user: CsrfUser, operation_node_code: OperationNodeFilter = None):
-    p.require_grant(user["permissions"], p.GRIND_WORKER_MANAGE)
+    p.require_grant(user["permissions"], p.WORKER_ADD)
     return organization.save_staff("workers", payload.code, payload, create=True,
                                    scope=production_scope(user), operation_node_code=operation_node_code)
 
@@ -56,7 +62,7 @@ def update_worker(code: CatalogCode, payload: RebuiltWorkerInput, *, user: CsrfU
 
 @rebuilt_router.post("/processes", response_model=RebuiltProcessRecord)
 def create_process(payload: RebuiltProcessCreate, *, user: CsrfUser, operation_node_code: OperationNodeFilter = None):
-    p.require_grant(user["permissions"], p.GRIND_PROCESS_MANAGE)
+    p.require_grant(user["permissions"], p.PROCESS_ADD)
     return organization.save_staff("processes", payload.code, payload, create=True,
                                    scope=production_scope(user), operation_node_code=operation_node_code)
 

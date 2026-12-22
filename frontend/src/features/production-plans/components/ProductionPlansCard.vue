@@ -1,11 +1,15 @@
 <script setup lang="ts">
+import PlanActionButton from './PlanActionButton.vue'
+import { formatFactoryCode } from '@/shared/format/factoryCode'
+import QuantityPair from '@/shared/table/QuantityPair.vue'
 import { DetailDialog, useConfirm } from '@/shared/dialog'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { PLAN_PERMISSIONS } from '@/permission/constants'
+import { PLAN_PERMISSIONS, PREPARATION_ACTIONS } from '@/permission/constants'
 import DataTableCard from '@/shared/layout/DataTableCard.vue'
 import ResizableTable from '@/shared/table/ResizableTable.vue'
+import { useCompactViewport } from '@/shared/layout/useCompactViewport'
 import { usePage } from '../api/usePage'
 import PageControls from './PageControls.vue'
 import { formatBusinessDateTime } from '@/shared/format/dateTime'
@@ -24,15 +28,17 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ changed: []; showOrder: [orderNo: string] }>()
 const auth = useAuthStore()
 const router = useRouter()
+const compact = useCompactViewport()
 const boardSchedule = computed(() => props.kind === 'production' && auth.hasPermission('plan:progress'))
 const commands = usePlanCommands()
 const title = computed(() => props.kind === 'stocking' ? '备料计划' : '生产计划')
 const statusLabels = { draft: '草稿', published: '已发布', cancelled: '已取消', completed: '已完成' }
+const statePermissions = props.kind === 'stocking' ? PREPARATION_ACTIONS : PLAN_PERMISSIONS
 const actions: Record<PlanAction, { label: string; status: PlanStatus; grant: string }> = {
-  publish: { label: '发布', status: 'draft', grant: PLAN_PERMISSIONS.confirm },
-  cancel: { label: '取消计划', status: 'draft', grant: PLAN_PERMISSIONS.cancel },
-  withdraw: { label: '撤回发布', status: 'published', grant: PLAN_PERMISSIONS.unconfirm },
-  complete: { label: '完成', status: 'published', grant: PLAN_PERMISSIONS.complete },
+  publish: { label: '发布', status: 'draft', grant: statePermissions.confirm },
+  cancel: { label: '取消计划', status: 'draft', grant: statePermissions.cancel },
+  withdraw: { label: '撤回发布', status: 'published', grant: statePermissions.unconfirm },
+  complete: { label: '完成', status: 'published', grant: statePermissions.complete },
 }
 const editing = ref<ProductionPlan>()
 const design = ref<PlanItem>()
@@ -49,8 +55,8 @@ const page = usePage<ProductionPlan>(async (cursor, pageNumber) => {
 }, [keyword, state, focused, () => props.refreshVersion])
 const { rows, loading } = page
 
-function canScheduleItem(plan: ProductionPlan, item: PlanItem) {
-  return boardSchedule.value && plan.status === 'published' && !item.frozen && auth.hasPermission(PLAN_PERMISSIONS.schedule)
+function showSchedule(plan: ProductionPlan) {
+  return boardSchedule.value && plan.status === 'published' && auth.hasPermission(PLAN_PERMISSIONS.schedule)
 }
 
 function canToggleFreeze(plan: ProductionPlan, item: PlanItem) {
@@ -59,23 +65,15 @@ function canToggleFreeze(plan: ProductionPlan, item: PlanItem) {
 }
 
 function hasItemActions(plan: ProductionPlan) {
-  return plan.items.some(item => canScheduleItem(plan, item) || canToggleFreeze(plan, item))
+  return showSchedule(plan) || plan.items.some(item => canToggleFreeze(plan, item))
 }
 
-function productCodes(plan: ProductionPlan) {
-  return [...new Set(plan.items.map(item => item.product_code))].join('、')
-}
-
-function total(plan: ProductionPlan, field: 'quantity' | 'completed_quantity') {
-  return plan.items.reduce((sum, item) => sum + BigInt(item[field]), 0n).toLocaleString('zh-CN')
-}
-
-async function confirmPlanAction(plan: ProductionPlan, label: string, perform: () => Promise<unknown>) {
+async function confirmPlanAction(plan: ProductionPlan, label: string, perform: () => Promise<unknown>, hint = '') {
   if (busy.value || loading.value) return
   busy.value = true
   try {
     const accepted = await confirmAction({
-      title: title.value, message: `确定对计划 ${plan.no} 执行“${label}”？`,
+      title: title.value, message: `确定对计划 ${plan.no} 执行“${label}”？`, description: hint,
       type: label === actions.cancel.label ? 'danger' : 'warning',
       confirmText: label, submit: perform, successMessage: `计划 ${plan.no} ${label}成功`,
     })
@@ -90,8 +88,9 @@ function change(plan: ProductionPlan, action: PlanAction) {
 }
 
 function freeze(plan: ProductionPlan, item: PlanItem) {
-  const label = `${item.frozen ? '解冻' : '冻结'} ${item.product_code} · ${item.version}/${item.edition}`
-  void confirmPlanAction(plan, label, () => commands.freeze(plan, item.id, !item.frozen))
+  const label = `${item.frozen ? '解冻' : '冻结'} ${formatFactoryCode(item)}`
+  const hint = item.frozen ? '' : '暂停排产、配置工艺、投料、出料、新派工、主流程首次送检、领料开单、移料和外购入库。已有派工和交接单、质检、返修及复检可继续办理。'
+  void confirmPlanAction(plan, label, () => commands.freeze(plan, item.id, !item.frozen), hint)
 }
 
 </script>
@@ -113,44 +112,50 @@ function freeze(plan: ProductionPlan, item: PlanItem) {
       :expand-row-keys="focused ? [focused.planNo] : undefined">
       <ElTableColumn type="expand">
         <template #default="{ row: plan }">
-          <p v-if="kind === 'production' && plan.note" class="plan-note">备注　{{ plan.note }}</p>
-          <ElTable :data="plan.items" row-key="id" :current-row-key="focused?.planItemId" highlight-current-row>
-            <ElTableColumn v-if="kind === 'production'" label="厂编 / 版本 / 版号" min-width="200">
+          <ElTable class="plan-lines" :data="plan.items" row-key="id"
+            :current-row-key="focused?.planItemId" highlight-current-row>
+            <ElTableColumn label="厂编" min-width="160">
               <template #default="{ row }">
                 <ElButton link type="primary" title="查看产品设计" @click="design = row">
-                  {{ row.product_code }} · {{ row.version }} / {{ row.edition }}
+                  {{ formatFactoryCode(row) }}
                 </ElButton>
-                <ElTag v-if="row.frozen" type="warning" size="small">冻结中</ElTag>
+                <ElTag v-if="row.frozen" type="warning" size="small">已冻结</ElTag>
               </template>
             </ElTableColumn>
-            <template v-else>
-              <ElTableColumn prop="product_code" label="厂编" min-width="120" />
-              <ElTableColumn prop="version" label="版本" />
-              <ElTableColumn prop="edition" label="版号" />
-              <ElTableColumn label="备料对象" min-width="190">
-                <template #default="{ row }">{{ row.item_kind === 'finished' ? '成品' : row.part_code }}</template>
-              </ElTableColumn>
-            </template>
-            <ElTableColumn prop="quantity" label="计划数" />
-            <ElTableColumn prop="completed_quantity" label="合格实收" />
-            <ElTableColumn v-if="kind === 'stocking' || hasItemActions(plan)" label="操作" min-width="155">
+            <ElTableColumn prop="product_name" label="品名" min-width="160" show-overflow-tooltip />
+            <ElTableColumn v-if="kind === 'stocking'" label="物料" min-width="190" show-overflow-tooltip>
               <template #default="{ row }">
-                <ElButton v-if="kind === 'stocking'" link type="primary" @click="design = row">设计</ElButton>
-                <ElButton v-if="canScheduleItem(plan, row)"
-                  link type="primary" @click="router.push({ name: 'department-work-orders', query: {
+                <span v-if="row.item_kind === 'finished'">{{ row.product_code }} · 成品</span>
+                <span v-else>{{ row.part_code }} · {{ row.part_name }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn label="已入库 / 计划数" min-width="165" align="right">
+              <template #default="{ row }"><QuantityPair :actual="row.completed_quantity" :total="row.quantity" /></template>
+            </ElTableColumn>
+            <ElTableColumn label="排产日期" min-width="220">
+              <template #default="{ row }">
+                <span v-if="!row.first_due_date" class="erp-muted">未排产</span>
+                <span v-else-if="row.first_due_date === row.last_due_date">{{ row.first_due_date }}</span>
+                <span v-else>{{ row.first_due_date }} 至 {{ row.last_due_date }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn v-if="hasItemActions(plan)" label="操作" min-width="155">
+              <template #default="{ row }">
+                <PlanActionButton v-if="showSchedule(plan)" :frozen="row.frozen"
+                  link @click="router.push({ name: 'department-work-orders', query: {
                     view: 'progress', kind, plan_no: plan.no, planItemId: String(row.id), schedule: String(Date.now()),
-                  } })">排产</ElButton>
+                  } })">排产</PlanActionButton>
                 <ElButton v-if="canToggleFreeze(plan, row)"
                   link type="warning" :disabled="busy || loading" @click="freeze(plan, row)">{{ row.frozen ? '解冻' : '冻结' }}</ElButton>
               </template>
             </ElTableColumn>
           </ElTable>
+          <p v-if="kind === 'production' && plan.note" class="plan-note">备注　{{ plan.note }}</p>
         </template>
       </ElTableColumn>
       <ElTableColumn prop="no" label="计划号" min-width="160">
         <template #default="{ row }">
-          <ElButton v-if="kind === 'production'" link type="primary" title="查看计划单据" @click="documentNo = row.no">{{ row.no }}</ElButton>
-          <span v-else>{{ row.no }}</span>
+          <ElButton link type="primary" title="查看计划单据" @click="documentNo = row.no">{{ row.no }}</ElButton>
         </template>
       </ElTableColumn>
       <ElTableColumn v-if="kind === 'production'" label="客户单号" min-width="140">
@@ -159,28 +164,27 @@ function freeze(plan: ProductionPlan, item: PlanItem) {
           <span v-else>{{ row.order_no }}</span>
         </template>
       </ElTableColumn>
-      <template v-if="kind === 'production'">
-        <ElTableColumn label="厂编" min-width="140">
-          <template #default="{ row }">{{ productCodes(row) }}</template>
-        </ElTableColumn>
-        <ElTableColumn label="合格入库 / 计划数" min-width="150">
-          <template #default="{ row }">
-            <span class="plan-counts">{{ total(row, 'completed_quantity') }} / {{ total(row, 'quantity') }}</span>
-          </template>
-        </ElTableColumn>
-      </template>
-      <ElTableColumn label="状态" width="100"><template #default="{ row }">{{ statusLabels[(row as ProductionPlan).status] }}</template></ElTableColumn>
-      <ElTableColumn v-if="kind === 'stocking'" label="创建时间" width="170"><template #default="{ row }">{{ formatBusinessDateTime(row.created_at) }}</template></ElTableColumn>
-      <ElTableColumn v-if="kind === 'stocking'" prop="note" label="备注" min-width="140" />
-      <ElTableColumn label="操作" min-width="220">
+      <ElTableColumn prop="created_at" label="创建日期" width="120">
+        <template #default="{ row }">{{ formatBusinessDateTime(row.created_at).slice(0, 10) }}</template>
+      </ElTableColumn>
+      <ElTableColumn v-if="kind === 'production'" prop="delivery_date" label="交货日期" width="120" />
+      <ElTableColumn label="状态" width="100">
         <template #default="{ row }">
-          <ElButton v-if="kind === 'stocking'" link type="primary" @click="documentNo = row.no">单据</ElButton>
+          <ElTag size="small" :type="row.status === 'completed' ? 'success' : row.status === 'published' ? 'primary' : row.status === 'draft' ? 'warning' : 'info'">
+            {{ statusLabels[(row as ProductionPlan).status] }}
+          </ElTag>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn v-if="kind === 'stocking'" prop="note" label="备注" min-width="140" />
+      <ElTableColumn label="操作" width="210" :fixed="compact ? false : 'right'" :show-overflow-tooltip="false">
+        <template #default="{ row }">
           <ElButton v-if="row.status === 'draft' && (kind === 'production'
             ? row.order_status === 'published' && auth.hasPermission(PLAN_PERMISSIONS.edit) && auth.hasPermission('order:view')
             : auth.hasPermission(PLAN_PERMISSIONS.preparationEdit))"
             link type="primary" :disabled="busy || loading" @click="editing = row">编辑</ElButton>
-          <ElButton v-if="!boardSchedule && row.status === 'published' && auth.hasPermission(PLAN_PERMISSIONS.schedule)" link type="primary"
-            @click="router.push({ name: 'department-work-orders', query: { view: 'schedule', kind, plan_no: row.no } })">排产</ElButton>
+          <PlanActionButton v-if="!boardSchedule && auth.hasPermission('plan:tasks') && row.status === 'published' && auth.hasPermission(PLAN_PERMISSIONS.schedule)"
+            link :frozen="row.items.every((item: PlanItem) => item.frozen)"
+            @click="router.push({ name: 'department-work-orders', query: { view: 'schedule', kind, plan_no: row.no } })">排产</PlanActionButton>
           <template v-for="(action, key) in actions" :key="key">
             <ElButton v-if="row.status === action.status && auth.hasPermission(action.grant)
               && (key !== 'publish' || kind === 'stocking' || row.order_status === 'published')"
@@ -192,15 +196,14 @@ function freeze(plan: ProductionPlan, item: PlanItem) {
     <PageControls :page="page" />
   </DataTableCard>
   <PlanEditor v-if="editing" :plan="editing" @close="editing = undefined" @saved="editing = undefined; emit('changed')" />
-  <DetailDialog :model-value="!!documentNo" :title="title + '单据'" @closed="documentNo = ''" size="lg">
-    <ProductionDocumentPrintDialog v-if="documentNo" :kind="kind === 'production' ? 'production_plan' : 'stocking_plan'" :number="documentNo" />
-  </DetailDialog>
+  <ProductionDocumentPrintDialog v-if="documentNo" :title="title + '单据'" @closed="documentNo = ''"
+    :kind="kind === 'production' ? 'production_plan' : 'stocking_plan'" :number="documentNo" />
   <DetailDialog :model-value="!!design" title="计划产品设计" @closed="design = undefined" size="xl">
     <PlanProductDesign v-if="design" :item="design" />
   </DetailDialog>
 </template>
 
 <style scoped>
+.plan-lines { margin: 12px auto; width: calc(100% - 32px); }
 .plan-note { margin: 0; padding: 10px 16px; color: var(--erp-text-secondary); text-align: left; overflow-wrap: anywhere; }
-.plan-counts { font-variant-numeric: tabular-nums; }
 </style>

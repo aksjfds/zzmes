@@ -1,6 +1,7 @@
 """One worker, one process, immediate delivery; repairs are separate execution facts."""
 
 from collections import defaultdict
+from dataclasses import replace
 
 from domain import permissions as p
 from domain.execution_rules import (
@@ -36,10 +37,10 @@ from modules.planning.rebuilt_execution_facts import (
     found,
     live_sources,
     operation_key,
-    selected_sources,
     stock_rows,
 )
 from modules.planning.rebuilt_execution_materials import move_sources
+from modules.planning.rebuilt_material_facts import fifo_groups
 from modules.planning.rebuilt_operation_access import (
     require_assignment_access,
     require_task_access,
@@ -55,9 +56,9 @@ def outcome(kind, number, task_id, quantity):
     return {"record_kind": kind, "record_no": number, "task_id": task_id, "quantity": quantity}
 
 
-def _require_staff(session, actor, task, process_code, worker_code):
+def _require_staff(session, actor, task, process_code, worker_code, permission):
     worker = worker_reference(session, worker_code, lock=True)
-    require_task_access(session, actor, task, p.GRIND_ASSIGN, workshop_code=worker["workshop_code"])
+    require_task_access(session, actor, task, permission, workshop_code=worker["workshop_code"])
     require_assignment_staff(session, task.department_code, worker, process_code)
 
 
@@ -91,12 +92,18 @@ def _require_initial_capacity(session, task, initial):
 
 def create_assignment(session, journal, actor, config, payload):
     task = found(session, OperationTask, config.task.id)
+    if task.operation_node_code == "OP-BUY":
+        raise DomainError("purchase_assignment_denied", "外购入库由仓库部登记，无需派工")
     if task.department_code == "qc":
         raise DomainError("assignment_qc_task_denied", "请在送检单中派检")
-    _require_staff(session, actor, task, payload.process_code, payload.worker_code)
+    _require_staff(session, actor, task, payload.process_code, payload.worker_code, p.GRIND_ASSIGN)
     config.require_dispatch_process(session, payload.process_code)
     _require_capacity(session, task, payload.process_code, payload.quantity)
-    sources = selected_sources(session, payload.sources)
+    inputs = {item.stock_in_operation_id: item.quantity for item in payload.materials}
+    if len(inputs) != len(payload.materials):
+        raise DomainError("duplicate_material", "同一物料请合并填写")
+    groups = fifo_groups(session, {key: (key, value) for key, value in inputs.items()}, "operation")
+    sources = tuple(source for group in groups.values() for source in group)
     stocks = stock_rows(session, [source.balance.stock_id for source in sources])
     components = config.assembly_inputs(stocks[sources[0].balance.stock_id].item_code)
     expected = expected_inputs(payload.quantity, task.item_code, components)
@@ -167,7 +174,7 @@ def create_repair(session, journal, actor, binding, config, payload):
     result = found(session, InspectionResult, binding.result_no)
     assignment, _, task = execution_rows(session, binding)
     if assignment:
-        require_assignment_access(session, actor, task, assignment, p.GRIND_ASSIGN)
+        require_assignment_access(session, actor, task, assignment, p.REPAIR_ASSIGN)
         if payload.process_code and payload.process_code != assignment.process_code:
             raise DomainError("repair_process_mismatch", "过程返修必须使用原工艺")
         process_code = assignment.process_code
@@ -175,18 +182,25 @@ def create_repair(session, journal, actor, binding, config, payload):
         process_code = payload.process_code
     else:
         raise DomainError("repair_process_required", "主流程返修请选择实际返修工艺")
-    _require_staff(session, actor, task, process_code, payload.worker_code)
-    sources = selected_sources(session, payload.sources)
-    available = {source.source_ledger_line_id: source.quantity for source in repair_receipt_sources(session, result)}
-    quantity = sum(source.quantity for source in sources)
-    if (assignment and quantity != sum(available.values())) or quantity > result.repair_quantity:
+    _require_staff(session, actor, task, process_code, payload.worker_code, p.REPAIR_ASSIGN)
+    available = repair_receipt_sources(session, result)
+    quantity = payload.quantity
+    if (assignment and quantity != sum(row.quantity for row in available)) or quantity > result.repair_quantity:
         raise DomainError("repair_sources_incomplete", "过程返修须整单办理，主流程返修不能超量")
-    for source in sources:
-        balance = source.balance
-        if (source.quantity > available.get(source.source_ledger_line_id, 0)
-                or balance.department_code != task.department_code or balance.work_status != "pending_repair"
+    sources = []
+    remaining = quantity
+    for row in available:
+        balance = row.balance
+        if (balance.department_code != task.department_code or balance.work_status != "pending_repair"
                 or balance.processing_worker_code is not None or balance.inspection_worker_code is not None):
-            raise DomainError("repair_source_not_ready", "返修料尚未接收、来源不符或已被使用")
+            raise DomainError("repair_source_not_ready", "返修料尚未接收或已被使用")
+        take = min(remaining, row.quantity)
+        sources.append(replace(row, quantity=take))
+        remaining -= take
+        if not remaining:
+            break
+    if remaining:
+        raise DomainError("repair_quantity_exceeded", "可返修数量不足", status_code=409)
     extra_stocks = stock_rows(session, [item.stock_id for item in payload.extra_items])
     for item in payload.extra_items:
         stock = extra_stocks.get(item.stock_id)

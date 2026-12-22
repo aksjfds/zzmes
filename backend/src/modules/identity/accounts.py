@@ -11,7 +11,6 @@ from modules.identity.authentication import hash_password, serialize_user
 from modules.identity.permissions import (
     account_department,
     assignable_permissions,
-    basic_permission_groups,
     defaults,
     department_permissions,
 )
@@ -24,6 +23,9 @@ from modules.identity.repository import (
     workshop_codes_projection,
 )
 from modules.organization.read_api import workshop_choices
+
+# 外购入库由仓库部办理，外购部仅保留在生产组织中。
+ACCOUNT_DEPARTMENTS = {code: name for code, name in DEPARTMENT_NAMES.items() if code != 'purchase'}
 
 
 def managed_account(user, workshops, targets):
@@ -38,13 +40,14 @@ def account_directory():
         workshops = workshop_choices(session)
         targets = list(operation_nodes(session).values())
         departments = []
-        for code, name in DEPARTMENT_NAMES.items():
+        for code, name in ACCOUNT_DEPARTMENTS.items():
             catalogue = department_permissions(code)
+            clerk_permissions = assignable_permissions(code, 'clerk')
             departments.append({
                 'code': code,
                 'name': name,
-                'permissions': list(catalogue.values()),
-                'basic_permission_groups': basic_permission_groups(code, catalogue),
+                'permissions': [dict(item, supervisor_only=key not in clerk_permissions)
+                                for key, item in catalogue.items()],
                 'supervisor': defaults(code, 'supervisor'),
                 'clerk': defaults(code, 'clerk'),
                 'workshops': [shop for shop in workshops if shop['department_code'] == code],
@@ -57,7 +60,7 @@ def account_directory():
 
 
 def department_login_options():
-    accounts_by_department: dict[str, list[dict[str, str]]] = {code: [] for code in DEPARTMENT_NAMES}
+    accounts_by_department: dict[str, list[dict[str, str]]] = {code: [] for code in ACCOUNT_DEPARTMENTS}
     with SessionLocal() as session:
         accounts = session.execute(
             select(User.username, User.display_name, User.role, User.department_code)
@@ -73,7 +76,8 @@ def department_login_options():
             department = account_department(account)
             if department is not None and department in accounts_by_department:
                 accounts_by_department[department].append({'username': account.username, 'name': account.display_name})
-    return [{'code': code, 'name': name, 'accounts': accounts_by_department[code]} for code, name in DEPARTMENT_NAMES.items()]
+    return [{'code': code, 'name': name, 'accounts': accounts_by_department[code]}
+            for code, name in ACCOUNT_DEPARTMENTS.items()]
 
 
 def save_account(session, user):
@@ -103,7 +107,7 @@ def assign_clerk_scope(session, user, node_code):
 
 
 def create_account(payload):
-    if payload.department not in DEPARTMENT_NAMES or payload.position not in {'supervisor', 'clerk'}:
+    if payload.department not in ACCOUNT_DEPARTMENTS or payload.position not in {'supervisor', 'clerk'}:
         raise DomainError('account_department', '请选择有效的部门和岗位')
     role = MANAGEMENT_ROLES.get(payload.department, 'production')
     with SessionLocal.begin() as session:

@@ -9,7 +9,7 @@ BACKEND_MAIN = BACKEND_SRC / "main.py"
 if str(BACKEND_SRC) not in sys.path:
     sys.path.insert(0, str(BACKEND_SRC))
 
-spec = spec_from_file_location("zzerp_backend_main", BACKEND_MAIN)
+spec = spec_from_file_location("zzmes_backend_main", BACKEND_MAIN)
 if spec is None or spec.loader is None:
     raise RuntimeError("Unable to load backend application")
 

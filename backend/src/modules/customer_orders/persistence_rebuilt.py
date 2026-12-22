@@ -46,6 +46,7 @@ class CustomerOrder(Base):
 
     no: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
     customer_code: Mapped[str] = mapped_column(Text, nullable=False)
+    upstream_no: Mapped[str | None] = mapped_column(Text, nullable=True)
     order_date: Mapped[date] = mapped_column(Date, nullable=False)
     delivery_date: Mapped[date] = mapped_column(Date, nullable=False)
     note: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))

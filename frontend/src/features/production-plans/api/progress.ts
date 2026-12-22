@@ -23,7 +23,7 @@ export type ProgressItem = {
   tasks: ProgressTask[]
   warehouse_receipts: {
     source_task_id: number
-    qc_task_id: number
+    qc_task_id: number | null
     entry_point_code: string
     warehouse_code: string
     source_item_code: string
@@ -38,7 +38,13 @@ export type ProgressPlan = Pick<ProductionPlan, 'no' | 'kind' | 'note' | 'revisi
   items: ProgressItem[]
 }
 
-export type ProgressOrder = {
+type ProgressQuantities = {
+  plan_nos: string[]
+  planned_quantity: number
+  completed_quantity: number
+}
+
+export type ProgressOrder = ProgressQuantities & {
   order_no: string
   customer_code: string
   customer_name: string
@@ -47,8 +53,12 @@ export type ProgressOrder = {
   status: OrderStatus
   closed_at: string | null
   plan_count: number
-  planned_quantity: number
-  completed_quantity: number
+  lines: (ProgressQuantities & {
+    order_line_no: number
+    customer_product_code: string
+    quantity: number
+    delivered_quantity: number
+  })[]
 }
 
 export type BoardItem = Pick<ProgressItem, 'id' | 'product_code' | 'version' | 'edition' | 'quantity' | 'completed_quantity' | 'frozen'> & {

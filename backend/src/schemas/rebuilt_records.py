@@ -17,6 +17,7 @@ class OperationFeedFilters(PlanContract):
     keyword: TextFilter | None = None
     actor_name: TextFilter | None = None
     move_type: MaterialDocumentKind | None = None
+    handoff_only: bool = False
     page_number: int | None = Field(None, ge=1, le=100_000_000)
     department_code: TextFilter | None = None
     task_id: int | None = Field(default=None, gt=0, le=9_223_372_036_854_775_807)
@@ -43,12 +44,16 @@ class OperationFeedFilters(PlanContract):
 class OperationMaterial(PlanContract):
     plan_no: str | None
     product_code: str
+    version: str
+    edition: str
+    product_name: str | None
     item_code: str
     item_name: str | None
     quantity: int | None
 
 
 class OperationListRow(OperationSummary):
+    routes: list[str]
     materials: list[OperationMaterial]
     quantity: int | None
     move_type: str | None

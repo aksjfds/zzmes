@@ -16,7 +16,7 @@ def list_arrangement(
 ):
     scope = production_scope(user)
     if scope is None:
-        p.require_grant(user["permissions"], p.PLAN_VIEW, p.PLAN_PROGRESS)
+        p.require_grant(user["permissions"], p.TASK_VIEW)
     else:
         p.require_grant(user["permissions"], p.DEPARTMENT_WORK_ORDER_VIEW)
     return department_workspace.list_arrangement(department_code, filters, scope=scope)

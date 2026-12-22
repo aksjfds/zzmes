@@ -116,7 +116,7 @@ async function login() {
   } catch (error) {
     const detail = getApiErrorDetail(error)
     if (detail?.code === 'http_401') manualLogin.value = true
-    loginError.value = showActionError(error, '用户名或密码不正确')
+    loginError.value = showActionError(error, '登录未完成，请刷新后重试')
     password.value = ''
   }
 }
@@ -125,7 +125,8 @@ async function login() {
 <template>
   <main class="login-page">
     <div class="login-masthead">
-      <span class="brand-mark">ZZ</span><strong>ZZ ERP</strong><span class="masthead-caption">制造业务工作台</span>
+      <img class="brand-mark" src="/favicon.svg" alt="" width="40" height="40">
+      <strong>ZZMES</strong><span class="masthead-caption">制造业务工作台</span>
       <RouterLink class="blueprint-entry card-motion" :to="{ name: 'go-live-blueprint' }">
         <AppIcon name="plans" />上线蓝图计划
       </RouterLink>
@@ -176,7 +177,7 @@ async function login() {
         </ElForm>
       </div>
     </section>
-    <footer class="login-footer">ZZ ERP <span>工程 · 计划 · 生产</span></footer>
+    <footer class="login-footer">ZZMES <span>工程 · 计划 · 生产</span></footer>
   </main>
 </template>
 
@@ -185,7 +186,7 @@ async function login() {
 .login-masthead { display: flex; align-items: center; gap: 12px; font-size: 18px; }
 .masthead-caption { border-left: 1px solid var(--erp-border-strong); padding-left: 16px; margin-left: 4px; color: var(--erp-text-muted); font-size: 12px; }
 .blueprint-entry { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-left: auto; padding: 8px 14px; border: 1px solid var(--erp-border); border-radius: var(--erp-radius); background: var(--erp-surface); color: var(--erp-primary); font-size: 14px; font-weight: 600; white-space: nowrap; }
-.brand-mark { display: grid; place-items: center; width: 40px; height: 40px; background: var(--erp-primary); color: var(--erp-on-primary); border-radius: 12px; font-size: 16px; font-weight: 700; }
+.brand-mark { flex: none; }
 .login-panel { display: grid; grid-template-columns: minmax(280px, .85fr) minmax(0, 1.5fr); max-width: 1120px; margin: 64px auto 48px; border: 1px solid var(--erp-border); border-radius: 12px; background: var(--erp-surface); box-shadow: var(--erp-shadow-sm); overflow: hidden; }
 .login-introduction { padding: 48px 32px; background: var(--erp-primary-soft); }
 .intro-label { color: var(--erp-primary); font-size: 12px; font-weight: 500; letter-spacing: .08em; }

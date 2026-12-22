@@ -1,6 +1,6 @@
 """Rollback-only integration checks for the Z8739 development fixture.
 
-docker exec -w /zzerp -e APP_ENV=development -e PYTHONPATH=backend/src app python -B scripts/test_operation_reversal.py
+docker exec -w /zzmes -e APP_ENV=development -e PYTHONPATH=backend/src app python -B scripts/test_operation_reversal.py
 """
 
 import os
@@ -36,7 +36,7 @@ from modules.planning.rebuilt_execution_facts import HeldSource
 from modules.planning.rebuilt_receipts import receipt_batch
 from schemas.rebuilt_operations import OperationDetail
 from modules.planning.rebuilt_reversal import preview_reversal, reverse_operation
-from modules.planning.rebuilt_stamp_input import stamp_input_totals
+from modules.planning.rebuilt_stamp_input import stamp_input_totals, stamp_output_totals
 from schema_registry import registered_schema
 from schemas.rebuilt_materials import (
     ReceiptInput, CreateMaterialRequestInput, MaterialDocumentEnvelope, MaterialDocumentListEnvelope, InboundHandoffInput, OutboundHandoffInput,
@@ -45,7 +45,8 @@ from schemas.rebuilt_progress import CurrentMaterialEnvelope
 from modules.planning.rebuilt_progress import list_current_materials
 from schemas.rebuilt_shipments import ShipmentAction, ShipmentCreate
 from schemas.rebuilt_workshop import (
-    DirectResultInput, CreateAssignmentInput, CreateRepairInput, InspectionSendInput, MainInspectionInput, QualityAssignmentInput, QualityResultInput, StampInput,
+    DirectResultInput, CreateAssignmentInput, CreateRepairInput, InspectionSendInput, MainInspectionInput, QualityAssignmentInput, QualityResultInput,
+    StampInput, StampOutput,
 )
 
 
@@ -181,6 +182,14 @@ def expect_rejected(session, command, *codes):
 
 def check_send(session, sender, receiver, number):
     row = check_ticket(session, sender, number, "unsent")
+    other = next(code for code in ("assembly", "machining", "polishing")
+                 if code not in {row.from_department_code, row.to_department_code})
+    scanner = actor(session, other, p.HANDOFF_VIEW)
+
+    def scan_elsewhere():
+        return materials.read_material_document(session, scanner, number, scan=True)
+
+    expect_rejected(session, scan_elsewhere, "document_missing")
     assert bool(materials.send_task_ids(session, sender, number)) == (
         row.document_type in {"requisition", "operation_transfer"}
     )
@@ -211,6 +220,9 @@ def check_send(session, sender, receiver, number):
     expect_rejected(session, lambda: send(sender), "document_already_sent")
     assert document_quantity(session, sender, number) == document_quantity(session, receiver, number) == total
     assert check_ticket(session, receiver, number, "pending").sent_at is not None
+    expect_rejected(session, lambda: materials.read_material_document(session, scanner, number), "document_missing")
+    expect_rejected(session, scan_elsewhere, "scan_destination")
+    assert materials.read_material_document(session, receiver, number, scan=True)["data"]["no"] == number
 
 
 def check_requisition(session, warehouse, policy, intake, target):
@@ -226,12 +238,7 @@ def check_requisition(session, warehouse, policy, intake, target):
     })
     assert preview_reversal(session, receiver, opened["ledger"])["quantity"] == 1
     request_no = opened["data"]["record_no"]
-    line_id = session.execute(text("SELECT id FROM material_request_item WHERE request_no=:no"),
-                              {"no": request_no}).scalar_one()
-    payload = OutboundHandoffInput(request_no=request_no, items=[{
-        "request_item_id": line_id,
-        "sources": [{"source_ledger_line_id": credit.source_ledger_line_id, "quantity": 1}],
-    }])
+    payload = OutboundHandoffInput(request_no=request_no)
     for _ in range(2):
         ticket = operate(session, warehouse, "material_move_requisition_create", lambda journal: {
             **materials.create_outbound_handoff(session, journal, warehouse, payload, policy.request),
@@ -367,10 +374,7 @@ def check_qc(session, stamp, qc, binding, config, receipt):
     assert any(item["no"] == transfer["record_no"] and item["quantity"] == 1 for item in transfers["data"])
     process, = config.members
     worker = piece_worker(session, process)
-    repair_input = CreateRepairInput(process_code=process, worker_code=worker, sources=[{
-        "stock_in_operation_id": credit.stock_in_operation_id,
-        "source_ledger_line_id": credit.source_ledger_line_id, "quantity": credit.remaining_quantity,
-    }])
+    repair_input = CreateRepairInput(process_code=process, worker_code=worker, quantity=credit.remaining_quantity)
     repair = operate(session, stamp, "repair_create", lambda journal: {
         **execution.create_repair(session, journal, stamp, inspected, config, repair_input), "ledger": journal.no,
     })
@@ -583,12 +587,42 @@ def check_existing_chain(session, stamp, qc, task_id):
     print("PASS inspection, result, completion, assignment and original stamp input")
 
 
+def check_stamp_output(session, stamp, task_id):
+    config = execution_configuration(session, task_id)
+    target = execution.stamp_targets(session, stamp, config)[0]
+    limit = session.scalar(text("SELECT task_quantity FROM operation_task WHERE id=:id"), {"id": task_id})
+
+    def feed(quantity):
+        return operate(session, stamp, "stamp_input", lambda journal: execution.create_stamp_input(
+            session, journal, stamp, StampInput(task_id=task_id, quantity=quantity),
+        ))
+
+    def output(quantity):
+        payload = StampOutput(task_id=task_id, quantity=quantity, qc_task_id=target.qc_task_id)
+        return operate(session, stamp, "stamp_output", lambda journal: {
+            **execution.create_stamp_output(session, journal, stamp, config, payload), "ledger": journal.no,
+        })
+
+    with session.begin_nested() as trial:
+        feed(1)
+        ticket = output(limit - 1)
+        check_ticket(session, stamp, ticket["record_no"], "unsent")
+        expect_rejected(session, lambda: feed(1), "stamp_input_exceeded")
+        expect_rejected(session, lambda: output(1), "stamp_input_exceeded")
+        cancel(session, stamp, ticket["record_no"])
+        undo(session, stamp, output(limit - 1)["ledger"])
+        feed(limit - 1)
+        trial.rollback()
+
+
 def check_production(session, task_id):
-    stamp = actor(session, "stamp", p.HANDOFF_VIEW, p.STAMP_INPUT, p.GRIND_ASSIGN, p.GRIND_ISSUE, p.MATERIAL_VIEW, p.REPAIR_RECEIVE)
+    stamp = actor(session, "stamp", p.HANDOFF_VIEW, p.STAMP_INPUT, p.STAMP_OUTPUT, p.GRIND_ASSIGN, p.GRIND_ISSUE, p.MATERIAL_VIEW, p.REPAIR_RECEIVE)
     qc = actor(session, "qc", p.HANDOFF_VIEW, p.QC_RECEIVE, p.QC_HISTORY, p.QC_ASSIGN,
                p.QC_INSPECT, p.QC_REINSPECT, p.QC_REPAIR_ORIGINAL, p.QC_GOOD, p.QC_SCRAP, p.HANDOFF_CONFIRM)
     if stamp_input_totals(session, {task_id})[task_id]:
         check_existing_chain(session, stamp, qc, task_id)
+    elif not stamp_output_totals(session, {task_id}):
+        check_stamp_output(session, stamp, task_id)
 
     def stamp_input(qty):
         return operate(session, stamp, "stamp_input", lambda journal: execution.create_stamp_input(
@@ -610,9 +644,9 @@ def check_production(session, task_id):
     config = execution_configuration(session, task_id)
     process, = config.members
     worker = piece_worker(session, process)
-    payload = CreateAssignmentInput(task_id=task_id, process_code=process, worker_code=worker, quantity=3, sources=[{
+    payload = CreateAssignmentInput(task_id=task_id, process_code=process, worker_code=worker, quantity=3, materials=[{
         "stock_in_operation_id": original.stock_in_operation_id,
-        "source_ledger_line_id": original.source_ledger_line_id, "quantity": 3,
+        "quantity": 3,
     }])
     job = operate(session, stamp, "assignment_create", lambda journal: {
         **execution.create_assignment(session, journal, stamp, config, payload), "ledger": journal.no,
@@ -676,18 +710,22 @@ def check_shipment(session, task_id):
     kinds = {key: read_published_design(session, key).material_kinds}
     mappings = customer_product_mappings(session, order.customer_code, {item.customer_product_code})
 
-    def opening(journal):
+    first_qty = max(1, qty // 2)
+
+    def opening(journal, quantity):
         identity = accounting.StockIdentity(*key, task.product_code)
         stock_id = accounting.ensure_stock_identities(session, [identity])[identity]
         spec = accounting.ProgressSpec(stock_id, task.route_id)
         progress_id = accounting.reuse_stock_progress(session, [spec])[spec]
         target = accounting.WarehouseKey(stock_id, "WH-04", progress_id, "passed")
         journal.record("test_opening", journal.no)
-        journal.post(accounting.PostingBatch(materials=(accounting.MaterialLine(target, qty),)))
+        journal.post(accounting.PostingBatch(materials=(accounting.MaterialLine(target, quantity),)))
         return {"ledger": journal.no}
 
-    stock = operate(session, warehouse, "test_opening", opening)
+    stock = operate(session, warehouse, "test_opening", lambda journal: opening(journal, first_qty))
+    extra = operate(session, warehouse, "test_opening", lambda journal: opening(journal, qty))
     credit = source(session, stock["ledger"])
+    assert credit.stock_in_warehouse_id == source(session, extra["ledger"]).stock_in_warehouse_id
     payload = ShipmentCreate(order_no=order.order_no, lines=[{
         "order_item_id": item_id, "stock_in_warehouse_id": credit.stock_in_warehouse_id, "quantity": qty,
     }])
@@ -697,10 +735,7 @@ def check_shipment(session, task_id):
     })
     assert preview_reversal(session, business, shipment["ledger"])["quantity"] == qty
     number = shipment["data"]["record_no"]
-    line = session.execute(text("SELECT id FROM sales_shipment_line WHERE shipment_no=:no"), {"no": number}).scalar_one()
-    action = ShipmentAction(action="confirm", lines=[{"shipment_line_id": line, "sources": [{
-        "source_ledger_line_id": credit.source_ledger_line_id, "quantity": qty,
-    }]}])
+    action = ShipmentAction(action="confirm")
     locks = lock_delivery_items(session, [item_id])
     confirmed = operate(session, warehouse, "sales_shipment_confirm", lambda journal: {
         **sales.confirm_sales_shipment(session, journal, warehouse, number, action, items, mappings, kinds, locks),
@@ -718,10 +753,13 @@ def check_shipment(session, task_id):
     assert posted.confirmed_by == posted.dispatched_by == warehouse.actor_id
     assert posted.confirmed_at == posted.dispatched_at
     assert confirmed["data"]["state"] == "confirmed"
+    assert source(session, stock["ledger"]).remaining_quantity == 0
+    assert source(session, extra["ledger"]).remaining_quantity == first_qty
     blocked(session, business, shipment["ledger"])
     undo(session, warehouse, confirmed["ledger"])
     assert all(value is None for value in milestones())
-    assert source(session, stock["ledger"]).remaining_quantity == qty
+    assert source(session, stock["ledger"]).remaining_quantity == first_qty
+    assert source(session, extra["ledger"]).remaining_quantity == qty
     assert session.scalar(text("SELECT status FROM customer_order WHERE no='order01'")) == "published"
     assert lock_order_items(session, order.order_no, [item_id])[item_id].delivered_quantity == item.delivered_quantity
     undo(session, business, shipment["ledger"])
@@ -734,7 +772,7 @@ if __name__ == "__main__":
     registered_schema()
     with SessionLocal() as session:
         try:
-            if session.get_bind().url.host != "db" or session.scalar(text("SELECT current_database()")) != "zzerp":
+            if session.get_bind().url.host != "db" or session.scalar(text("SELECT current_database()")) != "zzmes":
                 raise SystemExit("Requires the local Docker development database")
             task_id = session.execute(text("""
                 SELECT id FROM operation_task WHERE department_code='stamp' AND product_code='Z8739'

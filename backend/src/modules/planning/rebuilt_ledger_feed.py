@@ -7,6 +7,8 @@ from domain.time import BUSINESS_TIMEZONE
 from sqlalchemy import and_, func, literal, or_, select, union_all
 
 from modules.errors import DomainError
+from modules.planning.rebuilt_manual_stock import manual_stock_lines
+from modules.planning.rebuilt_purchase_facts import purchase_lines
 from modules.planning.rebuilt_read_paging import read_list_page, read_page
 from modules.planning.persistence_rebuilt_execution import (
     Assignment,
@@ -22,6 +24,7 @@ from modules.planning.persistence_rebuilt_inventory import (
     MaterialMoveLine,
     MaterialRequest,
     SalesShipmentLine,
+    Stock,
     StockInOperation,
 )
 from modules.planning.persistence_rebuilt_ledger import (
@@ -32,6 +35,7 @@ from modules.planning.persistence_rebuilt_plans import (
     StockingPlanItem,
 )
 from modules.planning.rebuilt_ledger_materials import attach_materials, keyword_match
+from modules.planning.rebuilt_ledger_routes import attach_routes
 from modules.planning.rebuilt_plan_queries import task_plan_statement
 from modules.planning.rebuilt_record_scope import record_visibility
 from modules.planning.rebuilt_stamp_input import stamp_input_lines
@@ -41,7 +45,7 @@ HEADER_FIELDS = ("no", "action_kind", "record_kind", "record_no", "department_co
 
 def ledger_query(session, actor):
     fields = [getattr(OperationLedger, field) for field in HEADER_FIELDS]
-    if actor.actor_role == "business" and "sales:add" in actor.permissions and p.LEDGER_VIEW not in actor.permissions:
+    if actor.actor_role == "business" and p.SALES_LEDGER in actor.permissions:
         query = select(*fields).where(
             OperationLedger.record_kind == "sales_shipment", OperationLedger.department_code.is_(None),
         )
@@ -60,7 +64,9 @@ def record_tasks():
         return select(literal(kind).label("record_kind"), number.label("record_no"), task_id.label("task_id"))
     line = MaterialMoveLine
     inputs = stamp_input_lines()
+    purchases = purchase_lines().c
     queries = [
+        link("purchase_receipt", purchases.ledger_no, purchases.task_id),
         link("stamp_input", inputs.c.ledger_no, inputs.c.task_id),
         link("assignment", Assignment.no, Assignment.task_id),
         link("repair", Repair.no, Repair.task_id),
@@ -110,6 +116,10 @@ def _subject_match(filters):
             alternatives.append(and_(OperationLedger.record_kind == f"{kind}_plan",
                                      filters.plan_type in (None, kind), items.exists()))
         if filters.product_code is not None and filters.plan_no is None and filters.plan_type is None:
+            manual = manual_stock_lines().c
+            alternatives.append(and_(OperationLedger.record_kind == "manual_stock", select(manual.ledger_no).join(
+                Stock, Stock.id == manual.stock_id,
+            ).where(manual.ledger_no == OperationLedger.record_no, Stock.product_code == filters.product_code).exists()))
             alternatives.append(and_(OperationLedger.record_kind == "sales_shipment", select(SalesShipmentLine.id).where(
                 SalesShipmentLine.shipment_no == OperationLedger.record_no,
                 SalesShipmentLine.product_code == filters.product_code,
@@ -147,6 +157,10 @@ def _standalone_operation():
 
 def list_department_operations(session, actor, filters, *, operator_ids=None):
     query = ledger_query(session, actor).where(_standalone_operation())
+    if filters.handoff_only:
+        query = query.where(OperationLedger.action_kind.in_((
+            "document_send", "inspection_receive", "material_move_receive", "qc_direct_transfer_receive",
+        )))
     if operator_ids is not None:
         query = query.where(OperationLedger.actor_id.in_(operator_ids))
     if filters.move_type == "inspection":
@@ -192,6 +206,7 @@ def list_department_operations(session, actor, filters, *, operator_ids=None):
                     else "物料已被使用，请先撤回后续操作"
                 )
         attach_materials(session, rows)
+        attach_routes(session, rows)
     return {"data": rows, "total": total, "next_cursor": cursor}
 
 

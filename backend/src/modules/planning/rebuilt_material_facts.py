@@ -1,13 +1,15 @@
 """Current balances and immutable document bindings for material movements."""
 
+from collections import defaultdict, deque
 from dataclasses import dataclass
 
 from domain.material_moves import require_totals
-from domain.material_posting import SourceRef
+from domain.material_posting import SourceRef, require_quantity
 from sqlalchemy import select, true, union_all
 from sqlalchemy.orm import aliased
 
 from modules.errors import DomainError
+from modules.planning.persistence_rebuilt_execution import InspectionResult
 from modules.planning.persistence_rebuilt_inventory import (
     MaterialMove,
     MaterialMoveLine,
@@ -108,7 +110,15 @@ def handoff_source_results():
         current.inspection_result_no.is_(None), current.source_stock_in_operation_id.is_not(None),
         receipt.move_type == "passed_transfer",
     )
-    return union_all(direct, returned).subquery()
+    processed = select(current.id.label("move_line_id"), InspectionResult.no.label("result_no")).select_from(
+        current,
+    ).join(StockReservation, StockReservation.move_line_id == current.id).join(
+        OperationLedgerLine, OperationLedgerLine.id == StockReservation.source_ledger_line_id,
+    ).join(InspectionResult, InspectionResult.created_ledger_no == OperationLedgerLine.ledger_no).where(
+        current.inspection_result_no.is_(None), current.source_stock_in_operation_id.is_not(None),
+        InspectionResult.inspection_no.is_(None),
+    )
+    return union_all(direct, returned, processed).subquery()
 
 
 def discover_material(session, *, request_no=None, move_no=None):
@@ -134,28 +144,50 @@ def stock_edition_keys(session, ids):
                      for _, stock in warehouse_stocks(session, ids).values())
 
 
-def warehouse_source_groups(session, groups):
-    """Read all explicit shares once; groups may consume different parts of one credit."""
-    ids = {item.source_ledger_line_id for _, selections in groups.values() for item in selections}
-    rows = {source.source_ledger_line_id: (source, balance) for source, balance in session.execute(
-        select(StockSourceBalance, StockInWarehouse).join(
-            StockInWarehouse, StockInWarehouse.id == StockSourceBalance.stock_in_warehouse_id,
-        ).where(StockSourceBalance.source_ledger_line_id.in_(ids))
-    )}
-    if rows.keys() != ids:
-        raise DomainError("warehouse_source_missing", "选定来源不是有效在仓来源")
+def fifo_groups(session, groups, location="warehouse", *, allowed_ids=None):
+    """Allocate (balance id, quantity) requests in document order from shared FIFO queues."""
+    model = BALANCE_MODELS[location]
+    source = StockSourceBalance
+    balance_id = getattr(source, f"stock_in_{location}_id")
+    needs = defaultdict(int)
+    for identity, quantity in groups.values():
+        require_quantity(quantity)
+        needs[identity] += quantity
+    query = select(source, model).join_from(source, model, model.id == balance_id).where(
+        balance_id.in_(tuple(needs)), source.remaining_quantity > source.reserved_quantity,
+    ).order_by(source.source_ledger_line_id)
+    if allowed_ids is not None:
+        query = query.where(source.source_ledger_line_id.in_(allowed_ids))
+    queues = defaultdict(deque)
+    remaining = {}
+    with session.execute(query.execution_options(yield_per=256)) as rows:
+        for credit, balance in rows:
+            if balance.id not in needs:
+                continue
+            number = credit.source_ledger_line_id
+            queues[balance.id].append((number, balance))
+            remaining[number] = credit.remaining_quantity - credit.reserved_quantity
+            needs[balance.id] -= remaining[number]
+            if needs[balance.id] <= 0:
+                del needs[balance.id]
+                if not needs:
+                    break
+
     result = {}
-    for key, (balance_id, selections) in groups.items():
-        selected_ids = [item.source_ledger_line_id for item in selections]
-        if not selected_ids or len(set(selected_ids)) != len(selected_ids):
-            raise DomainError("warehouse_source_duplicate", "请选择不重复的实际来源份额")
-        selected = []
-        for item in selections:
-            source, balance = rows[item.source_ledger_line_id]
-            if balance.id != balance_id or item.quantity > source.remaining_quantity - source.reserved_quantity:
-                raise DomainError("warehouse_source_unavailable", "来源与所选库存不符或可用数量不足", status_code=409)
-            selected.append(MaterialSource(item.source_ledger_line_id, item.quantity, "warehouse", balance))
-        result[key] = tuple(selected)
+    for key, (identity, quantity) in groups.items():
+        shares = []
+        queue = queues[identity]
+        while quantity and queue:
+            number, balance = queue[0]
+            take = min(quantity, remaining[number])
+            shares.append(MaterialSource(number, take, location, balance))
+            quantity -= take
+            remaining[number] -= take
+            if not remaining[number]:
+                queue.popleft()
+        if quantity:
+            raise DomainError("material_quantity_insufficient", "可用数量不足，请刷新后重试", status_code=409)
+        result[key] = tuple(shares)
     return result
 
 

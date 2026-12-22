@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { FormDialog } from '@/shared/dialog'
+import { quantityIssue } from '@/shared/feedback/quantityMessage'
+import { DialogSection, DialogDetailList, DialogFieldGrid, DialogQuantity, ComplexFormDialog } from '@/shared/dialog'
 import { showActionError, warnInput } from '@/shared/feedback/actionMessage'
 import { onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -18,8 +19,10 @@ const selected = ref<ProductChoice>()
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
+const invalidKey = ref<number>()
+const detailList = ref<{ lineLabel: (key: number) => string }>()
 const searchError = ref('')
-const form = reactive({ customer_code: '', no: '', order_date: '', delivery_date: '', note: '' })
+const form = reactive({ customer_code: '', no: '', upstream_no: '', order_date: '', delivery_date: '', note: '' })
 const lines = ref<(OrderInput['items'][number] & { key: number })[]>([])
 let revision = 0
 let key = 0
@@ -41,6 +44,8 @@ async function searchProducts(keyword = '') {
 }
 
 function addLine(product?: ProductChoice) {
+  invalidKey.value = undefined
+  error.value = ''
   if (product && lines.value.length === 1 && !lines.value[0]?.customer_product_code && !lines.value[0]?.note && lines.value[0]?.quantity === 1) lines.value = []
   lines.value.push({ key: ++key, customer_product_code: product?.customer_product_code ?? '', quantity: 1, note: '' })
   selected.value = undefined
@@ -68,17 +73,29 @@ async function loadCustomers() {
 
 async function save() {
   if (saving.value) return
-  if (!form.customer_code || !form.no.trim() || !form.order_date || !form.delivery_date || form.delivery_date < form.order_date) {
-    error.value = warnInput('请核对客户、客户单号、下单日和交货日')
+  invalidKey.value = undefined
+  const issue = !form.customer_code ? '请选择客户'
+    : !form.no.trim() ? '请填写客户单号'
+    : !form.order_date ? '请选择下单日期'
+    : !form.delivery_date ? '请选择交货日期'
+    : form.delivery_date < form.order_date ? '交货日期不能早于下单日期'
+    : !lines.value.length ? '请添加订单明细'
+    : lines.value.length > 1000 ? '每张订单最多填写 1000 条明细' : ''
+  if (issue) {
+    error.value = warnInput(issue)
     return
+  }
+  for (const line of lines.value) {
+    const problem = !line.customer_product_code.trim() ? '请填写客编' : quantityIssue('订单数', line.quantity)
+    if (problem) {
+      invalidKey.value = line.key
+      error.value = warnInput((detailList.value?.lineLabel(line.key) ?? '') + problem)
+      return
+    }
   }
   const items = lines.value.map(({ customer_product_code, quantity, note }) => ({
     customer_product_code: customer_product_code.trim(), quantity, note: note.trim(),
   }))
-  if (!items.length || items.length > 1000 || items.some(item => !item.customer_product_code || !Number.isSafeInteger(item.quantity) || item.quantity < 1)) {
-    error.value = warnInput('请填写客编和有效数量，最多 1000 条')
-    return
-  }
   saving.value = true
   error.value = ''
   try {
@@ -97,12 +114,11 @@ watch(visible, open => {
   revision++
   productRequest?.abort()
   if (!open) return
-  Object.assign(form, { customer_code: '', no: '', order_date: '', delivery_date: '', note: '' })
   const draft = props.draft
-  if (draft) {
-    const { customer_code, no, order_date, delivery_date, note } = draft
-    Object.assign(form, { customer_code, no, order_date, delivery_date, note })
-  }
+  Object.assign(form, {
+    customer_code: draft?.customer_code ?? '', no: draft?.no ?? '', upstream_no: draft?.upstream_no ?? '',
+    order_date: draft?.order_date ?? '', delivery_date: draft?.delivery_date ?? '', note: draft?.note ?? '',
+  })
   lines.value = draft?.items.map(({ customer_product_code, quantity, note }) =>
     ({ key: ++key, customer_product_code, quantity, note })) ?? []
   if (!lines.value.length) addLine()
@@ -114,47 +130,50 @@ onBeforeUnmount(() => { revision++; productRequest?.abort() })
 </script>
 
 <template>
-  <FormDialog v-model="visible" :title="draft ? '编辑草稿' : '新建订单'" size="lg" :busy="saving">
-    <ElForm :disabled="saving" label-position="top" @submit.prevent="save">
-      <div class="order-grid">
-        <ElFormItem label="客户" required>
-          <ElSelect v-model="form.customer_code" filterable placeholder="选择客户" @change="changeCustomer">
-            <ElOption v-for="customer in customers" :key="customer.code" :label="customer.name" :value="customer.code" />
+  <ComplexFormDialog v-model="visible" :title="draft ? '编辑草稿' : '新建订单'" size="complex" :busy="saving">
+    <ElForm @change="invalidKey = undefined; error = ''" :disabled="saving" label-position="top" @submit.prevent="save">
+      <DialogSection title="订单资料">
+        <DialogFieldGrid>
+          <ElFormItem label="客户" required>
+            <ElSelect v-model="form.customer_code" filterable placeholder="选择客户" @change="changeCustomer">
+              <ElOption v-for="customer in customers" :key="customer.code" :label="customer.name" :value="customer.code" />
+            </ElSelect>
+          </ElFormItem>
+          <ElFormItem label="客户单号" required><ElInput v-model="form.no" :disabled="!!draft" maxlength="200" /></ElFormItem>
+          <ElFormItem label="下单日期" required><ElDatePicker v-model="form.order_date" type="date" value-format="YYYY-MM-DD" /></ElFormItem>
+          <ElFormItem label="交货日期" required><ElDatePicker v-model="form.delivery_date" type="date" value-format="YYYY-MM-DD" /></ElFormItem>
+          <ElFormItem label="上游单号"><ElInput v-model.trim="form.upstream_no" maxlength="200" placeholder="选填" /></ElFormItem>
+          <ElFormItem label="备注"><ElInput v-model="form.note" type="textarea" :rows="2" maxlength="1000" /></ElFormItem>
+        </DialogFieldGrid>
+      </DialogSection>
+      <DialogSection title="订单明细">
+        <template #actions>
+          <ElButton link type="primary" :disabled="lines.length >= 1000" @click="addLine()">自定义明细</ElButton>
+        </template>
+        <div class="line-tools">
+          <ElSelect v-model="selected" filterable remote :remote-method="searchProducts" :loading="loading"
+            :disabled="!form.customer_code || lines.length >= 1000" placeholder="选择客编或手动填写" value-key="customer_product_code"
+            @change="addLine">
+            <ElOption v-for="product in choices" :key="product.customer_product_code" :value="product"
+              :label="`${product.customer_product_code} · ${product.product_name}`" />
           </ElSelect>
-        </ElFormItem>
-        <ElFormItem label="客户单号" required><ElInput v-model="form.no" :disabled="!!draft" maxlength="200" /></ElFormItem>
-        <ElFormItem label="下单日期" required><ElDatePicker v-model="form.order_date" type="date" value-format="YYYY-MM-DD" /></ElFormItem>
-        <ElFormItem label="交货日期" required><ElDatePicker v-model="form.delivery_date" type="date" value-format="YYYY-MM-DD" /></ElFormItem>
-      </div>
-      <div class="line-tools">
-        <ElSelect v-model="selected" filterable remote :remote-method="searchProducts" :loading="loading"
-          :disabled="!form.customer_code || lines.length >= 1000" placeholder="选择客编或手动填写" value-key="customer_product_code"
-          @change="addLine">
-          <ElOption v-for="product in choices" :key="product.customer_product_code" :value="product"
-            :label="`${product.customer_product_code} · ${product.product_name}`" />
-        </ElSelect>
-        <ElButton :disabled="lines.length >= 1000" @click="addLine()">自定义明细</ElButton>
-      </div>
-      <ElAlert v-if="searchError" :title="searchError" type="error" :closable="false" />
-      <section v-for="line in lines" :key="line.key" class="order-line">
-        <div class="order-grid">
-          <ElFormItem label="客编" required><ElInput v-model="line.customer_product_code" maxlength="200" /></ElFormItem>
-          <ElFormItem label="订单数" required><ElInputNumber v-model="line.quantity" :min="1" :max="Number.MAX_SAFE_INTEGER" :precision="0" /></ElFormItem>
-          <ElFormItem label="明细备注"><ElInput v-model="line.note" maxlength="1000" /></ElFormItem>
         </div>
-        <ElButton link type="danger" @click="lines = lines.filter(item => item.key !== line.key)">移除明细</ElButton>
-      </section>
-      <ElFormItem label="备注"><ElInput v-model="form.note" type="textarea" :rows="2" maxlength="1000" /></ElFormItem>
+        <ElAlert v-if="searchError" :title="searchError" type="error" :closable="false" />
+        <DialogDetailList ref="detailList" :lines="lines" :invalid-key="invalidKey" removable @remove="lines.splice($event, 1); invalidKey = undefined; error = ''" v-slot="{ line }">
+          <DialogFieldGrid :columns="3">
+            <ElFormItem label="客编" required><ElInput v-model="line.customer_product_code" maxlength="200" /></ElFormItem>
+            <ElFormItem label="订单数" required><DialogQuantity label="订单数" v-model="line.quantity" :max="Number.MAX_SAFE_INTEGER" /></ElFormItem>
+            <ElFormItem label="明细备注"><ElInput v-model="line.note" maxlength="1000" /></ElFormItem>
+          </DialogFieldGrid>
+        </DialogDetailList>
+      </DialogSection>
       <ElAlert v-if="error" :title="error" type="error" :closable="false" />
     </ElForm>
     <template #footer><ElButton type="primary" :loading="saving" @click="save">保存草稿</ElButton></template>
-  </FormDialog>
+  </ComplexFormDialog>
 </template>
 
 <style scoped>
-.order-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 16px; }
-.order-grid :deep(.el-select), .order-grid :deep(.el-date-editor) { width: 100%; }
 .line-tools { display: flex; gap: 12px; margin-bottom: 12px; }
 .line-tools .el-select { flex: 1; min-width: 0; }
-.order-line { padding: 14px; margin-bottom: 12px; border: 1px solid var(--erp-border); border-radius: 8px; }
 </style>

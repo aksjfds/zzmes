@@ -1,6 +1,6 @@
-# zzerp MES
+# ZZMES
 
-zzerp MES 管理客户订单、工程版号、生产与备料计划、车间作业、质检、交接库存和销售出库。后端使用 FastAPI 和 SQLAlchemy，数据保存在 PostgreSQL，前端使用 Vue 和 Element Plus。
+ZZMES 管理客户订单、工程版号、生产与备料计划、车间作业、质检、交接库存和销售出库。后端使用 FastAPI 和 SQLAlchemy，数据保存在 PostgreSQL，前端使用 Vue 和 Element Plus。
 
 - [业务流程与模块职责](PROJECT_OVERVIEW.md)
 - [新版数据库模型](docs/新版数据库模型.md)
@@ -12,6 +12,8 @@ zzerp MES 管理客户订单、工程版号、生产与备料计划、车间作�
 - [协作规范](AGENTS.md)
 
 ## 运行组合
+
+Docker Compose 使用 PostgreSQL 18.4。新环境默认使用 `zzmes_postgres_data` 卷。已有环境在根目录本地 `.env` 设置 `ZZMES_PG_VOLUME` 为原卷名、`ZZMES_PG_EXTERNAL=true`，启动前核对卷名和 PostgreSQL 主版本，避免连接空库。
 
 后端主入口使用新版数据模型。运行库必须使用 `database/` 基线。旧网页调用仍需适配新版路径和字段，登录、系统管理员和组织目录的入口保持原路径。
 

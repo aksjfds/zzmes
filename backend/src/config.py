@@ -94,12 +94,12 @@ class Settings:
             origin.strip()
             for origin in os.getenv(
                 "ALLOWED_ORIGINS",
-                "http://localhost:5173,https://zzerp.netlify.app",
+                "http://localhost:5173,https://zzmes.netlify.app",
             ).split(",")
             if origin.strip()
         ]
         self.allowed_origin_regex = os.getenv("ALLOWED_ORIGIN_REGEX") or None
-        self.session_cookie_name = os.getenv("SESSION_COOKIE_NAME", "zzerp_session")
+        self.session_cookie_name = os.getenv("SESSION_COOKIE_NAME", "zzmes_session")
         self.session_expire_hours = int(os.getenv("SESSION_EXPIRE_HOURS", "12"))
         self.session_idle_timeout_minutes = int(os.getenv("SESSION_IDLE_TIMEOUT_MINUTES", "60"))
         self.cookie_secure = os.getenv("COOKIE_SECURE", "true").lower() in {

@@ -6,9 +6,16 @@ import { usePage } from '../api/usePage'
 import { useCommand } from '@/api/command'
 import type { ProcessSetOption, SetScope } from '@/features/workshop-catalog'
 
+export function stampRemaining(task: Task) {
+  if (task.stamp_input_quantity == null) return 0
+  return Math.max(0, task.task_quantity - task.stamp_input_quantity - task.stamp_output_quantity)
+}
+
 export type Task = {
+  upstream: string[]; downstream: string[]
   supports_process_set: boolean
   process_set: { set_version: string; process_names: string[] } | null
+  stamp_output_quantity: number
   stamp_input_quantity: number | null
   id: number; plan_type: 'production' | 'stocking'; plan_id: number; plan_no: string; order_no: string | null
   product_code: string; product_name: string; version: string; edition: string
@@ -24,17 +31,19 @@ export type Task = {
   material_flows: { item_code: string; received_quantity: number; issued_quantity: number; accepted_output_quantity: number }[]
 }
 export type DispatchMaterial = {
+  version: string; edition: string
   row_key: string
   process_names: Record<string, string>
   completed_processes: string[]
   remaining_processes: string[]
   main_targets: InspectionDestination[]
+  stamp_returns: { result_no: string; quantity: number }[]
   main_repair_results: string[]
   worker_name: string | null
   id: number; task_id: number; operation_node_code: string
-  plan_no: string; product_code: string; item_code: string; item_name: string
+  plan_no: string; product_code: string; product_name: string; item_code: string; item_name: string
   status: Task['status']; frozen: boolean; work_status: string; quality_status: string
-  quantity: number; available_quantity: number; selectable: boolean
+  quantity: number; available_quantity: number; selectable: boolean; dispatch_ready: boolean
 }
 export type ProcessSetOptions = {
   data: ProcessSetOption[]
@@ -60,7 +69,7 @@ export type Submission = { no: string; quantity: number } & (
   | { kind: 'quality_assignment' }
 )
 export type Source = {
-  stock_in_operation_id: number; source_ledger_line_id: number; item_code: string; progress_id: number
+  stock_in_operation_id: number; item_code: string; progress_id: number
   available_quantity: number; quantity: number
 }
 export type Sources = { data: Source[]; next_cursor: number | null; converts_components: boolean }
@@ -72,10 +81,12 @@ export type Result = ResultCounts & {
   outputs: { result_type: string; ledger_line_id: number; stock_in_operation_id: number; quantity: number }[]
 }
 export type Inspection = {
+  frozen: boolean
+  product_code: string; product_name: string; version: string; edition: string; submitted_quantity: number
   item_name: string; item_code: string
   inspector_name: string | null; scrap_quantity: number | null; lost_quantity: number | null
   passed_transferred: boolean; repair_transferred: boolean; scrap_transferred: boolean
-  no: string; assignment_no: string | null; repair_no: string | null; inspection_workshop_code: string
+  no: string; assignment_no: string | null; repair_no: string | null; is_reinspection: boolean; inspection_workshop_code: string
   qc_node_code: string; inspection_type: 'main' | 'process'; quantity: number; received_at: string | null
   quality_assignment_no: string | null; inspection_result_no: string | null
   passed_quantity: number | null; repair_quantity: number | null
@@ -86,7 +97,7 @@ export async function read<T>(url: string, params: object, signal?: AbortSignal)
   return (await service.get<T>(url, { params, signal })).data
 }
 export function errorText(error: unknown) {
-  return getApiErrorDetail(error)?.message || '操作失败，请核对输入或刷新'
+  return getApiErrorDetail(error)?.message || '数据加载失败，请刷新重试'
 }
 
 export function useDocuments<T>(url: () => string, params: () => object, filter: WatchSource) {
@@ -103,10 +114,10 @@ export function useWorkshopAction() {
     error.value = ''
     try {
       const { data } = await submit<Mutation>('post', url, body, params)
-      ElMessage.success(`${success} · ${data.record_no} · ${data.quantity} 件`)
+      ElMessage.success(`${data.quantity} 件 · ${success}`)
       return data
     } catch (cause) {
-      error.value = showActionError(cause, '操作失败，请核对输入或刷新')
+      error.value = showActionError(cause, '提交失败，请刷新核对结果')
     } finally {
       saving.value = false
     }

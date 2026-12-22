@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { showActionError } from '@/shared/feedback/actionMessage'
+import PlanActionButton from './PlanActionButton.vue'
+import { formatFactoryCode } from '@/shared/format/factoryCode'
+import { errorMessage, showActionError } from '@/shared/feedback/actionMessage'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { PLAN_PERMISSIONS } from '@/permission/constants'
-import { getApiErrorDetail } from '@/api/request'
 import AppIcon from '@/shared/icons/AppIcon.vue'
 import { useCommand } from '@/api/command'
 import { queryProductionProgress, type BoardItem, type BoardPlan, type ProgressTask } from '../api/progress'
@@ -22,7 +23,8 @@ let active = true
 const routeLoading = ref(false), routeError = ref('')
 let loadedProduct: BoardItem | undefined
 let request: { product: BoardItem; controller: AbortController; done: Promise<boolean> } | undefined
-const canSchedule = computed(() => !auth.user?.department_code && auth.hasPermission(PLAN_PERMISSIONS.schedule) && props.plan.status === 'published' && !props.product.frozen)
+const showSchedule = computed(() => !auth.user?.department_code && auth.hasPermission(PLAN_PERMISSIONS.schedule) && props.plan.status === 'published')
+const canSchedule = computed(() => showSchedule.value && !props.product.frozen)
 onBeforeUnmount(() => { active = false; request?.controller.abort() })
 
 function loadRoutes() {
@@ -43,7 +45,7 @@ function loadRoutes() {
       return true
     })
     .catch(cause => {
-      if (active && !controller.signal.aborted) routeError.value = getApiErrorDetail(cause)?.message || (cause instanceof Error ? cause.message : '生产路线加载失败')
+      if (active && !controller.signal.aborted) routeError.value = errorMessage(cause, '生产路线加载失败')
       return false
     })
     .finally(() => {
@@ -106,11 +108,11 @@ const status = computed(() => props.plan.status === 'completed' ? '已完成' : 
   <article class="product-tree progress-tree-surface card-motion" :class="{ 'is-expanded': expanded }">
     <header class="product-heading">
       <ElProgress class="progress-tree-fill" :percentage="percentage" :stroke-width="80" :show-text="false" color="var(--erp-success-soft)" aria-hidden="true" />
-      <h3><button type="button" class="product-toggle" :aria-expanded="expanded" :aria-controls="regionId" :aria-label="`${product.product_code} ${product.product_name}，成品入库${product.completed_quantity}件，目标${product.quantity}件，进度${percentage}%`" @click="$emit('toggle')"><AppIcon name="arrow" class="toggle-icon" /><span class="product-identity"><strong>{{ product.product_code }} · {{ product.product_name }} · {{ product.version }} / {{ product.edition }}</strong><span>订单数 {{ product.order_quantity }}<span class="meta-divider">/</span>计划数 {{ product.quantity }}<span class="meta-divider">·</span>{{ product.materials.length }} 项物料<span class="meta-divider">·</span><span class="completed-quantity">成品入库 {{ product.completed_quantity }} / {{ product.quantity }}</span></span></span></button></h3>
-      <ElButton v-if="canSchedule" type="primary" :plain="!editing" :loading="saving || routeLoading" @click="editing ? saveSchedule() : startScheduling()">{{ editing ? '保存' : '排产' }}</ElButton>
-      <ElTag class="plan-status" type="info" effect="plain">{{ status }}</ElTag>
+      <h3><button type="button" class="product-toggle" :aria-expanded="expanded" :aria-controls="regionId" :aria-label="`${formatFactoryCode(product)} ${product.product_name}，成品入库${product.completed_quantity}件，目标${product.quantity}件，进度${percentage}%`" @click="$emit('toggle')"><AppIcon name="arrow" class="toggle-icon" /><span class="product-identity"><strong>{{ formatFactoryCode(product) }} · {{ product.product_name }}</strong><span>订单数 {{ product.order_quantity }}<span class="meta-divider">/</span>计划数 {{ product.quantity }}<span class="meta-divider">·</span>{{ product.materials.length }} 项物料<span class="meta-divider">·</span><span class="completed-quantity">成品入库 {{ product.completed_quantity }} / {{ product.quantity }}</span></span></span></button></h3>
+      <PlanActionButton v-if="showSchedule" :frozen="product.frozen" :plain="!editing" :loading="saving || routeLoading" @click="editing ? saveSchedule() : startScheduling()">{{ editing ? '保存' : '排产' }}</PlanActionButton>
+      <ElTag class="plan-status" :type="product.frozen ? 'warning' : 'info'" effect="plain">{{ status }}</ElTag>
     </header>
-    <div v-if="expanded" :id="regionId" v-loading="routeLoading" class="product-routes" role="region" :aria-label="`${product.product_code} ${product.product_name}生产路线`">
+    <div v-if="expanded" :id="regionId" v-loading="routeLoading" class="product-routes" role="region" :aria-label="`${formatFactoryCode(product)} ${product.product_name}生产路线`">
       <ElAlert v-if="routeError" :title="routeError" type="error" :closable="false" />
       <ElButton v-if="routeError" link @click="loadRoutes">刷新</ElButton>
       <MaterialRouteProgress v-for="material in details" :key="material.code" :material="material" :editing="editing && canSchedule" :saving="saving" :dates="draftDates" @date-changed="changeDate" />

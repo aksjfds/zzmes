@@ -1,6 +1,6 @@
-# zzerp frontend
+# ZZMES frontend
 
-Vue 3 frontend for zzerp v6. Feature code is grouped by business capability under
+Vue 3 frontend for ZZMES v6. Feature code is grouped by business capability under
 `src/features/`. Production departments are registered independently under
 `src/features/departments/`; the router and post-login default route consume
 that registry instead of maintaining separate department lists. Department

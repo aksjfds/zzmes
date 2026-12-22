@@ -7,6 +7,12 @@ from modules.errors import DomainError
 
 
 def receipt_batch(payload, line_numbers, sources, targets, releases):
+    # The document presents one line per source balance and destination, using its first line number.
+    first = {}
+    keys = [(source.ref, target) for source, target in zip(sources, targets, strict=True)]
+    for key, number in zip(keys, line_numbers, strict=True):
+        first[key] = min(first.get(key, number), number)
+    line_numbers = [first[key] for key in keys]
     expected = Counter()
     for number, source in zip(line_numbers, sources, strict=True):
         expected[number] += source.quantity

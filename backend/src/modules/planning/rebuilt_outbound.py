@@ -5,7 +5,6 @@ from domain.material_moves import (
     entering_production,
     handoff_state,
     require_sent,
-    require_totals,
     require_warehouse_purpose,
 )
 from domain.material_posting import PostingBatch, ReservationCreate
@@ -27,7 +26,7 @@ from modules.planning.rebuilt_material_facts import (
     request_items,
     require_warehouse_access,
     reserved_handoff_sources,
-    warehouse_source_groups,
+    fifo_groups,
     warehouse_stocks,
 )
 from modules.planning.rebuilt_operation_access import (
@@ -76,11 +75,6 @@ def create_outbound_handoff(session, journal, actor, payload, validate_route):
     if session.scalar(select(MaterialMove.no).where(MaterialMove.request_no == request.no)):
         raise DomainError("request_already_ticketed", "本申请已整单生成交接", status_code=409)
     items = request_items(session, request.no)
-    chosen = {item.request_item_id: item for item in payload.items}
-    if len(chosen) != len(payload.items):
-        raise DomainError("request_item_duplicate", "申请项不能重复")
-    require_totals({item.id: item.quantity for item in items},
-                   {key: sum(source.quantity for source in item.sources) for key, item in chosen.items()})
     stocks = warehouse_stocks(session, [item.stock_in_warehouse_id for item in items])
     progress = read_stock_progress(session, [balance.progress_id for balance, _ in stocks.values()])
     task = found(session, OperationTask, request.target_task_id)
@@ -107,8 +101,8 @@ def create_outbound_handoff(session, journal, actor, payload, validate_route):
     ) for item in items]
     session.add_all(lines)
     session.flush()
-    groups = warehouse_source_groups(session, {
-        line.id: (line.source_stock_in_warehouse_id, chosen[line.request_item_id].sources) for line in lines
+    groups = fifo_groups(session, {
+        line.id: (line.source_stock_in_warehouse_id, line.quantity) for line in lines
     })
     reservations = []
     for line in lines:
@@ -118,11 +112,12 @@ def create_outbound_handoff(session, journal, actor, payload, validate_route):
 
 
 def require_document_receiver(session, actor, head, lines):
-    require_department_operation(actor, head.to_department_code, p.HANDOFF_RECEIVE)
+    permission = p.ORDINARY_RECEIVE[head.move_type]
+    require_department_operation(actor, head.to_department_code, permission)
     for code in sorted({line.target_warehouse_code for line in lines if line.target_warehouse_code}):
-        require_warehouse_access(session, actor, code, p.HANDOFF_RECEIVE)
+        require_warehouse_access(session, actor, code, permission)
     for task_id in sorted({line.target_task_id for line in lines if line.target_task_id}):
-        require_task_access(session, actor, found(session, OperationTask, task_id), p.HANDOFF_RECEIVE)
+        require_task_access(session, actor, found(session, OperationTask, task_id), permission)
 
 
 def receive_handoff(session, journal, actor, number, payload):

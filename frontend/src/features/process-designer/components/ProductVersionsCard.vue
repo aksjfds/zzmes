@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { FormDialog, useConfirm } from '@/shared/dialog'
+import { formatFactoryCode } from '@/shared/format/factoryCode'
+import { DialogFieldGrid, DialogSection, ComplexFormDialog, useConfirm } from '@/shared/dialog'
 import { computed, reactive, ref } from 'vue'
 import DataTableCard from '@/shared/layout/DataTableCard.vue'
 import ResizableTable from '@/shared/table/ResizableTable.vue'
@@ -34,7 +35,7 @@ async function submit() {
 async function publish() {
   await confirmAction({
     title: '发布版号', type: 'warning', confirmText: '确认发布',
-    message: `确认发布 ${props.selected.product_code} · ${props.selected.version} / ${props.selected.edition}？`,
+    message: `确认发布 ${formatFactoryCode(props.selected)}？`,
     description: '发布后流程图锁定，修改须新建版号。',
     submit: props.publishEdition,
   })
@@ -46,15 +47,20 @@ async function publish() {
     <template #title>版本与版号</template>
     <template #actions>
       <ElButton v-permission="PRODUCT_PERMISSIONS.version" :disabled="busy" @click="open('version')">新建版本</ElButton>
-      <ElButton v-permission="PRODUCT_PERMISSIONS.version" :disabled="busy" @click="open('edition')">新建版号</ElButton>
+      <ElButton v-permission="PRODUCT_PERMISSIONS.edition" :disabled="busy" @click="open('edition')">新建版号</ElButton>
       <ElButton v-if="selected.state === 'draft'" v-permission="PRODUCT_PERMISSIONS.versionPublish"
         type="primary" :disabled="busy" @click="publish">发布版号</ElButton>
     </template>
     <ResizableTable width-key="engineering.editions" :data="editions" :row-key="productEditionKey" max-height="260">
-      <ElTableColumn prop="version" label="版本" />
-      <ElTableColumn prop="edition" label="版号" />
+      <ElTableColumn label="厂编" min-width="150" class-name="data-reference">
+        <template #default="{ row }">{{ formatFactoryCode(row) }}</template>
+      </ElTableColumn>
       <ElTableColumn label="状态">
-        <template #default="{ row }">{{ productVersionStatusLabels[(row as ProductEdition).state] }}</template>
+        <template #default="{ row }">
+          <ElTag size="small" :type="row.state === 'published' ? 'success' : 'warning'">
+            {{ productVersionStatusLabels[(row as ProductEdition).state] }}
+          </ElTag>
+        </template>
       </ElTableColumn>
       <ElTableColumn label="操作">
         <template #default="{ row }">
@@ -64,19 +70,23 @@ async function publish() {
       </ElTableColumn>
     </ResizableTable>
   </DataTableCard>
-  <FormDialog :model-value="!!creating" :title="creating === 'version' ? '新建版本' : '新建版号'" @closed="creating = undefined" size="sm" :busy="busy">
-    <p>来源：{{ selected.product_code }} · {{ selected.version }} / {{ selected.edition }}</p>
-    <ElForm label-position="top" :disabled="busy" @submit.prevent="submit">
-      <ElFormItem v-if="creating === 'version'" label="新版本（复制来源 BOM 和流程图）" required>
-        <ElInput v-model="draft.version" maxlength="100" />
-      </ElFormItem>
-      <ElFormItem label="新版号" required>
-        <ElInput v-model="draft.edition" maxlength="100" placeholder="至少两位数字，如 02" />
-      </ElFormItem>
-      <ElCheckbox v-if="creating === 'edition'" v-model="draft.copy">复制当前流程图</ElCheckbox>
-    </ElForm>
+  <ComplexFormDialog :model-value="!!creating" :title="creating === 'version' ? '新建版本' : '新建版号'" @closed="creating = undefined" size="complex" :busy="busy">
+    <DialogSection title="工程版本">
+      <p>来源：{{ formatFactoryCode(selected) }}</p>
+      <ElForm label-position="top" :disabled="busy" @submit.prevent="submit">
+        <DialogFieldGrid>
+          <ElFormItem v-if="creating === 'version'" label="新版本（复制来源 BOM 和流程图）" required>
+            <ElInput v-model="draft.version" maxlength="100" />
+          </ElFormItem>
+          <ElFormItem label="新版号" required>
+            <ElInput v-model="draft.edition" maxlength="100" placeholder="至少两位数字，如 02" />
+          </ElFormItem>
+          <ElCheckbox v-if="creating === 'edition'" v-model="draft.copy">复制当前流程图</ElCheckbox>
+        </DialogFieldGrid>
+      </ElForm>
+    </DialogSection>
     <template #footer>
       <ElButton type="primary" :disabled="!valid" :loading="busy" @click="submit">创建草稿</ElButton>
     </template>
-  </FormDialog>
+  </ComplexFormDialog>
 </template>

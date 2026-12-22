@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatFactoryCode } from '@/shared/format/factoryCode'
 import { ref } from 'vue'
 import { formatTimeCell } from '@/shared/format/dateTime'
 import DataTableCard from '@/shared/layout/DataTableCard.vue'
@@ -8,12 +9,15 @@ import { queryShipments, shipmentStateLabels, type Shipment } from '../api/sales
 import PageControls from './PageControls.vue'
 import ShipmentActions from './ShipmentActions.vue'
 
-const props = defineProps<{ refreshVersion: number }>()
+const props = defineProps<{ refreshVersion?: number; readOnly?: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 const orderNo = ref('')
 const state = ref<Shipment['state']>()
 const page = usePage((cursor, pageNumber) => queryShipments(orderNo.value, state.value, cursor, pageNumber), [orderNo, state, () => props.refreshVersion])
 const { rows, loading } = page
+function shipmentQuantity(row: Shipment) {
+  return row.lines.reduce((sum, line) => sum + BigInt(line.quantity), 0n).toLocaleString('zh-CN')
+}
 </script>
 
 <template>
@@ -21,6 +25,7 @@ const { rows, loading } = page
     <template #title>销售出库单</template>
     <template #actions><ElButton :loading="loading" @click="page.refresh">刷新</ElButton></template>
     <template #filters>
+      <slot name="filters" />
       <ElFormItem><ElSelect v-model="state" clearable placeholder="全部状态">
         <ElOption v-for="(label, code) in shipmentStateLabels" :key="code" :value="code" :label="label" />
       </ElSelect></ElFormItem>
@@ -32,21 +37,28 @@ const { rows, loading } = page
             <ElTableColumn prop="order_line_no" label="订单行" width="82" />
             <ElTableColumn prop="customer_product_code" label="客编" min-width="130" />
             <ElTableColumn prop="warehouse_name" label="仓位" min-width="110" />
-            <ElTableColumn prop="product_code" label="厂编" />
-            <ElTableColumn prop="version" label="版本" />
-            <ElTableColumn prop="edition" label="版号" />
-            <ElTableColumn prop="quantity" label="数量" />
+            <ElTableColumn label="厂编" min-width="160" class-name="data-reference">
+              <template #default="{ row }">{{ formatFactoryCode(row) }}</template>
+            </ElTableColumn>
+            <ElTableColumn prop="quantity" label="数量" align="right" class-name="data-metric" />
           </ElTable>
         </template>
       </ElTableColumn>
-      <ElTableColumn prop="no" label="出库单号" min-width="150" />
+      <ElTableColumn prop="no" class-name="data-reference" label="出库单号" min-width="150" />
       <ElTableColumn prop="order_no" label="客户单号" min-width="130" />
       <ElTableColumn prop="customer_name" label="客户" min-width="155" />
       <ElTableColumn v-if="rows.some(row => row.sender_name)" prop="sender_name" label="发货方" min-width="120" />
-      <ElTableColumn label="状态"><template #default="{ row }">{{ shipmentStateLabels[(row as Shipment).state] }}</template></ElTableColumn>
+      <ElTableColumn label="出库数量" align="right" min-width="110" class-name="data-metric">
+        <template #default="{ row }">{{ shipmentQuantity(row) }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="状态" width="95">
+        <template #default="{ row }">
+          <ElTag :type="row.state === 'confirmed' ? 'success' : 'warning'" size="small">{{ shipmentStateLabels[(row as Shipment).state] }}</ElTag>
+        </template>
+      </ElTableColumn>
       <ElTableColumn prop="created_at" label="开单时间" width="166" :formatter="formatTimeCell" />
       <ElTableColumn prop="confirmed_at" label="出库时间" width="166" :formatter="formatTimeCell" />
-      <ElTableColumn label="操作" width="170">
+      <ElTableColumn v-if="!readOnly" label="操作" width="170" fixed="right" :show-overflow-tooltip="false">
         <template #default="{ row }">
           <ShipmentActions :row="row" @changed="emit('changed')" />
         </template>

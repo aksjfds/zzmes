@@ -131,7 +131,7 @@ def run_operation(session, request: OperationRequest, apply: Callable[[Operation
     # restores sources under the exclusive side of this transaction barrier.
     barrier = (func.pg_advisory_xact_lock if request.action_kind in {"operation_reverse", "document_cancel"}
                else func.pg_advisory_xact_lock_shared)
-    session.execute(select(barrier(func.hashtextextended("zzerp:reverse-posting", 0))))
+    session.execute(select(barrier(func.hashtextextended("zzmes:reverse-posting", 0))))
     sequence = session.scalar(select(operation_ledger_no_sequence.next_value()))
     number = f"L-{sequence}"
     session.execute(select(func.assert_operation_open(number)))

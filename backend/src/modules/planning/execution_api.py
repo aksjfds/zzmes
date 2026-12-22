@@ -8,7 +8,9 @@ from modules.planning.rebuilt_execution_handoffs import (
     receive_inspection,
     receive_result_transfer,
 )
-from modules.planning.rebuilt_processing import inspection_targets, send_inspection, send_main_inspection
+from modules.planning.rebuilt_processing import (
+    create_stamp_output, inspection_targets, reinspect_stamp, send_inspection, send_main_inspection, stamp_targets,
+)
 from modules.planning.rebuilt_quality import (
     assign_inspection,
     record_direct_result,
@@ -32,7 +34,7 @@ from modules.planning.rebuilt_workshop_queries import (
 )
 
 __all__ = [
-    "create_stamp_input", "send_main_inspection",
+    "reinspect_stamp", "create_stamp_output", "stamp_targets", "create_stamp_input", "send_main_inspection",
     "ExecutionConfiguration", "assign_inspection", "create_assignment", "create_repair", "create_result_transfer",
     "discover_execution", "dispatch_source_options", "execution_source_options", "inspection_targets",
     "list_assignments", "list_dispatch_executions", "list_dispatch_materials", "list_dispatch_workers", "list_inspections",

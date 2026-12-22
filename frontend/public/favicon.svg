@@ -1,4 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
-  <rect width="40" height="40" rx="9" fill="#1e40af"/>
-  <path d="M8 13h10l-10 14h10M22 13h10L22 27h10" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>ZZMES</title>
+  <path id="z" fill="#000" fill-rule="evenodd" d="
+    M1 5.5 5.5 1H29.8L1 29.8V21L14.5 7.5H8L1 14.5Z
+    M3 6.33 6.33 3H24.97L3 24.97V21.83L19.33 5.5H7.17L3 9.67Z"/>
+  <use href="#z" transform="rotate(180 16 16)"/>
 </svg>

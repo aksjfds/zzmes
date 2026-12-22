@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SearchFilters from '@/shared/layout/SearchFilters.vue'
 import { computed, ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { departmentReports, departmentReportTypes, type DepartmentReportType } from '../api/department-reports'
@@ -9,7 +10,7 @@ import ReportPlans from './ReportPlans.vue'
 const props = defineProps<{ departmentCode: string }>()
 const auth = useAuthStore()
 function can(type: DepartmentReportType, action: 'view' | 'export') {
-  if (auth.user?.role === 'planner') return auth.hasPermission('plan:report-export')
+  if (auth.user?.role === 'planner') return auth.hasPermission('plan:report-' + action)
   return auth.user?.role === 'production'
     && auth.user.department_code === props.departmentCode
     && auth.hasPermission(departmentReports[type].permission + ':' + action)
@@ -37,22 +38,20 @@ const request = computed<ReportRequest | undefined>(() => {
 <template>
   <ReportPreview v-if="selected && request" :request="request" :title="departmentReports[selected].title"
     :can-preview="can(selected, 'view')" :can-export="can(selected, 'export')">
-    <ElRadioGroup :model-value="selected" @change="choice = $event as DepartmentReportType">
-      <ElRadioButton v-for="type in types" :key="type" :value="type">{{ departmentReports[type].title }}</ElRadioButton>
-    </ElRadioGroup>
-    <div class="fields">
-      <ElDatePicker v-model="dates" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="业务开始日期" end-placeholder="业务结束日期" />
-      <ElInput v-model.trim="product" placeholder="厂编或物料" maxlength="200" clearable />
-      <template v-if="selected !== 'issues'">
-        <ElInput v-model.trim="worker" placeholder="工人编号或姓名" maxlength="200" clearable />
-        <ElInput v-model.trim="process" placeholder="工艺编号或名称" maxlength="200" clearable />
-      </template>
-    </div>
+    <SearchFilters aria-label="部门报表筛选">
+      <ElSelect :model-value="selected" aria-label="部门报表类型" @change="choice = $event">
+        <ElOption v-for="type in types" :key="type" :value="type" :label="departmentReports[type].title" />
+      </ElSelect>
+      <div class="filter-row">
+        <ElDatePicker v-model="dates" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="业务开始日期" end-placeholder="业务结束日期" />
+        <ElInput v-model.trim="product" placeholder="厂编或物料" maxlength="200" clearable />
+        <template v-if="selected !== 'issues'">
+          <ElInput v-model.trim="worker" placeholder="工人编号或姓名" maxlength="200" clearable />
+          <ElInput v-model.trim="process" placeholder="工艺编号或名称" maxlength="200" clearable />
+        </template>
+      </div>
+    </SearchFilters>
     <ReportPlans v-model="plans" />
   </ReportPreview>
   <ElEmpty v-else description="暂无报表权限" />
 </template>
-<style scoped>
-.fields { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
-.el-input { width: min(100%, 220px); }
-</style>
