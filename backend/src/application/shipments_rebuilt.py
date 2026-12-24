@@ -2,9 +2,7 @@
 
 from modules.customer_orders.rebuilt_order_api import lock_open_order, lock_order_items, shipment_item_codes
 from modules.engineering.rebuilt_planning_api import (
-    customer_product_mappings,
-    published_editions,
-    read_published_design,
+    read_published_designs,
 )
 from modules.errors import DomainError
 from modules.planning import shipment_api as api
@@ -18,11 +16,7 @@ from database import SessionLocal
 
 
 def _designs(session, keys):
-    return {key: read_published_design(session, key).material_kinds for key in sorted(keys)}
-
-
-def _mappings(session, order, items):
-    return customer_product_mappings(session, order.customer_code, {item.customer_product_code for item in items.values()})
+    return {key: design.material_kinds for key, design in read_published_designs(session, keys).items()}
 
 
 def create_shipment(payload, *, request_id, actor):
@@ -33,7 +27,7 @@ def create_shipment(payload, *, request_id, actor):
         keys = api.stock_edition_keys(session, [line.stock_in_warehouse_id for line in payload.lines])
         lock_material_subjects(session, (), products={key[0] for key in keys})
         return api.create_sales_shipment(session, journal, actor, payload, order, items,
-                                         _mappings(session, order, items), _designs(session, keys))
+                                         _designs(session, keys))
     return execute_operation(request_id, actor, "sales_shipment_create", payload, MaterialOperationEnvelope, perform)
 
 
@@ -48,11 +42,10 @@ def act_shipment(number, payload, *, request_id, actor):
         )
         if api.discover_shipment(session, number) != before:
             raise DomainError("sales_shipment_changed", "销售关联已变化，请重试", status_code=409)
-        # The immutable lines carry the selected edition; the current stock supplies the same identity.
-        detail = api.get_sales_shipment(session, actor, number)["data"]
-        keys = {(line["product_code"], line["version"], line["edition"]) for line in detail["lines"]}
+        api.require_visible_shipment(session, actor, number)
+        keys = before.editions
         return api.confirm_sales_shipment(session, journal, actor, number, payload, items,
-                                          _mappings(session, order, items), _designs(session, keys), locks.deliveries)
+                                          _designs(session, keys), locks.deliveries)
     return execute_operation(request_id, actor, "sales_shipment_confirm", payload,
                              MaterialOperationEnvelope, perform, shipment_no=number)
 
@@ -81,19 +74,15 @@ def list_shipments(actor, **filters):
 
 def finished_stock_options(actor, *, order_no=None, order_item_id=None, **filters):
     def read(session):
-        sale_product = None
-        if order_no is not None or order_item_id is not None:
+        for_order = order_no is not None or order_item_id is not None
+        if for_order:
             api.require_sales_access(actor, "sales:add")
             if order_no is None or order_item_id is None:
                 raise DomainError("shipment_item_required", "请选择订单明细")
-            customer, code = shipment_item_codes(session, order_no, order_item_id)
-            product = customer_product_mappings(session, customer, {code}).get(code)
-            if not product:
-                raise DomainError("sales_mapping_missing", "该客编未关联工程产品")
-            sale_product = (*product, published_editions(*product))
+            shipment_item_codes(session, order_no, order_item_id)
         elif actor.actor_role == "business":
             api.require_sales_access(actor, "sales:stock")
-        return api.list_warehouse_stock(session, actor, finished=True, sale_product=sale_product, **filters)
+        return api.list_warehouse_stock(session, actor, finished=True, for_order=for_order, **filters)
     return _read(read)
 
 

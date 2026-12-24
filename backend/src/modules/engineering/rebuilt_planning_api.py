@@ -5,9 +5,9 @@ from collections import defaultdict
 from domain.edition_routes import AssemblyChild
 from domain.material_routes import MaterialEntry
 from domain.plan_routes import RouteDesign
-from domain.production_operations import ENTRY_NODES
+from domain.production_operations import ENTRY_NODES, QC_NODES
 from schemas.engineering_rebuilt import RouteGraphPayload
-from sqlalchemy import and_, func, or_, select, tuple_
+from sqlalchemy import and_, func, literal, or_, select, tuple_, union_all
 from sqlalchemy.dialects.postgresql import insert
 
 from modules.engineering.persistence_rebuilt import (
@@ -19,6 +19,7 @@ from modules.engineering.persistence_rebuilt import (
     ProductEdition,
     ProductMapping,
     ProductMaterial,
+    ProductOperationNode,
     ProductPart,
     ProductPartBom,
     ProductRoute,
@@ -30,6 +31,13 @@ from modules.engineering.rebuilt_queries import (
     read_route_graph,
 )
 from modules.errors import DomainError
+
+
+def outsource_process_for_node(route_id, node_code):
+    node = ProductRouteNode
+    return select(node.outsource_process).where(
+        node.route_id == route_id, node.code == node_code, node.operation_node_code == "OP-OUTSOURCE",
+    ).scalar_subquery()
 
 
 def product_names_by_codes(session, codes: set[str]) -> dict[str, str]:
@@ -60,6 +68,43 @@ def material_labels_projection():
     )).subquery()
 
 
+def machining_operation_names(session, keys):
+    """Resolve recorded route nodes only, excluding inspection and stock entries."""
+    if not keys:
+        return {}
+    node, operation = ProductRouteNode, ProductOperationNode
+    query = select(node.route_id, node.code, operation.name).join_from(
+        node, operation, operation.code == node.operation_node_code,
+    ).where(tuple_(node.route_id, node.code).in_(keys),
+            operation.code.not_in(ENTRY_NODES | QC_NODES | {"OP-BUY"}))
+    return {(route, code): name for route, code, name in session.execute(query)}
+
+
+def assembly_nodes_projection():
+    return select(
+        ProductRouteNode.route_id, ProductRouteNode.code, ProductAssembly.code.label("target"),
+    ).join_from(ProductRouteNode, ProductAssembly, ProductAssembly.id == ProductRouteNode.assembly_id).subquery()
+
+
+def assembly_components(session, keys):
+    """Direct children of the requested assembly versions, including nested assemblies."""
+    bom, parent = ProductAssemblyBom, ProductAssembly
+    child = ProductAssembly.__table__.alias("child")
+    labels = material_labels_projection()
+    code = func.coalesce(bom.part_code, child.c.code)
+    query = select(
+        parent.product_code, parent.version, parent.code, code, labels.c.item_name, bom.usage_quantity,
+    ).select_from(parent).join(bom, bom.assembly_id == parent.id).outerjoin(
+        child, child.c.id == bom.child_assembly_id,
+    ).join(labels, and_(
+        labels.c.product_code == parent.product_code, labels.c.version == parent.version, labels.c.item_code == code,
+    )).where(tuple_(parent.product_code, parent.version, parent.code).in_(keys)).order_by(code)
+    result = defaultdict(list)
+    for product, version, target, item, name, usage in session.execute(query):
+        result[product, version, target].append((item, name, usage))
+    return result
+
+
 def part_first_operations():
     edge, origin = ProductRouteEdge, ProductRouteNode
     return select(edge.route_id, edge.target_node_code, origin.part_code).join_from(
@@ -73,14 +118,16 @@ def operation_neighbors(session, keys):
         return {}
     edge, node = ProductRouteEdge, ProductRouteNode
     neighbors = defaultdict(lambda: (set(), set()))
+    branches = []
     for direction, (origin, other) in enumerate((
         (edge.target_node_code, edge.source_node_code), (edge.source_node_code, edge.target_node_code),
     )):
-        query = select(edge.route_id, origin, node.operation_node_code).join_from(
+        query = select(literal(direction), edge.route_id, origin, node.operation_node_code).join_from(
             edge, node, and_(node.route_id == edge.route_id, node.code == other),
         ).where(tuple_(edge.route_id, origin).in_(sorted(keys)), node.operation_node_code.is_not(None))
-        for route, code, operation in session.execute(query):
-            neighbors[route, code][direction].add(operation)
+        branches.append(query)
+    for direction, route, code, operation in session.execute(union_all(*branches)):
+        neighbors[route, code][direction].add(operation)
     return neighbors
 
 
@@ -199,6 +246,22 @@ def process_sets(session, product_code, department_code, *, scope_key=None, lock
     return _process_set_rows(session, list(session.scalars(statement)))
 
 
+def process_codes_by_set(session, ids):
+    """按路线归属和步骤顺序读取已选工艺，避免加载同产品的其他路线。"""
+    if not ids:
+        return {}
+    member = ProcessSetMember
+    rows = session.execute(select(
+        ProcessSet.id, ProcessSet.product_code, ProcessSet.department_code, member.process_code,
+    ).join(member, member.process_set_id == ProcessSet.id).where(
+        ProcessSet.id.in_(ids),
+    ).order_by(ProcessSet.id, member.step_no))
+    codes = defaultdict(list)
+    for set_id, product, department, code in rows:
+        codes[set_id, product, department].append(code)
+    return {key: tuple(values) for key, values in codes.items()}
+
+
 def _process_set_rows(session, records):
     if not records:
         return []
@@ -219,7 +282,8 @@ def list_process_sets(session, department, scopes, processes, *, keyword, before
     if not scopes:
         return {"data": [], "next_before_id": None}
     allowed = or_(*(and_(
-        ProcessSet.scope_kind == kind, ProcessSet.scope_code == code, processes.c.workshop_code.in_(shops),
+        ProcessSet.scope_kind == kind, ProcessSet.scope_code == code,
+        or_(processes.c.workshop_code.in_(shops), and_(kind == "group", code == "G-ASSEMBLY", processes.c.group_code == code)),
     ) for (kind, code), shops in scopes.items()))
     query = select(ProcessSet, Product.product_name).select_from(ProcessSet).join(
         Product, Product.code == ProcessSet.product_code,
@@ -245,7 +309,40 @@ def list_process_sets(session, department, scopes, processes, *, keyword, before
     return {"data": data, "next_before_id": data[-1]["id"] if len(rows) > limit else None}
 
 
+def assembly_defaults(session, products):
+    """Reuse the same immutable assembly version for every task of a product."""
+    if not products:
+        return {}
+    version = "默认组装"
+
+    def existing():
+        return dict(session.execute(select(ProcessSet.product_code, ProcessSet.id).where(
+            ProcessSet.product_code.in_(products), ProcessSet.scope_kind == "group",
+            ProcessSet.scope_code == "G-ASSEMBLY", ProcessSet.set_version == version,
+        )).all())
+
+    routes = existing()
+    missing = products - routes.keys()
+    if missing:
+        rows = [dict(product_code=product, department_code="assembly", scope_kind="group",
+                     scope_code="G-ASSEMBLY", set_version=version) for product in sorted(missing)]
+        created = dict(session.execute(insert(ProcessSet).values(rows).on_conflict_do_nothing().returning(
+            ProcessSet.product_code, ProcessSet.id,
+        )).all())
+        if created:
+            session.execute(insert(ProcessSetMember).values([
+                dict(process_set_id=key, process_code="P-ASSEMBLY-01", unit_price=0, step_no=1)
+                for key in created.values()
+            ]))
+        routes.update(created)
+        if len(created) != len(missing):
+            routes = existing()
+    return routes
+
+
 def create_process_set(session, product_code, payload):
+    if payload.scope_code == "G-ASSEMBLY" and payload.set_version == "默认组装":
+        raise DomainError("process_set_reserved", "默认组装为系统版本，请填写其他版本名", path="set_version")
     set_id = session.scalar(insert(ProcessSet).values(
         product_code=product_code, department_code=payload.department_code, scope_kind=payload.scope_kind,
         scope_code=payload.scope_code, set_version=payload.set_version,

@@ -11,26 +11,26 @@ from sqlalchemy.dialects.postgresql import insert
 from modules.errors import DomainError
 from modules.planning.persistence_rebuilt_inventory import (
     Stock,
+    StockInDocument,
     StockInOperation,
-    StockInTransit,
     StockInWarehouse,
 )
 from modules.planning.rebuilt_quantity_sql import lock_keys, update_quantities
 from modules.planning.rebuilt_stock_keys import (
     BalanceRef,
+    DocumentStockKey,
     OperationKey,
-    TransitKey,
     WarehouseKey,
     dimension_values,
     location_type,
 )
 
-BALANCE_MODELS = {"operation": StockInOperation, "warehouse": StockInWarehouse, "transit": StockInTransit}
-KEY_MODELS = {"operation": OperationKey, "warehouse": WarehouseKey, "transit": TransitKey}
+BALANCE_MODELS = {"operation": StockInOperation, "warehouse": StockInWarehouse, "document": StockInDocument}
+KEY_MODELS = {"operation": OperationKey, "warehouse": WarehouseKey, "document": DocumentStockKey}
 BALANCE_CONSTRAINTS = {
+    "document": "uq_document_stock",
     "operation": "uq_stock_in_operation_stock_id_task_id_department_code_a50884d0",
     "warehouse": "uq_stock_in_warehouse_stock_id_warehouse_code_progress_7da9beec",
-    "transit": "uq_stock_in_transit_move_line_id",
 }
 
 
@@ -42,7 +42,7 @@ class LockedBalances:
 
 
 def balance_reference(row):
-    for kind in ("operation", "warehouse", "transit"):
+    for kind in BALANCE_MODELS:
         value = getattr(row, f"stock_in_{kind}_id")
         if value is not None:
             return BalanceRef(kind, value)
@@ -130,15 +130,8 @@ def lock_posting_balances(session, materials, extra_refs):
     return LockedBalances(resolved, locked, net_changes)
 
 
-def apply_balance_updates(session, locked, physical, reserved):
+def apply_balance_updates(session, locked, physical):
     for kind, model in BALANCE_MODELS.items():
-        updates = {}
-        for ref in physical.keys() | reserved.keys():
-            if ref.location_type != kind:
-                continue
-            delta, reservation_delta = physical.get(ref, 0), reserved.get(ref, 0)
-            if delta or reservation_delta:
-                updates[ref.id] = (delta, reservation_delta)
-        update_quantities(session, model, "id", updates,
-                          reserved_field=None if kind == "transit" else "reserved_quantity")
-    update_quantities(session, Stock, "id", {key: (delta, 0) for key, delta in locked.stock_deltas.items()})
+        updates = {ref.id: delta for ref, delta in physical.items() if ref.location_type == kind and delta}
+        update_quantities(session, model, "id", updates)
+    update_quantities(session, Stock, "id", locked.stock_deltas)

@@ -58,7 +58,7 @@ const columns = computed(() => props.sample.columns.map((label, index) => {
     </ElTableColumn>
     <ElTableColumn v-for="col in columns" :key="col.label" :label="col.label === '单选' ? '' : col.label"
       :min-width="col.width" :align="col.numeric ? 'right' : 'left'"
-      :class-name="col.numeric ? 'data-metric' : ''"
+      :class-name="col.buttons ? 'table-actions' : col.numeric ? 'data-metric' : ''"
       :fixed="!compact && col.label === '操作' ? 'right' : false" :show-overflow-tooltip="!col.buttons">
       <template #default="{ row }">
         <SampleCell :value="row.cells[col.index]" :label="col.label" :buttons="col.buttons" />

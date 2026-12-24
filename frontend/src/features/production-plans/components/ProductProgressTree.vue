@@ -19,7 +19,7 @@ const percentage = computed(() => {
   <section>
     <button class="summary" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
       <strong>{{ formatFactoryCode(item) }}</strong>
-      <span>{{ item.item_kind === 'part' ? '配件 ' + item.part_code : '成品' }} <ElTag v-if="item.frozen" type="warning" size="small">已冻结</ElTag></span>
+      <span>{{ item.item_kind === 'part' ? '配件 ' + item.part_code : '成品' }} <ElTag v-if="item.frozen" type="primary" size="small">已冻结</ElTag></span>
       <span>合格实收 {{ item.completed_quantity }} / {{ item.quantity }}</span>
       <ElProgress :percentage="percentage" :status="percentage >= 100 ? 'success' : undefined" />
       <span class="toggle">{{ expanded ? '收起' : '展开' }} {{ item.tasks.length }} 项工序</span>

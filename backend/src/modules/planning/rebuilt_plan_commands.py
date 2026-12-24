@@ -22,7 +22,6 @@ from modules.planning.persistence_rebuilt_inventory import (
     MaterialRequest,
     PurchaseOrder,
     StockInOperation,
-    StockInTransit,
     StockProgress,
 )
 from modules.planning.persistence_rebuilt_plans import (
@@ -232,7 +231,7 @@ def _has_material_history(session: Session, kind: PlanKind, plan_no: str) -> boo
     task_ids = select(OperationTask.id).where(_plan_tasks(kind, plan_no))
     references = (
         PurchaseOrder.task_id, Assignment.task_id, Inspection.qc_task_id, StockInOperation.task_id,
-        StockInTransit.source_task_id, StockInTransit.target_task_id, StockProgress.process_task_id,
+        StockProgress.process_task_id,
         MaterialRequest.target_task_id, MaterialMoveLine.target_task_id,
     )
     return bool(session.scalar(select(or_(*(

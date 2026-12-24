@@ -24,7 +24,7 @@ GROUPS = (
         p.GRIND_RESULT: '录入加工结果', p.GRIND_ISSUE: '过程送检', p.MAIN_INSPECTION: '主流程送检',
     }),
     ('返修', PROCESSING, {
-        p.REPAIR_RECEIVE: '接收返修回料', p.REPAIR_ASSIGN: '返修派工',
+        p.REPAIR_ASSIGN: '返修派工',
         p.REPAIR_RESULT: '录入返修结果', p.REPAIR_RETURN: '返修复检',
     }),
     ('质检', {'qc'}, {
@@ -32,16 +32,16 @@ GROUPS = (
         p.QC_INSPECT: '录入初检结果', p.QC_REINSPECT: '录入复检结果',
     }),
     ('质检处置', {'qc'}, {
-        p.QC_GOOD: '合格回料', p.QC_REPAIR_ORIGINAL: '返修回料', p.QC_IN: '合格入库', p.QC_SCRAP: '报废入库',
+        p.RETURN_CREATE: '回料', p.QC_IN: '合格入库', p.QC_SCRAP: '报废入库',
     }),
     ('领料', PRODUCTION, {p.REQUEST_VIEW: '查看领料申请'}),
     ('领料', PRODUCTION - {'warehouse'}, {p.REQUEST_CREATE: '申请领料'}),
-    ('领料', {'warehouse', 'assembly', 'polishing'}, {p.REQUEST_TICKET: '开领料单'}),
+    ('领料', {'warehouse', 'assembly', 'polishing'}, {p.REQUEST_TICKET: '发料'}),
     ('物料交接', PRODUCTION | {'pmc'}, {p.HANDOFF_VIEW: '查看待处理单据', p.HISTORY_VIEW: '查看交接历史'}),
-    ('物料交接', PRODUCTION, {p.HANDOFF_SEND: '确认发出', p.HANDOFF_CANCEL: '取消单据'}),
+    ('物料交接', PRODUCTION, {p.HANDOFF_CANCEL: '取消单据'}),
     ('物料交接', PROCESSING, {
-        p.HANDOFF_CREATE: '开移料单', p.SCRAP_IN: '开报废入库单', p.TRANSFER_CONFIRM: '接收合格回料',
-        p.HANDOFF_RECEIVE: '接收领料单', p.MOVE_RECEIVE: '接收移料单',
+        p.FREEZE_TRANSFER: '冻结转仓', p.HANDOFF_CREATE: '移料', p.SCRAP_IN: '报废入库', p.RETURN_RECEIVE: '回料接收',
+        p.HANDOFF_RECEIVE: '接收发料单', p.MOVE_RECEIVE: '接收移料单',
     }),
     ('仓库作业', {'warehouse', 'assembly'}, {p.STOCK_RECEIVE: '接收合格入库单'}),
     ('仓库作业', {'warehouse'}, {

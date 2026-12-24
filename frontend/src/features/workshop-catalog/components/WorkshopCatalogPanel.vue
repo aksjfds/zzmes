@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RefreshButton from '@/shared/layout/RefreshButton.vue'
+import { invalidateQueries } from '@/api/queryReuse'
 import { DialogFieldGrid, DialogSection, ComplexFormDialog } from '@/shared/dialog'
 import { showActionError, warnInput } from '@/shared/feedback/actionMessage'
 import ResizableTable from '@/shared/table/ResizableTable.vue'
@@ -10,6 +12,7 @@ import { useAuthStore } from '@/stores/auth'
 import { getApiErrorDetail } from '@/api/request'
 import { queryWorkshopRecords, saveWorkshopRecord, type CatalogKind, type WorkshopRecord } from '../api'
 const auth = useAuthStore()
+const emit = defineEmits<{ changed: [] }>()
 const props = defineProps<{ kind: CatalogKind }>()
 const kind = toRef(props, 'kind')
 const direct = computed(() => auth.user?.department_code === 'outsource')
@@ -49,7 +52,7 @@ async function load() {
   finally { if (active && current === sequence) loading.value = false }
 }
 watch(keyword, (_, __, onCleanup) => {
-  const timer = setTimeout(search, 250)
+  const timer = setTimeout(search, 300)
   onCleanup(() => clearTimeout(timer))
 })
 function search() { page.value = 1; void load() }
@@ -66,7 +69,7 @@ async function save() {
   try { await saveWorkshopRecord(kind.value, {
     code: code.value.trim(), workshop_code: direct.value ? null : workshop.value ?? null, name: name.value.trim(), enabled: enabled.value,
     pay_type: kind.value === 'workers' ? payType.value : undefined,
-  }, !!recordId.value); if (active) { editing.value = false; ElMessage.success('档案已保存'); await load() } }
+  }, !!recordId.value); if (active) { editing.value = false; emit('changed'); ElMessage.success('档案已保存'); await load() } }
   catch (cause) { if (active) saveError.value = showActionError(cause, '档案保存失败') }
   finally { if (active) saving.value = false }
 }
@@ -78,7 +81,7 @@ onBeforeUnmount(() => { active = false; sequence += 1 })
   <DataTableCard class="catalog-panel" :search="canView ? keyword : undefined" @update:search="keyword = $event" :search-maxlength="100" :search-placeholder="label" :search-loading="loading">
     <template #title>{{ label }}</template>
     <template #actions>
-      <ElButton v-if="canView" :loading="loading" @click="load">刷新</ElButton>
+      <RefreshButton v-if="canView" :loading="loading" @refresh="invalidateQueries(); load()" />
       <ElButton v-if="canAdd" @click="open()">新增{{ label }}</ElButton>
     </template>
 
@@ -89,9 +92,9 @@ onBeforeUnmount(() => { active = false; sequence += 1 })
         <template #default="{ row }">{{ row.pay_type === 'piece' ? '计件' : '计时' }}</template>
       </ElTableColumn>
       <ElTableColumn class-name="data-primary" prop="name" :label="kind === 'workers' ? (direct ? '加工商名称' : '工人姓名') : '工艺名称'" min-width="200" />
-      <ElTableColumn v-if="!direct" prop="workshop_name" label="车间／检验点" min-width="120" />
+      <ElTableColumn v-if="!direct" prop="workshop_name" :label="kind === 'processes' ? '归属' : '车间／检验点'" min-width="120" />
       <ElTableColumn label="状态" width="110"><template #default="{ row }"><ElTag size="small" :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</ElTag></template></ElTableColumn>
-      <ElTableColumn v-if="canEdit" label="操作" fixed="right" :show-overflow-tooltip="false" width="110"><template #default="{ row }"><ElButton link type="primary" @click="open(row)">编辑</ElButton></template></ElTableColumn>
+      <ElTableColumn v-if="canEdit" label="操作" fixed="right" width="110" class-name="table-actions" :show-overflow-tooltip="false"><template #default="{ row }"><ElButton v-if="!row.group_code" link type="primary" @click="open(row)">编辑</ElButton></template></ElTableColumn>
     </ResizableTable>
     <p v-if="total > 2000">共 {{ total }} 条，仅显示前 100 页，请缩小范围。</p>
     <ElPagination v-if="canView" v-model:current-page="page" :page-size="20" :total="Math.min(total, 2000)" @current-change="load" layout="prev, pager, next, total" />

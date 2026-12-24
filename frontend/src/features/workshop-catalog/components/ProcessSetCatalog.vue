@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import RefreshButton from '@/shared/layout/RefreshButton.vue'
+import { invalidateQueries } from '@/api/queryReuse'
+import { ref, watch } from 'vue'
 import { getApiErrorDetail } from '@/api/request'
-import { DialogSummary, DialogTable, DetailDialog, StepDialog, useDialogRequest } from '@/shared/dialog'
+import { DialogSummary, DialogTable, DetailDialog, ComplexFormDialog, useDialogRequest } from '@/shared/dialog'
 import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
 import DataTableCard from '@/shared/layout/DataTableCard.vue'
 import ResizableTable from '@/shared/table/ResizableTable.vue'
@@ -9,7 +11,7 @@ import TableIdentity from '@/shared/table/TableIdentity.vue'
 import { queryProcessSets, type ProcessSetRecord, type SetScope } from '../processSets'
 import ProcessSetCreator from './ProcessSetCreator.vue'
 
-const props = defineProps<{ departmentCode: string; scopes: SetScope[]; canView: boolean; canCreate: boolean }>()
+const props = defineProps<{ departmentCode: string; scopes: SetScope[]; canView: boolean; canCreate: boolean; refreshVersion?: number }>()
 const keyword = ref('')
 const rows = ref<ProcessSetRecord[]>([])
 const page = ref(1)
@@ -20,7 +22,6 @@ const selected = ref<ProcessSetRecord>()
 const creating = ref(false)
 const saving = ref(false)
 const creator = ref<InstanceType<typeof ProcessSetCreator>>()
-const preview = computed(() => !!creator.value?.preview)
 const startRequest = useDialogRequest()
 
 function scopeLabel(row: ProcessSetRecord) {
@@ -48,6 +49,9 @@ async function load(pageNumber: number, signal = startRequest()) {
   }
 }
 
+watch(() => props.refreshVersion, () => {
+  if (props.canView) void load(page.value)
+})
 watch(keyword, (_, previous, onCleanup) => {
   if (!props.canView) return
   rows.value = []
@@ -60,7 +64,7 @@ watch(keyword, (_, previous, onCleanup) => {
   const signal = startRequest()
   loading.value = true
   error.value = ''
-  const timer = setTimeout(() => load(1, signal), 250)
+  const timer = setTimeout(() => load(1, signal), 300)
   onCleanup(() => clearTimeout(timer))
 }, { immediate: true })
 
@@ -77,7 +81,7 @@ function created() {
     :search-maxlength="200" :search-loading="loading">
     <template #title>工艺路线</template>
     <template #actions>
-      <ElButton v-if="canView" :loading="loading" @click="load(1)">刷新</ElButton>
+      <RefreshButton v-if="canView" :loading="loading" @refresh="invalidateQueries(); load(1)" />
       <ElButton v-if="canCreate" type="primary" @click="creating = true">新建路线</ElButton>
     </template>
     <LoadErrorAlert :message="error" :loading="loading" @retry="load(1)" />
@@ -95,7 +99,7 @@ function created() {
       <ElTableColumn label="加工工艺" min-width="230">
         <template #default="{ row }">{{ processNames(row) }}</template>
       </ElTableColumn>
-      <ElTableColumn label="操作" fixed="right" :show-overflow-tooltip="false" width="90">
+      <ElTableColumn label="操作" fixed="right" width="90" class-name="table-actions" :show-overflow-tooltip="false">
         <template #default="{ row }"><ElButton link type="primary" @click="selected = row">详情</ElButton></template>
       </ElTableColumn>
     </ResizableTable>
@@ -113,18 +117,15 @@ function created() {
     </DialogTable>
   </DetailDialog>
 
-  <StepDialog v-if="canCreate && creating" :title="preview ? '确认创建' : '新建路线'" size="lg"
-    :step="preview ? 'preview' : 'edit'" :back-text="preview ? '返回编辑' : undefined"
-    :busy="saving" @back="creator?.edit()" @closed="creating = false">
+  <ComplexFormDialog v-if="canCreate && creating" title="新建路线" size="lg"
+    :busy="saving" @closed="creating = false">
     <ProcessSetCreator ref="creator" :department-code="departmentCode" :scopes="scopes"
       @saving="saving = $event" @created="created" />
     <template #leading>
-      <ElButton v-if="!preview" :disabled="saving || !creator?.dirty" @click="creator?.reset()">重置</ElButton>
+      <ElButton :disabled="saving || !creator?.dirty" @click="creator?.reset()">重置</ElButton>
     </template>
     <template #footer>
-      <ElButton type="primary" :loading="saving" @click="preview ? creator?.create() : creator?.review()">
-        {{ preview ? '确认创建' : '预览' }}
-      </ElButton>
+      <ElButton type="primary" :loading="saving" @click="creator?.create()">确认创建</ElButton>
     </template>
-  </StepDialog>
+  </ComplexFormDialog>
 </template>

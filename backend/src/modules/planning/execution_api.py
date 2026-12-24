@@ -2,14 +2,14 @@
 
 from modules.planning.rebuilt_assignments import create_assignment, create_repair
 from modules.planning.rebuilt_execution_configuration import ExecutionConfiguration
-from modules.planning.rebuilt_execution_facts import discover_execution
+from modules.planning.rebuilt_execution_facts import discover_execution, discover_results
 from modules.planning.rebuilt_execution_handoffs import (
     create_result_transfer,
     receive_inspection,
     receive_result_transfer,
 )
 from modules.planning.rebuilt_processing import (
-    create_stamp_output, inspection_targets, reinspect_stamp, send_inspection, send_main_inspection, stamp_targets,
+    create_stamp_output, inspection_targets, reinspect_stamp, send_freeze_transfer, send_inspection, send_main_inspection, stamp_targets,
 )
 from modules.planning.rebuilt_quality import (
     assign_inspection,
@@ -34,9 +34,9 @@ from modules.planning.rebuilt_workshop_queries import (
 )
 
 __all__ = [
-    "reinspect_stamp", "create_stamp_output", "stamp_targets", "create_stamp_input", "send_main_inspection",
+    "reinspect_stamp", "create_stamp_output", "stamp_targets", "create_stamp_input", "send_freeze_transfer", "send_main_inspection",
     "ExecutionConfiguration", "assign_inspection", "create_assignment", "create_repair", "create_result_transfer",
-    "discover_execution", "dispatch_source_options", "execution_source_options", "inspection_targets",
+    "discover_execution", "discover_results", "dispatch_source_options", "execution_source_options", "inspection_targets",
     "list_assignments", "list_dispatch_executions", "list_dispatch_materials", "list_dispatch_workers", "list_inspections",
     "list_quality_assignments", "list_repairs", "list_result_transfers",
     "read_result", "receive_inspection", "receive_result_transfer",

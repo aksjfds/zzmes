@@ -21,11 +21,22 @@ WITH account_scopes AS (
     SELECT scope.scope_code || '-' || seat.suffix, scope.name || seat.label, FALSE,
            scope.role, scope.department_code, seat.position
     FROM account_scopes scope CROSS JOIN seats seat
-    WHERE scope.department_code IS NULL OR seat.position = 'supervisor'
+    WHERE scope.department_code IS NULL OR (seat.position = 'supervisor' AND scope.department_code <> 'polishing')
 )
 INSERT INTO users (username, display_name, is_system, role, department_code, position, password_hash)
 SELECT username, display_name, is_system, role, department_code, position, 'scrypt$a0b967ad9337361d0d21400e6c213cb2$784c5468fe2e3de64b8da9c9854dfdf5511baa60848f8c1b42fd50425c34d4d8c1d9b5da7b142ac151de2f8eab9f53bf2478bfb601834b4cdcafb0cbf3842a12'
 FROM accounts ORDER BY is_system DESC, username;
+
+INSERT INTO users (username, display_name, role, department_code, position, password_hash,
+                   clerk_scope, clerk_group_code, clerk_workshop_code)
+SELECT label.login, label.title, 'production', n.department_code, 'supervisor', 'scrypt$a0b967ad9337361d0d21400e6c213cb2$784c5468fe2e3de64b8da9c9854dfdf5511baa60848f8c1b42fd50425c34d4d8c1d9b5da7b142ac151de2f8eab9f53bf2478bfb601834b4cdcafb0cbf3842a12',
+       CASE WHEN n.group_code IS NOT NULL THEN 'group' ELSE 'workshop' END, n.group_code, n.workshop_code
+FROM (VALUES
+    ('OP-GRINDING', 'polishing-grinding-supervisor', '打磨组主管'),
+    ('OP-VIBRATION', 'polishing-vibration-supervisor', '振机车间主管')
+) AS label(node_code, login, title)
+JOIN product_operation_node n ON n.code = label.node_code AND n.department_code = 'polishing'
+ORDER BY label.login;
 
 -- 每种归属只选一个代表工序。仓库部两种入库工序共用部门文员。
 WITH clerks AS (
@@ -61,16 +72,16 @@ SELECT username, display_name, 'production', department_code, 'clerk', 'scrypt$a
        clerk_scope, clerk_group_code, clerk_workshop_code
 FROM clerks ORDER BY username;
 
--- 冲压部预置账户关闭工艺路线和返修派工，保留普通派工、返修接收和复检。
+-- 冲压部预置账户关闭工艺路线和返修派工，保留普通派工、回料接收和复检。
 UPDATE users
 SET permissions = concat_ws(',',
     'department:work-order:view', 'material:view', 'stock:view', 'ledger:view',
     'stamp:input', 'stamp:output', 'grinding:assign', 'grinding:assignment-issue',
     'material-request:view', 'material-request:create',
-    'handoff:view', 'handoff:history', 'handoff:create', 'transfer:confirm', 'handoff:receive',
-    'repair:receive', 'repair:return', 'repair:result', 'stamp:reinspect',
-    'grinding:result', 'grinding:main-inspection', 'material:document',
-    'handoff:send', 'handoff:cancel', 'handoff:move-receive', 'handoff:scrap-in', 'ledger:reverse',
+    'handoff:view', 'handoff:history', 'handoff:create', 'return:receive', 'handoff:receive',
+    'repair:return', 'repair:result', 'stamp:reinspect',
+    'grinding:result', 'grinding:main-inspection', 'material:freeze-transfer', 'material:document',
+    'handoff:cancel', 'handoff:move-receive', 'handoff:scrap-in', 'ledger:reverse',
     'grinding:workers:view', 'grinding:processes:view',
     CASE WHEN position = 'supervisor' THEN 'grinding:workers:add' END,
     CASE WHEN position = 'supervisor' THEN 'grinding:processes:add' END,

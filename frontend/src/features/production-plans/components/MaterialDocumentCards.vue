@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import RefreshButton from '@/shared/layout/RefreshButton.vue'
 import { formatFactoryCode } from '@/shared/format/factoryCode'
 import { computed, ref, watch } from 'vue'
+import { useHandoffActions } from '../useHandoffActions'
 import { useAuthStore } from '@/stores/auth'
 import { HANDOFF_LIST_PERMISSIONS, QC_HANDOFF_ACTIONS } from '@/permission/constants'
 import { departmentNames } from '@/features/production-departments'
@@ -19,7 +21,6 @@ import PageControls from './PageControls.vue'
 const props = defineProps<{ includeQc: boolean; includeSales: boolean; kinds: Record<string, string> }>()
 const emit = defineEmits<{
   view: [row: MaterialDocument]
-  send: [row: MaterialDocument]
   receive: [row: MaterialDocument]
   cancel: [row: MaterialDocument]
 }>()
@@ -27,6 +28,7 @@ const keyword = ref('')
 const kind = ref('')
 type ShipmentCard = Shipment & { document_type: 'sales_shipment' }
 const auth = useAuthStore()
+const { canReceive, canCancel } = useHandoffActions()
 const canViewPending = props.includeSales || auth.hasPermission([
   ...HANDOFF_LIST_PERMISSIONS.filter(code => code !== 'handoff:history'),
   ...QC_HANDOFF_ACTIONS,
@@ -34,7 +36,7 @@ const canViewPending = props.includeSales || auth.hasPermission([
 const defaultState = canViewPending ? 'active' : 'all'
 const state = ref(defaultState)
 const states = computed(() => ({
-  ...(kind.value !== 'sales_shipment' && canViewPending && { pending: stateLabels.pending, unsent: stateLabels.unsent }),
+  ...(kind.value !== 'sales_shipment' && canViewPending && { pending: stateLabels.pending }),
   ...(kind.value !== 'sales_shipment' && auth.hasPermission('handoff:history')
     && { confirmed: stateLabels.confirmed, cancelled: stateLabels.cancelled }),
   ...(props.includeSales && (!kind.value || kind.value === 'sales_shipment') && {
@@ -48,7 +50,7 @@ const page = usePage((cursor, page_number) => readRows<MaterialDocument | Shipme
   before_no: cursor, page_number, include_qc: props.includeQc, include_sales: props.includeSales, descending: true,
   kind: kind.value || undefined, history: state.value === 'active' ? false : undefined,
   state: state.value === 'active' || state.value === 'all' ? undefined : state.value,
-}), [kind, state, () => props.includeQc, () => props.includeSales])
+}), [kind, state, () => props.includeQc, () => props.includeSales], 50, 'handoffs')
 defineExpose({ refresh: page.refresh })
 
 function materialRoute(row: MaterialDocument, line: MaterialDocument['lines'][number]) {
@@ -56,7 +58,10 @@ function materialRoute(row: MaterialDocument, line: MaterialDocument['lines'][nu
   const target = row.qc_node_code || line.target_operation
   const source = line.source_bin || (origin && operationName(origin)) || departmentNames[row.from_department_code]
   const destination = line.target_bin || (target && operationName(target)) || departmentNames[row.to_department_code]
-  return [[source, row.process_name].filter(Boolean).join(' · '), destination].join(' → ')
+  if (row.document_type === 'return_transfer') {
+    return source + ' → ' + [destination, line.next_step].filter(Boolean).join(' · ')
+  }
+  return [source, row.process_name].filter(Boolean).join(' · ') + ' → ' + destination
 }
 
 const rows = computed(() => localFilter(page.rows.value.map(row => row.document_type === 'sales_shipment'
@@ -87,7 +92,7 @@ const rows = computed(() => localFilter(page.rows.value.map(row => row.document_
       </ElSelect>
     </ElFormItem>
     <div class="search-actions">
-      <ElButton :loading="page.loading.value" @click="page.refresh()">刷新</ElButton>
+      <RefreshButton :loading="page.loading.value" @refresh="page.refresh()" />
     </div>
   </SearchFilters>
   <div v-loading="page.loading.value" class="ticket-list">
@@ -132,19 +137,20 @@ const rows = computed(() => localFilter(page.rows.value.map(row => row.document_
           </span>
         </template>
         <template #actions>
-          <ElButton v-if="row.can_send" type="primary" @click="emit('send', row)">确认</ElButton>
-          <ElButton v-if="row.can_confirm" type="primary" @click="emit('receive', row)">确认接收</ElButton>
-          <ElButton v-if="row.can_cancel" type="danger" plain @click="emit('cancel', row)">取消</ElButton>
+          <ElButton v-if="canReceive(row)" type="primary" @click="emit('receive', row)">确认接收</ElButton>
+          <ElButton v-if="canCancel(row)" type="danger" plain @click="emit('cancel', row)">取消</ElButton>
         </template>
         <div class="ticket-details">
           <div v-for="line in row.items" :key="line.line_no" class="ticket-line">
             <div class="material">
               <strong>{{ [line.item_code, line.item_name || line.product_name].filter(Boolean).join(' · ') }}</strong>
               <span v-if="line.product_code !== line.item_code" class="muted">{{ [formatFactoryCode(line), line.product_name].filter(Boolean).join(' · ') }}</span>
-              <span v-if="line.plan_no" class="muted">计划 {{ line.plan_no }} <ElTag v-if="line.frozen" type="warning" size="small">已冻结</ElTag></span>
+              <span v-if="line.plan_no" class="muted">计划 {{ line.plan_no }} <ElTag v-if="row.inspection_type === 'freeze'" type="primary" size="small">冻结转仓</ElTag><ElTag v-else-if="line.frozen" type="primary" size="small">已冻结</ElTag></span>
             </div>
             <strong class="route">{{ line.route }}</strong>
             <strong class="quantity">
+              <ElTag v-if="row.document_type === 'return_transfer'" size="small"
+                :type="line.result_type === 'repair' ? 'warning' : 'success'">{{ line.result_type === 'repair' ? '返修' : '合格' }}</ElTag>
               <template v-if="line.received_quantity != null">
                 实收 {{ line.received_quantity.toLocaleString('zh-CN') }} 件
                 <ElText v-if="line.received_quantity < line.quantity" type="danger">遗失 {{ line.quantity - line.received_quantity }} 件</ElText>
@@ -159,7 +165,7 @@ const rows = computed(() => localFilter(page.rows.value.map(row => row.document_
           <span>{{ row.departments }}</span>
           <span v-if="row.assignment_no">派工单 {{ row.assignment_no }}</span>
           <span v-if="row.request_no">领料申请 {{ row.request_no }}</span>
-          <span>开单 {{ row.sent_at ? '' : row.issuer_name }} {{ formatBusinessDateTime(row.created_at) }}</span>
+          <span v-if="row.created_at !== row.sent_at">开单 {{ row.sent_at ? '' : row.issuer_name }} {{ formatBusinessDateTime(row.created_at) }}</span>
           <span v-if="row.sent_at">发出 {{ row.issuer_name }} {{ formatBusinessDateTime(row.sent_at) }}</span>
           <span v-if="row.received_at">接收 {{ row.receiver_name }} {{ formatBusinessDateTime(row.received_at) }}</span>
         </footer>

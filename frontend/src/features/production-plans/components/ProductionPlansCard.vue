@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RefreshButton from '@/shared/layout/RefreshButton.vue'
+import { useSearchTerm } from '@/shared/table/useSearchTerm'
 import PlanActionButton from './PlanActionButton.vue'
 import { formatFactoryCode } from '@/shared/format/factoryCode'
 import QuantityPair from '@/shared/table/QuantityPair.vue'
@@ -45,14 +47,15 @@ const design = ref<PlanItem>()
 const documentNo = ref('')
 const busy = ref(false)
 const keyword = ref('')
+const term = useSearchTerm(keyword)
 const state = ref<PlanStatus>()
 const focused = ref(props.focus)
-watch([keyword, state], () => { focused.value = undefined })
+watch([term, state], () => { focused.value = undefined })
 watch(() => props.focus, focus => { focused.value = focus })
 const page = usePage<ProductionPlan>(async (cursor, pageNumber) => {
   if (focused.value) return { total: 1, data: [await queryPlan(props.kind, focused.value.planNo)] }
-  return queryPlans(props.kind, keyword.value.trim(), state.value, cursor, pageNumber)
-}, [keyword, state, focused, () => props.refreshVersion])
+  return queryPlans(props.kind, term.value, state.value, cursor, pageNumber)
+}, [term, state, focused, () => props.refreshVersion])
 const { rows, loading } = page
 
 function showSchedule(plan: ProductionPlan) {
@@ -100,7 +103,7 @@ function freeze(plan: ProductionPlan, item: PlanItem) {
     <template #title>{{ title }}</template>
     <template #actions>
       <ElButton v-if="focused" @click="focused = undefined">返回列表</ElButton>
-      <ElButton :loading="loading" @click="page.refresh">刷新</ElButton>
+      <RefreshButton :loading="loading" @refresh="page.refresh" />
       <slot name="actions" />
     </template>
     <template #filters>
@@ -119,11 +122,11 @@ function freeze(plan: ProductionPlan, item: PlanItem) {
                 <ElButton link type="primary" title="查看产品设计" @click="design = row">
                   {{ formatFactoryCode(row) }}
                 </ElButton>
-                <ElTag v-if="row.frozen" type="warning" size="small">已冻结</ElTag>
+                <ElTag v-if="row.frozen" type="primary" size="small">已冻结</ElTag>
               </template>
             </ElTableColumn>
-            <ElTableColumn prop="product_name" label="品名" min-width="160" show-overflow-tooltip />
-            <ElTableColumn v-if="kind === 'stocking'" label="物料" min-width="190" show-overflow-tooltip>
+            <ElTableColumn prop="product_name" label="品名" min-width="160" />
+            <ElTableColumn v-if="kind === 'stocking'" label="物料" min-width="190">
               <template #default="{ row }">
                 <span v-if="row.item_kind === 'finished'">{{ row.product_code }} · 成品</span>
                 <span v-else>{{ row.part_code }} · {{ row.part_name }}</span>
@@ -139,7 +142,7 @@ function freeze(plan: ProductionPlan, item: PlanItem) {
                 <span v-else>{{ row.first_due_date }} 至 {{ row.last_due_date }}</span>
               </template>
             </ElTableColumn>
-            <ElTableColumn v-if="hasItemActions(plan)" label="操作" min-width="155">
+            <ElTableColumn v-if="hasItemActions(plan)" label="操作" min-width="155" class-name="table-actions" :show-overflow-tooltip="false">
               <template #default="{ row }">
                 <PlanActionButton v-if="showSchedule(plan)" :frozen="row.frozen"
                   link @click="router.push({ name: 'department-work-orders', query: {
@@ -176,7 +179,7 @@ function freeze(plan: ProductionPlan, item: PlanItem) {
         </template>
       </ElTableColumn>
       <ElTableColumn v-if="kind === 'stocking'" prop="note" label="备注" min-width="140" />
-      <ElTableColumn label="操作" width="210" :fixed="compact ? false : 'right'" :show-overflow-tooltip="false">
+      <ElTableColumn label="操作" width="210" :fixed="compact ? false : 'right'" class-name="table-actions" :show-overflow-tooltip="false">
         <template #default="{ row }">
           <ElButton v-if="row.status === 'draft' && (kind === 'production'
             ? row.order_status === 'published' && auth.hasPermission(PLAN_PERMISSIONS.edit) && auth.hasPermission('order:view')

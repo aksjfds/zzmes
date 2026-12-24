@@ -2,14 +2,21 @@
 
 from uuid import uuid4
 
+from sqlalchemy import select
+
 from domain import permissions as p
+from domain.production_operations import QC_NODES
+from modules.engineering.node_api import planning_nodes
+from modules.planning.rebuilt_plan_queries import task_plan_statement
+from modules.planning.rebuilt_operation_access import freeze_transfer_available
 from domain.execution_rules import (
     InspectionTarget,
     expected_inputs,
     processing_complete,
     require_work_hours,
 )
-from domain.material_posting import MaterialLine, PostingBatch, ReservationCreate, SourceRef
+from domain.material_posting import MaterialLine, PostingBatch
+from modules.planning.rebuilt_document_stock import output_to_document
 
 from modules.errors import DomainError
 from modules.organization.planning_catalog import worker_reference
@@ -29,6 +36,7 @@ from modules.planning.rebuilt_execution_facts import (
     execution_rows,
     has_inspection_action,
     fact_values,
+    sent_fact_values,
     found,
     live_sources,
     operation_key,
@@ -150,6 +158,31 @@ def send_inspection(session, journal, actor, binding, config, payload):
     return _send(session, journal, actor, config.task, choices[0], sources, record.no)
 
 
+def send_freeze_transfer(session, journal, actor, payload):
+    task = found(session, OperationTask, payload.task_id)
+    require_task_access(session, actor, task, p.FREEZE_TRANSFER)
+    qc = planning_nodes(session).get(payload.qc_node_code)
+    if payload.qc_node_code not in QC_NODES or not qc or qc.department_code != "qc" or not qc.workshop_code:
+        raise DomainError("freeze_qc_invalid", "请选择品质部的质检工序")
+    plan = session.execute(task_plan_statement(OperationTask.id).where(OperationTask.id == task.id)).first()
+    balance = found(session, StockInOperation, payload.balance_id)
+    if (not plan or balance.task_id != task.id or balance.department_code != task.department_code
+            or not freeze_transfer_available(
+                department=task.department_code, plan_type=task.plan_type, status=plan.status, frozen=plan.frozen,
+                work_status=balance.work_status, quality=balance.quality_status,
+                worker=balance.processing_worker_code, inspector=balance.inspection_worker_code)):
+        raise DomainError("freeze_transfer_unavailable", "仅冻结计划的空闲物料可转仓，请刷新物料", status_code=409)
+    if balance.quantity != payload.quantity:
+        raise DomainError("freeze_quantity_changed", "转仓必须整行发出，请刷新后核对数量", status_code=409)
+    target = InspectionTarget(task.id, "freeze", payload.qc_node_code, qc.workshop_code)
+    sources = fifo_groups(session, {balance.id: (balance.id, payload.quantity)}, "operation")[balance.id]
+    result = _send(session, journal, actor, task, target, sources, None)
+    # Recheck under the posting locks in case another receipt increased the balance during allocation.
+    if session.scalar(select(StockInOperation.quantity).where(StockInOperation.id == balance.id)) != 0:
+        raise DomainError("freeze_quantity_changed", "物料数量已变化，请刷新后整行转仓", status_code=409)
+    return result
+
+
 def send_main_inspection(session, journal, actor, config, payload):
     task = found(session, OperationTask, payload.task_id)
     require_task_access(session, actor, task, p.MAIN_INSPECTION)
@@ -171,7 +204,7 @@ def send_main_inspection(session, journal, actor, config, payload):
 
 
 def _create_inspection(session, journal, actor, task, destination, record_no, number, stock_id, quantity):
-    inspection = Inspection(no=number, **fact_values(journal, actor), processing_record_no=record_no,
+    inspection = Inspection(no=number, **sent_fact_values(journal, actor), processing_record_no=record_no,
                             task_id=task.id, stock_id=stock_id,
                             quantity=quantity,
                             qc_task_id=destination.qc_task_id, inspection_type=destination.inspection_type,
@@ -187,16 +220,12 @@ def _send(session, journal, actor, task, destination, sources, record_no):
     keys = [operation_key(source.balance, processing_worker_code=None, work_status="pending_inspection")
             for source in sources]
     lines, outputs = move_sources(sources, keys)
-    reservations = tuple(
-        ReservationCreate(None, SourceRef(local_line_no=credit_no), quantity, inspection_no=number)
-        for credit_no, _, quantity in outputs
-    )
     inspection = _create_inspection(session, journal, actor, task, destination, record_no, number,
                                     sources[0].balance.stock_id, sum(source.quantity for source in sources))
     session.add_all([InspectionSource(inspection_no=number, stock_in_operation_id=source.balance.id,
                                       source_ledger_line_id=source.source_ledger_line_id, quantity=source.quantity)
                      for source in sources])
-    journal.post(PostingBatch(materials=lines, reservations=reservations))
+    output_to_document(session, journal, lines, outputs, inspection_no=number)
     return outcome("inspection", inspection.no, task.id, inspection.quantity)
 
 
@@ -218,10 +247,10 @@ def create_stamp_output(session, journal, actor, config, payload):
     _create_inspection(session, journal, actor, task, target, None, number, stock_id, payload.quantity)
     balance = OperationKey(stock_id, task.id, task.department_code, progress_id, None, None,
                            "pending_inspection", "unclassified")
-    posted = journal.post(PostingBatch(
-        materials=(MaterialLine(balance, payload.quantity),),
-        reservations=(ReservationCreate(None, SourceRef(local_line_no=1), payload.quantity, inspection_no=number),),
-    ))
+    posted = output_to_document(
+        session, journal, (MaterialLine(balance, payload.quantity),),
+        ((1, balance, payload.quantity),), inspection_no=number,
+    )
     # Direct output originates on this inspection credit, without an earlier input or assignment.
     line = session.get(OperationLedgerLine, posted.material_line_ids[0])
     session.add(InspectionSource(inspection_no=number, stock_in_operation_id=line.stock_in_operation_id,

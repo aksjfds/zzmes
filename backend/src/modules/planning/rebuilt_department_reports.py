@@ -101,9 +101,12 @@ def _dispatch_report(session, actor, department, filters):
     facts = dispatch_facts()
     process = staff_labels_projection("processes")
     worker = staff_labels_projection("workers")
-    query = select(facts, process.c.workshop_code, process.c.name.label("process_name"), worker.c.name.label("worker_name"))
-    query, tasks, labels = _join_task(query.select_from(facts), facts.c.task_id)
-    query = query.add_columns(*_identity(tasks, labels)).join(process, process.c.code == facts.c.process_code).join(
+    workshop = case((process.c.group_code == "G-ASSEMBLY", worker.c.workshop_code),
+                    else_=process.c.workshop_code).label("workshop_code")
+    query = select(facts, workshop, process.c.name.label("process_name"), worker.c.name.label("worker_name"))
+    query = query.select_from(facts).join(Stock, Stock.id == facts.c.output_stock_id)
+    query, tasks, labels = _join_task(query, facts.c.task_id, Stock.item_code)
+    query = query.add_columns(*_identity(tasks, labels, Stock.item_code)).join(process, process.c.code == facts.c.process_code).join(
         worker, worker.c.code == facts.c.worker_code,
     ).where(tasks.c.department_code == department,
             record_visibility(session, actor, facts.c.record_kind, facts.c.record_no))
@@ -137,8 +140,9 @@ def _quality_report(session, actor, filters):
     workers = staff_labels_projection("workers")
     processes = staff_labels_projection("processes")
     query = select(facts, workers.c.name.label("inspector_name")).select_from(facts)
-    query, tasks, labels = _join_task(query, facts.c.task_id)
-    query = query.add_columns(*_identity(tasks, labels)).outerjoin(
+    query = query.join(Stock, Stock.id == facts.c.output_stock_id)
+    query, tasks, labels = _join_task(query, facts.c.task_id, Stock.item_code)
+    query = query.add_columns(*_identity(tasks, labels, Stock.item_code)).outerjoin(
         workers, workers.c.code == facts.c.inspector_worker_code,
     ).outerjoin(processes, processes.c.code == facts.c.process_code).where(
         facts.c.inspection_no.is_not(None),

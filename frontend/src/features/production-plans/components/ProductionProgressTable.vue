@@ -37,7 +37,7 @@ const rows = computed(() => props.data.map(row => ({
     <ElTableColumn label="计划号" min-width="125">
       <template #default="{ row }">
         <TableIdentity :primary="row.plan_no" :secondary="row.kind" />
-        <ElTag v-if="row.frozen" type="warning" size="small">已冻结</ElTag>
+        <ElTag v-if="row.frozen" type="primary" size="small">已冻结</ElTag>
       </template>
     </ElTableColumn>
     <ElTableColumn label="客户 / 客户单号" min-width="145">

@@ -1,6 +1,7 @@
 import hashlib
 import secrets
 
+from domain.production_scope import requires_production_scope
 from modules.identity.permissions import account_department, account_permissions
 from modules.identity.persistence import User
 from modules.identity.repository import find_user_for_login
@@ -24,7 +25,7 @@ def verify_password(password: str, encoded: str) -> bool:
 
 
 def serialize_user(user: User, workshop_codes: list[str] | None, operation_node_codes: list[str] | None) -> dict:
-    is_production_clerk = user.department_code is not None and user.position == 'clerk'
+    scoped = requires_production_scope(user.department_code, user.position)
     return {
         "id": user.id,
         "username": user.username,
@@ -32,8 +33,8 @@ def serialize_user(user: User, workshop_codes: list[str] | None, operation_node_
         "is_system": user.is_system,
         "role": user.role,
         "department_code": user.department_code,
-        "workshop_codes": sorted(workshop_codes or ()) if is_production_clerk else None,
-        "operation_node_codes": sorted(operation_node_codes or ()) if is_production_clerk else None,
+        "workshop_codes": sorted(workshop_codes or ()) if scoped else None,
+        "operation_node_codes": sorted(operation_node_codes or ()) if scoped else None,
         "account_department": account_department(user),
         "position": user.position,
         "permissions": account_permissions(user),

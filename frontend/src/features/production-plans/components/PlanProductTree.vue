@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RefreshButton from '@/shared/layout/RefreshButton.vue'
+import { useRefreshCooldown } from '@/shared/layout/useRefreshCooldown'
 import PlanActionButton from './PlanActionButton.vue'
 import { formatFactoryCode } from '@/shared/format/factoryCode'
 import { errorMessage, showActionError } from '@/shared/feedback/actionMessage'
@@ -102,6 +104,8 @@ async function saveSchedule() {
 const percentage = computed(() => quantityPercentage(props.product.completed_quantity, props.product.quantity))
 const regionId = computed(() => `product-route-${props.product.id}`)
 const status = computed(() => props.plan.status === 'completed' ? '已完成' : props.product.frozen ? '已冻结' : '已发布')
+
+const refreshCooldown = useRefreshCooldown()
 </script>
 
 <template>
@@ -110,11 +114,11 @@ const status = computed(() => props.plan.status === 'completed' ? '已完成' : 
       <ElProgress class="progress-tree-fill" :percentage="percentage" :stroke-width="80" :show-text="false" color="var(--erp-success-soft)" aria-hidden="true" />
       <h3><button type="button" class="product-toggle" :aria-expanded="expanded" :aria-controls="regionId" :aria-label="`${formatFactoryCode(product)} ${product.product_name}，成品入库${product.completed_quantity}件，目标${product.quantity}件，进度${percentage}%`" @click="$emit('toggle')"><AppIcon name="arrow" class="toggle-icon" /><span class="product-identity"><strong>{{ formatFactoryCode(product) }} · {{ product.product_name }}</strong><span>订单数 {{ product.order_quantity }}<span class="meta-divider">/</span>计划数 {{ product.quantity }}<span class="meta-divider">·</span>{{ product.materials.length }} 项物料<span class="meta-divider">·</span><span class="completed-quantity">成品入库 {{ product.completed_quantity }} / {{ product.quantity }}</span></span></span></button></h3>
       <PlanActionButton v-if="showSchedule" :frozen="product.frozen" :plain="!editing" :loading="saving || routeLoading" @click="editing ? saveSchedule() : startScheduling()">{{ editing ? '保存' : '排产' }}</PlanActionButton>
-      <ElTag class="plan-status" :type="product.frozen ? 'warning' : 'info'" effect="plain">{{ status }}</ElTag>
+      <ElTag class="plan-status" :type="product.frozen ? 'primary' : 'info'" effect="plain">{{ status }}</ElTag>
     </header>
     <div v-if="expanded" :id="regionId" v-loading="routeLoading" class="product-routes" role="region" :aria-label="`${formatFactoryCode(product)} ${product.product_name}生产路线`">
       <ElAlert v-if="routeError" :title="routeError" type="error" :closable="false" />
-      <ElButton v-if="routeError" link @click="loadRoutes">刷新</ElButton>
+      <RefreshButton v-if="routeError" link :cooldown="refreshCooldown" @refresh="loadRoutes" />
       <MaterialRouteProgress v-for="material in details" :key="material.code" :material="material" :editing="editing && canSchedule" :saving="saving" :dates="draftDates" @date-changed="changeDate" />
       <ElEmpty v-if="!routeLoading && !routeError && !details.length" description="暂无路线节点" :image-size="56" />
     </div>

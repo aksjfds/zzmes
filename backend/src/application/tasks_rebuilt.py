@@ -81,7 +81,9 @@ def _matches_workshops(members, target, allowed):
     local = [member for member in members if member.department_code == target.department_code]
     return bool(local) and all(
         (target.group_code is None or member.group_code == target.group_code)
-        and (allowed is None or member.workshop_code in allowed)
+        and (allowed is None or member.workshop_code in allowed or (
+            member.workshop_code is None and member.group_code == target.group_code == "G-ASSEMBLY" and bool(allowed)
+        ))
         for member in local
     )
 

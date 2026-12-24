@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RefreshButton from '@/shared/layout/RefreshButton.vue'
+import { invalidateQueries } from '@/api/queryReuse'
 import { DialogSection, ComplexFormDialog } from '@/shared/dialog'
 import { localFilter } from '@/shared/table/localFilter'
 import DataTableCard from '@/shared/layout/DataTableCard.vue'
@@ -8,6 +10,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useRoute, useRouter } from 'vue-router'
 import { getApiErrorDetail } from '@/api/request'
 import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
+import { useTabRefresh } from '../api/tabQueries'
 import { queryBoard, type BoardPlan } from '../api/progress'
 import PlanProductTree from './PlanProductTree.vue'
 import ProductionReportDialog from './ProductionReportDialog.vue'
@@ -20,9 +23,14 @@ function queryId(value: unknown) {
   const id = Number(value)
   return Number.isSafeInteger(id) && id > 0 ? id : undefined
 }
-const focusPlanNo = computed(() => typeof route.query.plan_no === 'string' ? route.query.plan_no : undefined)
-const orderNo = computed(() => typeof route.query.order_no === 'string' ? route.query.order_no : undefined)
-const focusPlanItemId = computed(() => queryId(route.query.planItemId))
+// 离开看板时路由会清除定位参数，保留本页的定位和筛选。
+const link = ref(route.query)
+watch(() => route.query, query => {
+  if (query.view === 'progress' && query.kind !== 'stocking' && (query.plan_no || query.order_no)) link.value = query
+})
+const focusPlanNo = computed(() => typeof link.value.plan_no === 'string' ? link.value.plan_no : undefined)
+const orderNo = computed(() => typeof link.value.order_no === 'string' ? link.value.order_no : undefined)
+const focusPlanItemId = computed(() => queryId(link.value.planItemId))
 type ScheduleTarget = { startScheduling: () => void }
 const productTrees = new Map<string, ScheduleTarget>()
 let consumedSchedule: string | undefined
@@ -46,15 +54,15 @@ function toggleProduct(planNumber: string, planItemId: number) {
   expandedProducts.value = next
 }
 const pageSize = 20
+const requestBoard = useTabRefresh('progress', load)
 let active = true, revision = 0
 let loadedPage = 0
 async function load() {
   const current = ++revision; loading.value = true; error.value = ''
   try {
     const beforeNo = page.value === loadedPage + 1 ? plans.value.at(-1)?.no : undefined
-    const result = await queryBoard({
-      page: page.value, before_no: beforeNo, plan_no: focusPlanNo.value, order_no: orderNo.value,
-    })
+    const params = { page: page.value, before_no: beforeNo, plan_no: focusPlanNo.value, order_no: orderNo.value }
+    const result = await queryBoard(params)
     if (!active || current !== revision) return
     loadedPage = page.value
     revisionKey.value++
@@ -68,7 +76,7 @@ async function load() {
       await nextTick()
       if (active && current === revision) {
         document.getElementById(productAnchor(planNumber, planItemId))?.scrollIntoView({ block: 'nearest' })
-        const intent = typeof route.query.schedule === 'string' ? route.query.schedule : undefined
+        const intent = typeof link.value.schedule === 'string' ? link.value.schedule : undefined
         if (intent && intent !== consumedSchedule) {
           const target = productTrees.get(productKey(planNumber, planItemId))
           if (target) { consumedSchedule = intent; target.startScheduling() }
@@ -87,10 +95,11 @@ async function load() {
   finally { if (active && current === revision) loading.value = false }
 }
 function showAllOrders() {
+  link.value = {}
   keyword.value = ''
   void router.replace({ query: { ...route.query, order_no: undefined, plan_no: undefined, planItemId: undefined, schedule: undefined } })
 }
-watch([focusPlanNo, orderNo, focusPlanItemId, () => route.query.schedule], ([planNumber]) => {
+watch([focusPlanNo, orderNo, focusPlanItemId, () => link.value.schedule], ([planNumber]) => {
   loadedPage = 0
   plans.value = []
   total.value = 0
@@ -98,9 +107,9 @@ watch([focusPlanNo, orderNo, focusPlanItemId, () => route.query.schedule], ([pla
   revealTarget = planNumber !== undefined
   page.value = 1
   expandedProducts.value = new Set()
-  void load()
+  requestBoard()
 })
-onMounted(load)
+onMounted(requestBoard)
 onBeforeUnmount(() => { active = false; revision++; productTrees.clear() })
 const localPlans = computed(() => localFilter(plans.value, keyword.value,
   ['no', 'product_code', 'product_name', 'item_code', 'item_name']))
@@ -108,7 +117,7 @@ const localPlans = computed(() => localFilter(plans.value, keyword.value,
 <template>
   <SearchFilters v-model:search="keyword" placeholder="计划号 / 产品 / 配件" aria-label="生产计划搜索">
     <div class="search-actions">
-      <ElButton :loading="loading" @click="load">刷新</ElButton>
+      <RefreshButton :loading="loading" @refresh="invalidateQueries(); load()" />
       <ElButton v-if="auth.hasPermission('plan:report-export')" :disabled="loading" @click="reportDialog = true">导出报表</ElButton>
       <ElButton v-if="focusPlanNo || orderNo" @click="showAllOrders">全部计划</ElButton>
     </div>
@@ -127,7 +136,7 @@ const localPlans = computed(() => localFilter(plans.value, keyword.value,
   <ElPagination v-model:current-page="page" :page-size="pageSize" :total="total" @current-change="load" layout="prev, pager, next, total" />
   <ComplexFormDialog v-model="reportDialog" title="导出报表" size="lg" cancel-text="关闭">
     <DialogSection title="报表范围">
-      <ProductionReportDialog :initial-plan-no="keyword || focusPlanNo" />
+      <ProductionReportDialog in-dialog :initial-plan-no="keyword || focusPlanNo" />
     </DialogSection>
   </ComplexFormDialog>
 

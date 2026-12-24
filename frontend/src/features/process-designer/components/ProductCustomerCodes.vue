@@ -72,7 +72,7 @@ onMounted(loadCustomers)
         <ElInput v-else v-model="row.customer_product_code" maxlength="200" :disabled="saving" />
       </template>
     </ElTableColumn>
-    <ElTableColumn v-if="!readonly" label="操作" width="90">
+    <ElTableColumn v-if="!readonly" label="操作" width="90" class-name="table-actions" :show-overflow-tooltip="false">
       <template #default="{ $index }">
         <ElButton link type="danger" :disabled="saving" @click="codes.splice($index, 1)">删除</ElButton>
       </template>

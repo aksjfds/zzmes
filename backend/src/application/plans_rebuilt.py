@@ -11,7 +11,9 @@ from modules.customer_orders.rebuilt_order_api import lock_open_order, lock_orde
 from modules.engineering.api import lock_rebuilt_product
 from modules.engineering.node_api import planning_nodes
 from modules.engineering.rebuilt_planning_api import (
+    assembly_defaults,
     read_published_design,
+    read_published_designs,
 )
 from modules.errors import DomainError
 from modules.planning import plan_api as api
@@ -29,7 +31,7 @@ def _designs(session, items):
     keys = {_edition_key(item) for item in items}
     for product_code in sorted({key[0] for key in keys}):
         lock_rebuilt_product(session, product_code, shared=True)
-    return {key: read_published_design(session, key) for key in sorted(keys)}
+    return read_published_designs(session, keys)
 
 
 def execution_catalog(rows):
@@ -90,6 +92,10 @@ def _publish_tasks(session, kind, plan, designs):
             "plan_type": kind, "plan_id": item.id, "product_code": key[0], "version": key[1], "edition": key[2],
             "route_id": design.route_id, **asdict(task),
         } for task in route.tasks)
+    assembly = [task for task in tasks if task["operation_node_code"] == "OP-ASSEMBLY"]
+    defaults = assembly_defaults(session, {task["product_code"] for task in assembly})
+    for task in assembly:
+        task["process_set_id"] = defaults[task["product_code"]]
     return tasks
 
 

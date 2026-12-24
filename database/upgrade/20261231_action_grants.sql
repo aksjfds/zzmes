@@ -16,7 +16,6 @@ WITH original AS (
             ('grinding:processes:view', dept <> 'warehouse' AND (position = 'clerk' OR 'grinding:processes:manage' = ANY(codes))),
             ('grinding:workers:add', 'grinding:workers:manage' = ANY(codes)),
             ('grinding:processes:add', 'grinding:processes:manage' = ANY(codes)),
-            ('handoff:send', role = 'production'),
             ('handoff:cancel', role = 'production'),
             ('ledger:reverse', role IN ('production','business')),
             ('handoff:scrap-in', 'handoff:create' = ANY(codes)),

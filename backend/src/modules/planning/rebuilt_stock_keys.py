@@ -3,7 +3,7 @@
 from dataclasses import asdict, dataclass
 from typing import Literal
 
-LocationType = Literal["operation", "warehouse", "transit"]
+LocationType = Literal["operation", "warehouse", "document"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,27 +33,19 @@ class WarehouseKey:
 
 
 @dataclass(frozen=True, slots=True)
-class TransitKey:
-    move_line_id: int
+class DocumentStockKey:
+    created_ledger_no: str
     stock_id: int
-    source_location_type: str
-    source_task_id: int | None
-    source_warehouse_code: str | None
-    target_location_type: str
-    target_task_id: int | None
-    target_warehouse_code: str | None
-    progress_id: int
-    quality_status: str
 
 
-type BalanceKey = OperationKey | WarehouseKey | TransitKey
+type BalanceKey = OperationKey | WarehouseKey | DocumentStockKey
 type BalanceTarget = BalanceRef | BalanceKey
 
 
 def location_type(key: BalanceTarget) -> LocationType:
     if isinstance(key, BalanceRef):
         return key.location_type
-    return {OperationKey: "operation", WarehouseKey: "warehouse", TransitKey: "transit"}[type(key)]
+    return {OperationKey: "operation", WarehouseKey: "warehouse", DocumentStockKey: "document"}[type(key)]
 
 
 def dimension_values(key: BalanceKey) -> dict:

@@ -7,6 +7,7 @@ import { HANDOFF_LIST_PERMISSIONS } from '@/permission/constants'
 import { operationName } from '@/features/process-designer'
 import { departmentNames } from '@/features/production-departments'
 import type { MaterialDocument } from './api/materials'
+import { useHandoffActions } from './useHandoffActions'
 import { listenForHandoffScans } from './handoffScanInput'
 
 export const scannedHandoff: InjectionKey<ShallowRef<MaterialDocument | undefined>> = Symbol('scannedHandoff')
@@ -30,6 +31,7 @@ function hasOpenDialog() {
 
 export function useHandoffScanner() {
   const auth = useAuthStore()
+  const { hasReceiveGrant, canReceive } = useHandoffActions()
   const router = useRouter()
   const pending = shallowRef<MaterialDocument>()
   provide(scannedHandoff, pending)
@@ -37,7 +39,7 @@ export function useHandoffScanner() {
 
   watch(() => auth.user, (user, _, cleanup) => {
     if (user?.role !== 'production' || !user.department_code || user.department_code === 'purchase' || !auth.hasPermission([
-      ...HANDOFF_LIST_PERMISSIONS, 'qc:receive', 'qc:history', 'transfer:confirm', 'repair:receive',
+      ...HANDOFF_LIST_PERMISSIONS, 'qc:receive', 'qc:history', 'return:receive',
     ])) return
     const department = user.department_code
     let request: AbortController | undefined
@@ -66,8 +68,9 @@ export function useHandoffScanner() {
         if (!row || row.no !== number) return message(missing)
         if (row.state === 'cancelled') return message('单据已取消，请联系发料方核对')
         if (row.state === 'confirmed') return message('单据已接收，无需重复扫码')
-        if (!row.sent_at) return message('单据尚未发出，请联系发料方确认发出')
-        if (row.to_department_code !== department || !row.can_confirm) return message(direction(row))
+        if (row.to_department_code !== department) return message(direction(row))
+        if (!hasReceiveGrant(row)) return message('当前账号无权接收此类单据，请联系主管')
+        if (!canReceive(row)) return message(direction(row))
         const path = '/departments/' + encodeURIComponent(department) + '/work-orders'
         const current = router.currentRoute.value
         if (current.path !== path || current.query.view !== 'handoffs') {

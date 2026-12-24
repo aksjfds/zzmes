@@ -52,17 +52,19 @@ CREATE INDEX idx_worker_department_code_code ON worker (department_code, code);
 CREATE INDEX idx_worker_workshop_code_code ON worker (workshop_code, code);
 
 CREATE TABLE process (
+    group_code TEXT,
     code TEXT NOT NULL,
     name TEXT NOT NULL,
     department_code TEXT NOT NULL,
     workshop_code TEXT,
     enabled BOOLEAN NOT NULL DEFAULT TRUE,
     PRIMARY KEY (code),
-    CONSTRAINT ck_process_placement CHECK ((department_code = 'outsource') = (workshop_code IS NULL)),
+    CONSTRAINT ck_process_placement CHECK ((department_code = 'outsource' AND workshop_code IS NULL AND group_code IS NULL) OR (department_code <> 'outsource' AND num_nonnulls(workshop_code, group_code) = 1)),
     CONSTRAINT ck_process_btrim_1 CHECK (btrim(code) <> ''),
     CONSTRAINT uq_process_code_workshop_code UNIQUE (code, workshop_code)
 );
 
+CREATE INDEX idx_process_group_department ON process (group_code, department_code);
 CREATE INDEX idx_process_workshop_code_code ON process (workshop_code, code);
 CREATE INDEX idx_process_department_code_code ON process (department_code, code);
 
@@ -92,7 +94,8 @@ CREATE TABLE users (
     CONSTRAINT ck_users_is_system_8 CHECK ((is_system AND position = 'administrator') OR (NOT is_system AND (position IN ('supervisor', 'clerk') OR (position = 'archived' AND deleted_at IS NOT NULL AND NOT enabled AND password_hash IS NULL AND permissions IS NULL)))),
     CONSTRAINT ck_users_deleted_at_11 CHECK ((deleted_at IS NULL OR NOT enabled) AND (NOT is_system OR enabled)),
     CONSTRAINT ck_users_clerk_scope CHECK (
-        (clerk_scope IS NOT NULL) = (role = 'production' AND position = 'clerk' AND deleted_at IS NULL)
+        (clerk_scope IS NOT NULL) = (role = 'production' AND (position = 'clerk' OR (position = 'supervisor' AND department_code = 'polishing')) AND deleted_at IS NULL)
+        AND (position <> 'supervisor' OR clerk_scope IS NULL OR clerk_scope IN ('group', 'workshop'))
         AND (clerk_scope IS NULL OR clerk_scope IN ('department', 'group', 'workshop'))
         AND (clerk_group_code IS NOT NULL) = (clerk_scope IS NOT DISTINCT FROM 'group')
         AND (clerk_workshop_code IS NOT NULL) = (clerk_scope IS NOT DISTINCT FROM 'workshop')
@@ -103,7 +106,7 @@ CREATE TABLE users (
 CREATE INDEX idx_users_clerk_group ON users (clerk_group_code, department_code);
 CREATE INDEX idx_users_clerk_workshop ON users (clerk_workshop_code, department_code);
 CREATE INDEX idx_users_department_code ON users (department_code);
-CREATE UNIQUE INDEX uq_users_coalesce_department_code_role_active ON users ((COALESCE(department_code, role))) WHERE enabled AND position = 'supervisor';
+CREATE UNIQUE INDEX uq_users_coalesce_department_code_role_active ON users ((COALESCE(department_code, role)), (COALESCE(clerk_scope, 'department')), (COALESCE(clerk_group_code, clerk_workshop_code, ''))) WHERE enabled AND position = 'supervisor';
 CREATE UNIQUE INDEX uq_users_role_active ON users (role) WHERE is_system;
 
 CREATE TABLE user_sessions (

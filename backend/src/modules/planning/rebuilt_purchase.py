@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 
 from domain import permissions as p
 from domain.material_moves import require_warehouse_purpose, warehouse_purpose
@@ -33,7 +33,7 @@ def _open_orders(session, ids):
     return result
 
 
-def purchase_options(session, actor, after_id, limit):
+def purchase_options(session, actor, after_id, limit, keyword=""):
     require_department_operation(actor, "warehouse", p.PURCHASE_RECEIVE)
     task = OperationTask
     labels = material_labels_projection()
@@ -43,9 +43,12 @@ def purchase_options(session, actor, after_id, limit):
         labels.c.product_code == task.product_code, labels.c.version == task.version, labels.c.item_code == task.item_code,
     )).where(task.operation_node_code == "OP-BUY", task.department_code == "purchase", task.item_kind == "part",
              task.id > after_id).subquery()
-    rows = session.execute(select(tasks).where(
-        tasks.c.status == "published",
-    ).order_by(tasks.c.id).limit(limit + 1)).mappings().all()
+    query = select(tasks).where(tasks.c.status == "published")
+    if keyword:
+        query = query.where(or_(*(field.icontains(keyword, autoescape=True) for field in (
+            tasks.c.plan_no, tasks.c.product_code, tasks.c.item_code, tasks.c.item_name,
+        ))))
+    rows = session.execute(query.order_by(tasks.c.id).limit(limit + 1)).mappings().all()
     orders = _open_orders(session, [row.id for row in rows[:limit]])
     fields = ("id", "plan_no", "frozen", "product_code", "version", "edition", "item_code", "item_name", "task_quantity")
     bins = session.scalars(select(WarehouseBin).where(

@@ -1,7 +1,10 @@
 """Lock actual business documents at L4, after order, configuration and task state locks."""
 
 from dataclasses import dataclass
+from itertools import groupby
 from typing import Literal
+
+from sqlalchemy import select
 
 from modules.errors import DomainError
 from modules.planning.persistence_rebuilt_execution import (
@@ -38,11 +41,15 @@ class DocumentKey:
 
 def lock_material_documents(session, keys):
     records = {}
-    for key in sorted(set(keys)):
-        if key.kind not in _DOCUMENT_MODELS:
+    for kind, group in groupby(sorted(set(keys)), key=lambda key: key.kind):
+        model = _DOCUMENT_MODELS.get(kind)
+        if model is None:
             raise DomainError("operation_document_kind_invalid", "不支持的业务单据类型")
-        record = session.get(_DOCUMENT_MODELS[key.kind], key.number, with_for_update=True, populate_existing=True)
-        if record is None:
+        numbers = [key.number for key in group]
+        # Preserve the previous Python lock order regardless of database locale.
+        query = select(model).where(model.no.in_(numbers)).order_by(model.no.collate("C"))
+        rows = session.scalars(query.with_for_update().execution_options(populate_existing=True)).all()
+        if len(rows) != len(numbers):
             raise DomainError("operation_document_not_found", "业务单据不存在", status_code=404)
-        records[key] = record
+        records.update((DocumentKey(kind, row.no), row) for row in rows)
     return records

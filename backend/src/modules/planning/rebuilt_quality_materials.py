@@ -21,7 +21,7 @@ from modules.planning.rebuilt_record_scope import inspection_visibility, result_
 def direct_scrap_results(session, actor, *, balances=None, numbers=None):
     output, source, balance = InspectionResultOutput, StockSourceBalance, StockInOperation
     result = InspectionResult
-    remaining = func.sum(source.remaining_quantity - source.reserved_quantity)
+    remaining = func.sum(source.remaining_quantity)
     claimed = select(MaterialMoveLine.id).where(
         MaterialMoveLine.inspection_result_no == result.no, MaterialMoveLine.result_type == "scrap",
     ).exists()
@@ -46,7 +46,7 @@ def _available_results(session, actor, kinds):
     result, ticket = InspectionResult, Inspection
     passed = output.result_type == "passed"
     expected = case((passed, result.passed_quantity), else_=result.scrap_quantity)
-    remaining = func.sum(source.remaining_quantity - source.reserved_quantity)
+    remaining = func.sum(source.remaining_quantity)
     claimed = select(MaterialMoveLine.id).where(
         MaterialMoveLine.inspection_result_no == result.no,
         MaterialMoveLine.result_type == output.result_type,
@@ -54,6 +54,7 @@ def _available_results(session, actor, kinds):
     return select(
         func.min(output.id).label("id"), result.no.label("result_no"), result.stock_id,
         output.result_type, ticket.task_id, ticket.qc_task_id, remaining.label("quantity"),
+        ticket.no.label("inspection_no"), ticket.qc_node_code, ticket.inspection_type,
         func.array_agg(aggregate_order_by(balance.progress_id.distinct(), balance.progress_id)).label("progress_ids"),
     ).select_from(output).join(result, result.no == output.inspection_result_no).join(
         ticket, ticket.no == result.inspection_no,
@@ -63,23 +64,30 @@ def _available_results(session, actor, kinds):
         inspection_visibility(session, actor), output.result_type.in_(kinds), ~claimed,
         balance.department_code == "qc", balance.task_id == ticket.qc_task_id,
         balance.stock_id == result.stock_id, balance.quality_status == output.result_type,
-        or_(and_(passed, ticket.inspection_type == "main", balance.work_status == "idle"),
+        or_(and_(passed, ticket.inspection_type.in_(("main", "freeze")), balance.work_status == "idle"),
             and_(output.result_type == "scrap", balance.work_status == "pending_scrap")),
     ).group_by(
         result.no, result.stock_id, result.passed_quantity, result.scrap_quantity,
-        output.result_type, ticket.task_id, ticket.qc_task_id,
+        output.result_type, ticket.task_id, ticket.qc_task_id, ticket.no, ticket.qc_node_code, ticket.inspection_type,
     ).having(remaining == expected, remaining > 0)
 
 
-def _inbound_groups(source):
+def _inbound_groups(source, *, preview=False):
     results = source.c
     tasks = task_plan_statement(
         OperationTask.id, OperationTask.node_code, StockingPlanItem.entry_point_code,
     ).subquery()
     # 报废只进报废仓。合格料保留实际路线节点和备料指定入库点，避免混开。
     passed = results.result_type == "passed"
+    details = []
+    if preview:
+        line = func.json_build_object(
+            "plan_no", tasks.c.plan_no, "inspection_no", results.inspection_no,
+            "qc_node_code", results.qc_node_code, "quantity", results.quantity,
+        )
+        details.append(func.json_agg(aggregate_order_by(line, results.result_no)).label("sources"))
     return select(
-        func.min(results.id).label("id"), results.stock_id, results.result_type,
+        *details, func.min(results.id).label("id"), results.stock_id, results.result_type,
         func.sum(results.quantity).label("quantity"),
         func.array_agg(tasks.c.plan_no.distinct()).filter(tasks.c.frozen).label("frozen_plan_nos"),
         func.array_agg(aggregate_order_by(results.result_no, results.result_no)).label("result_nos"),
@@ -90,6 +98,7 @@ def _inbound_groups(source):
         results.stock_id, results.result_type, results.progress_ids,
         case((passed, tasks.c.node_code)), case((passed, OperationTask.node_code)),
         case((passed, tasks.c.entry_point_code)),
+        case((results.inspection_type == "freeze", results.task_id)),
     )
 
 
@@ -100,10 +109,10 @@ def list_quality_materials(session, actor, *, page_number=None, cursor=None, lim
     kinds = [kind for kind, grant in (("passed", p.QC_IN), ("scrap", p.QC_SCRAP))
              if grant in actor.permissions or p.MATERIAL_VIEW in actor.permissions]
     results = _available_results(session, actor, kinds).subquery()
-    groups = _inbound_groups(results).subquery()
+    groups = _inbound_groups(results, preview=True).subquery()
     labels = material_labels_projection()
     query = select(
-        groups.c.id, groups.c.result_type, groups.c.result_nos, groups.c.plan_nos, groups.c.frozen_plan_nos, groups.c.quantity,
+        groups.c.id, groups.c.sources, groups.c.result_type, groups.c.result_nos, groups.c.plan_nos, groups.c.frozen_plan_nos, groups.c.quantity,
         Stock.product_code, Stock.version, Stock.edition, Stock.item_code, labels.c.item_name, labels.c.product_name,
     ).select_from(groups).join(Stock, Stock.id == groups.c.stock_id).join(labels, and_(
         labels.c.product_code == Stock.product_code, labels.c.version == Stock.version,

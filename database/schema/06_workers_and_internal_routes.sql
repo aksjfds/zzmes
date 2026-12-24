@@ -20,7 +20,7 @@ CREATE INDEX idx_process_set_product_code_reference ON process_set (product_code
 CREATE TABLE process_set_member (
     process_set_id BIGINT NOT NULL,
     process_code TEXT NOT NULL,
-    unit_price NUMERIC(18, 6),
+    unit_price NUMERIC(14, 2),
     step_no INTEGER NOT NULL,
     PRIMARY KEY (process_set_id, process_code),
     CONSTRAINT uq_process_set_member_step UNIQUE (process_set_id, step_no),

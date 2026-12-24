@@ -353,7 +353,8 @@ class Inspection(Base):
         CheckConstraint("quantity BETWEEN 1 AND 9007199254740991", name="ck_inspection_quantity"),
         CheckConstraint(
             "(inspection_type = 'process' AND processing_record_no IS NOT NULL AND task_id = qc_task_id) OR "
-            "(inspection_type = 'main' AND task_id <> qc_task_id)",
+            "(inspection_type = 'main' AND task_id <> qc_task_id) OR "
+            "(inspection_type = 'freeze' AND task_id = qc_task_id)",
             name="ck_inspection_type",
         ),
         CheckConstraint("btrim(no) <> ''", name="ck_inspection_btrim_1"),
@@ -379,6 +380,7 @@ class Inspection(Base):
         ),
         CheckConstraint(
             "(sent_by IS NULL) = (sent_at IS NULL) AND (sent_at IS NULL) = (sent_ledger_no IS NULL) "
+            "AND (sent_at IS NOT NULL OR reversed_by IS NOT NULL) "
             "AND sent_at >= created_at AND (received_at IS NULL OR (sent_at IS NOT NULL AND received_at >= sent_at))",
             name="ck_inspection_send",
         ),

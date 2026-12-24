@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from domain import permissions as p
 from domain.material_posting import SourceRef
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from modules.errors import DomainError
 from modules.planning.persistence_rebuilt_execution import (
@@ -75,7 +75,7 @@ def discover_execution(session, **reference):
     assignment = repair = record = inspection = quality = result = handoff = None
     if kind == "move_no":
         handoff = row
-        if row.move_type not in {"passed_transfer", "repair_transfer"}:
+        if row.move_type != "return_transfer":
             raise DomainError("execution_handoff_invalid", "此入口只处理QC与生产之间的直接交接")
         result_ids = set(session.scalars(select(MaterialMoveLine.inspection_result_no).where(
             MaterialMoveLine.move_no == number,
@@ -120,6 +120,10 @@ def discover_execution(session, **reference):
     if inspection is not None:
         quality = quality or session.scalar(select(QualityAssignment).where(QualityAssignment.inspection_no == inspection.no))
         result = result or session.scalar(select(InspectionResult).where(InspectionResult.inspection_no == inspection.no))
+    return _binding(assignment, repair, record, inspection, quality, result, handoff)
+
+
+def _binding(assignment, repair, record, inspection, quality, result, handoff):
     task_id = (inspection or repair or assignment).task_id
     task_ids = {task_id}
     if inspection is not None:
@@ -135,6 +139,60 @@ def discover_execution(session, **reference):
     )
 
 
+@dataclass(frozen=True, slots=True)
+class ResultExecution:
+    binding: ExecutionBinding
+    task: OperationTask
+    result: InspectionResult
+    inspection: Inspection | None
+    assignment: Assignment | None
+    repair: Repair | None
+    record: ProcessingRecord | None
+    quality: QualityAssignment | None
+
+
+def result_executions(session, numbers):
+    """Resolve current result chains together. Never reuse a pre-lock ORM snapshot."""
+    numbers = tuple(numbers)
+    if not numbers:
+        return ()
+    query = select(
+        InspectionResult, Inspection, QualityAssignment, ProcessingRecord, Repair, Assignment, OperationTask,
+    ).select_from(InspectionResult).outerjoin(
+        Inspection, Inspection.no == InspectionResult.inspection_no,
+    ).outerjoin(
+        QualityAssignment, QualityAssignment.inspection_no == Inspection.no,
+    ).outerjoin(
+        ProcessingRecord, ProcessingRecord.no == func.coalesce(Inspection.processing_record_no,
+                                                              InspectionResult.processing_record_no),
+    ).outerjoin(Repair, Repair.no == ProcessingRecord.repair_no).outerjoin(
+        Assignment, Assignment.no == func.coalesce(ProcessingRecord.assignment_no, Repair.assignment_no),
+    ).join(OperationTask, OperationTask.id == InspectionResult.task_id).where(
+        InspectionResult.no.in_(set(numbers)),
+    ).execution_options(populate_existing=True)
+    rows = {}
+    for result, inspection, quality, record, repair, assignment, task in session.execute(query):
+        if (result.no in rows or result.inspection_no and not inspection
+                or result.processing_record_no and not record
+                or inspection and inspection.processing_record_no and not record
+                or record and record.repair_no and not repair
+                or record and record.assignment_no and not assignment
+                or repair and repair.assignment_no and not assignment
+                or not (inspection or assignment or repair)):
+            raise DomainError("execution_record_missing", "作业单据不存在", status_code=404)
+        binding = _binding(assignment, repair, record, inspection, quality, result, None)
+        if binding.task_id != task.id:
+            raise DomainError("material_result_changed", "本次检验关联已变化，请重试", status_code=409)
+        rows[result.no] = ResultExecution(binding, task, result, inspection, assignment, repair, record, quality)
+    if rows.keys() != set(numbers):
+        raise DomainError("execution_record_missing", "作业单据不存在", status_code=404)
+    return tuple(rows[number] for number in numbers)
+
+
+def discover_results(session, numbers):
+    return tuple(row.binding for row in result_executions(session, numbers))
+
+
 def execution_rows(session, binding):
     assignment = found(session, Assignment, binding.assignment_no) if binding.assignment_no else None
     repair = found(session, Repair, binding.repair_no) if binding.repair_no else None
@@ -148,6 +206,12 @@ def execution_quantity(assignment, repair):
 
 def fact_values(journal, actor):
     return {"created_by": actor.actor_id, "created_at": journal.operated_at, "created_ledger_no": journal.no}
+
+
+def sent_fact_values(journal, actor):
+    # 创建与发出共享开单流水和时间，单据只转入一次在单物料。
+    return {**fact_values(journal, actor), "sent_by": actor.actor_id,
+            "sent_at": journal.operated_at, "sent_ledger_no": journal.no}
 
 
 def operation_key(row, **changes):

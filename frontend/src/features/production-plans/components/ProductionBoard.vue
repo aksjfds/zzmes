@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSearchTerm } from '@/shared/table/useSearchTerm'
 import QuantityPair from '@/shared/table/QuantityPair.vue'
 import ReferenceLinks from '@/shared/table/ReferenceLinks.vue'
 import { orderStatusLabels } from '@/features/customer-orders'
@@ -15,14 +16,16 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const props = defineProps<{ view: 'stocking' | 'orders' }>()
-const keyword = ref(String((props.view === 'orders' ? route.query.order_no : route.query.plan_no) ?? ''))
+const linked = props.view === route.query.view || (props.view === 'stocking' && route.query.kind === 'stocking')
+const keyword = ref(linked ? String((props.view === 'orders' ? route.query.order_no : route.query.plan_no) ?? '') : '')
+const term = useSearchTerm(keyword)
 const status = ref<ProgressPlan['status']>()
 const page = usePage<ProgressPlan | ProgressOrder>((cursor, pageNumber) => {
   const beforeNo = typeof cursor === 'string' ? cursor : undefined
-  const term = keyword.value.trim() || undefined
-  return props.view === 'orders' ? queryOrderProgress(term, beforeNo, pageNumber)
-    : queryProductionProgress(props.view, { plan_no: term, status: status.value, page_number: pageNumber }, beforeNo)
-}, [keyword, status], 20)
+  const query = term.value || undefined
+  return props.view === 'orders' ? queryOrderProgress(query, beforeNo, pageNumber)
+    : queryProductionProgress(props.view, { plan_no: query, status: status.value, page_number: pageNumber }, beforeNo)
+}, [term, status], 20, props.view)
 const plans = computed(() => page.rows.value.filter((row): row is ProgressPlan => 'items' in row))
 const orders = computed(() => page.rows.value.filter((row): row is ProgressOrder => 'plan_nos' in row))
 

@@ -14,6 +14,7 @@ export type AccountDepartment = {
   name: string
   permissions: OperationPermission[]
   supervisor: string[]
+  supervisor_scoped: boolean
   clerk: string[]
   workshops: { code: string; name: string; department_code: string; group_code: string | null }[]
   operation_nodes: { code: string; name: string; department_code: string; group_code: string | null; workshop_code: string | null }[]

@@ -56,3 +56,7 @@ INSERT INTO product_operation_node (code, name, department_code, group_code, wor
     ('OP-QC-OQC', 'OQC', 'qc', NULL, 'W-OQC'),
     ('OP-QC-LINE', '线检', 'qc', NULL, 'W-LINE'),
     ('OP-FINISHED', '成品入库', 'warehouse', NULL, NULL);
+
+-- 装配任务默认路线所需的共享工艺。
+INSERT INTO process (code, name, department_code, group_code) VALUES
+    ('P-ASSEMBLY-01', '组装', 'assembly', 'G-ASSEMBLY');

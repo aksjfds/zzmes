@@ -35,6 +35,10 @@ export function setupRouterGuard(router: Router) {
       return getDefaultDashboardPath(authStore.user)
     }
 
+    if (to.name === 'sales-dispatch' && authStore.user?.role !== 'business' && !authStore.hasPermission('sales:view')) {
+      return '/forbidden'
+    }
+
     const permissions = to.meta.permissions as string[] | undefined
     if (permissions?.length && !authStore.hasPermission(permissions)) {
       return to.path === '/forbidden' ? true : '/forbidden'

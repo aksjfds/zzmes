@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import RefreshButton from '@/shared/layout/RefreshButton.vue'
+import { invalidateQueries } from '@/api/queryReuse'
+import { useSearchTerm } from '@/shared/table/useSearchTerm'
 import QuantityPair from '@/shared/table/QuantityPair.vue'
 import TableIdentity from '@/shared/table/TableIdentity.vue'
 import { useConfirm } from '@/shared/dialog'
@@ -56,6 +59,7 @@ const card = ref<{ $el: HTMLElement }>()
 const emit = defineEmits<{ loaded: [orders: CustomerOrder[]]; changed: [] }>()
 const auth = useAuthStore()
 const rows = ref<CustomerOrder[]>([]), page = ref(1), total = ref(0), keyword = ref('')
+const term = useSearchTerm(keyword)
 const { timeQuery, onTimeSort } = useTableTimeSort(search)
 const loading = ref(false), error = ref(''), editing = ref(false)
 let active = true, revision = 0
@@ -64,7 +68,7 @@ async function load() {
   const current = ++revision; loading.value = true; error.value = ''
   try {
     const result = await queryOrders(page.value, {
-      search: keyword.value.trim(), order_no: focusedOrderNo.value, status: statusFilter.value, ...timeQuery.value,
+      search: term.value, order_no: focusedOrderNo.value, status: statusFilter.value, ...timeQuery.value,
     })
     if (!active || current !== revision) return
     if (!result.data.length && page.value > 1 && result.total <= (page.value - 1) * 50) {
@@ -85,15 +89,19 @@ async function load() {
   }
   finally { if (active && current === revision) loading.value = false }
 }
+let locating = false
 function search() {
+  if (locating) return
   focusedOrderNo.value = undefined
   page.value = 1; void load()
 }
-watch([keyword, statusFilter, timeQuery], search, { flush: 'sync' })
+watch([term, statusFilter, timeQuery], search, { flush: 'sync' })
 function locateOrder() {
   if (!props.focusOrder) return
+  locating = true
   keyword.value = ''
   statusFilter.value = undefined
+  locating = false
   focusedOrderNo.value = props.focusOrder.orderNo
   page.value = 1
   void load()
@@ -107,7 +115,7 @@ onBeforeUnmount(() => { active = false; revision++ })
 <template>
     <DataTableCard ref="card" v-model:search="keyword" search-placeholder="客户单号 / 客户 / 客编" :search-loading="loading">
       <template #title>客户订单</template>
-      <template #actions><ElButton v-if="focusedOrderNo" @click="search">返回列表</ElButton><ElButton :loading="loading" @click="load">刷新</ElButton><ElButton v-if="auth.hasPermission('order:add')" type="primary" @click="editDraft()">录入订单</ElButton></template>
+      <template #actions><ElButton v-if="focusedOrderNo" @click="search">返回列表</ElButton><RefreshButton :loading="loading" @refresh="invalidateQueries(); load()" /><ElButton v-if="auth.hasPermission('order:add')" type="primary" @click="editDraft()">录入订单</ElButton></template>
       <template #before-filters><LoadErrorAlert :message="error" :loading="loading" @retry="load" /><slot name="feedback" /></template>
       <template #filters>
         <ElFormItem>
@@ -160,7 +168,7 @@ onBeforeUnmount(() => { active = false; revision++ })
           </template>
         </ElTableColumn>
         <ElTableColumn v-if="rows.some(order => order.note)" prop="note" label="备注" min-width="140" />
-        <ElTableColumn v-if="$slots['order-actions'] || auth.hasPermission(['order:edit', 'order:publish', 'order:cancel', 'order:close'])" label="操作" width="220" fixed="right" :show-overflow-tooltip="false">
+        <ElTableColumn v-if="$slots['order-actions'] || auth.hasPermission(['order:edit', 'order:publish', 'order:cancel', 'order:close'])" label="操作" width="220" fixed="right" class-name="table-actions" :show-overflow-tooltip="false">
           <template #default="{ row }">
             <template v-if="row.status === 'draft'">
               <ElButton v-if="auth.hasPermission('order:edit')" link type="primary" :disabled="changing || loading" @click="editDraft(row)">编辑</ElButton>

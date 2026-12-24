@@ -36,6 +36,7 @@ class ProgressSpec:
     preparation_first_node_code: str | None = None
     completed_operations: tuple[str, ...] = ()
     completed_processes: tuple[str, ...] = ()
+    freeze_task_id: int | None = None
 
     def canonical(self):
         operations = tuple(sorted(set(self.completed_operations)))
@@ -45,6 +46,9 @@ class ProgressSpec:
         if processes and self.process_task_id is None:
             raise DomainError("stock_progress_task_required", "已完成工艺必须属于实际工序任务")
         fields = asdict(self)
+        # Existing progress digests must continue to match after the additive migration.
+        if self.freeze_task_id is None:
+            fields.pop("freeze_task_id")
         fields.update(completed_operations=operations, completed_processes=processes)
         return dumps(fields, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 

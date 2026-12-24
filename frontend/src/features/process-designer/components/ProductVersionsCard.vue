@@ -62,7 +62,7 @@ async function publish() {
           </ElTag>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="操作">
+      <ElTableColumn label="操作" class-name="table-actions" :show-overflow-tooltip="false">
         <template #default="{ row }">
           <ElTag v-if="productEditionKey(row) === selectedKey">当前</ElTag>
           <ElButton v-else link :disabled="busy" @click="emit('select', row)">查看</ElButton>

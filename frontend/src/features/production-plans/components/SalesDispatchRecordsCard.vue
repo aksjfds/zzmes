@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RefreshButton from '@/shared/layout/RefreshButton.vue'
+import { useSearchTerm } from '@/shared/table/useSearchTerm'
 import { formatFactoryCode } from '@/shared/format/factoryCode'
 import { ref } from 'vue'
 import { formatTimeCell } from '@/shared/format/dateTime'
@@ -12,8 +14,9 @@ import ShipmentActions from './ShipmentActions.vue'
 const props = defineProps<{ refreshVersion?: number; readOnly?: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 const orderNo = ref('')
+const term = useSearchTerm(orderNo)
 const state = ref<Shipment['state']>()
-const page = usePage((cursor, pageNumber) => queryShipments(orderNo.value, state.value, cursor, pageNumber), [orderNo, state, () => props.refreshVersion])
+const page = usePage((cursor, pageNumber) => queryShipments(term.value, state.value, cursor, pageNumber), [term, state, () => props.refreshVersion])
 const { rows, loading } = page
 function shipmentQuantity(row: Shipment) {
   return row.lines.reduce((sum, line) => sum + BigInt(line.quantity), 0n).toLocaleString('zh-CN')
@@ -23,7 +26,7 @@ function shipmentQuantity(row: Shipment) {
 <template>
   <DataTableCard v-model:search="orderNo" search-placeholder="完整客户单号">
     <template #title>销售出库单</template>
-    <template #actions><ElButton :loading="loading" @click="page.refresh">刷新</ElButton></template>
+    <template #actions><RefreshButton :loading="loading" @refresh="page.refresh" /></template>
     <template #filters>
       <slot name="filters" />
       <ElFormItem><ElSelect v-model="state" clearable placeholder="全部状态">
@@ -58,7 +61,7 @@ function shipmentQuantity(row: Shipment) {
       </ElTableColumn>
       <ElTableColumn prop="created_at" label="开单时间" width="166" :formatter="formatTimeCell" />
       <ElTableColumn prop="confirmed_at" label="出库时间" width="166" :formatter="formatTimeCell" />
-      <ElTableColumn v-if="!readOnly" label="操作" width="170" fixed="right" :show-overflow-tooltip="false">
+      <ElTableColumn v-if="!readOnly" label="操作" width="170" fixed="right" class-name="table-actions" :show-overflow-tooltip="false">
         <template #default="{ row }">
           <ShipmentActions :row="row" @changed="emit('changed')" />
         </template>

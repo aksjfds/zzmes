@@ -1,10 +1,11 @@
 """Schedule dates and select a processing route on a published task."""
 
+from collections import defaultdict
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from modules.engineering.node_api import permitted_nodes
@@ -136,10 +137,51 @@ def _read_context(
     return plan, tasks, _context(plan, item, task, tasks)
 
 
+def read_schedule_contexts(session: Session, task_ids, *, scope=None):
+    """每种计划一次读取明细、表头和同路线任务，锁定路径仍按原顺序单独复核。"""
+    ids = set(task_ids)
+    if not ids:
+        return {}
+    targets = permitted_nodes(session, scope)
+    task = OperationTask
+    anchors = select(task.id, task.plan_type, task.plan_id, task.route_id).where(task.id.in_(ids))
+    keys = defaultdict(set)
+    found_ids = set()
+    for task_id, kind, plan_id, route_id in session.execute(
+        filter_task_scope(anchors, scope=scope, allowed_nodes=targets)
+    ):
+        found_ids.add(task_id)
+        keys[kind].add((plan_id, route_id))
+    if found_ids != ids:
+        raise DomainError("operation_task_not_found", "工序任务不存在", status_code=404)
+    result = {}
+    for kind, pairs in keys.items():
+        plan, item, _ = PLAN_MODELS[kind]
+        query = select(plan, item, task).select_from(task).join(item, task.plan_id == item.id).join(
+            plan, plan.no == item.plan_no,
+        ).where(
+            task.plan_type == kind, tuple_(task.plan_id, task.route_id).in_(pairs),
+            task.product_code == item.product_code, task.version == item.version, task.edition == item.edition,
+        ).order_by(task.id)
+        groups = defaultdict(list)
+        for header, detail, row in session.execute(filter_task_scope(query, scope=scope, allowed_nodes=targets)):
+            groups[header, detail, row.route_id].append(row)
+        for (header, detail, _), tasks in groups.items():
+            context = _context(header, detail, tasks[0], tuple(tasks))
+            for snapshot in context.tasks:
+                if snapshot.id in ids:
+                    result[snapshot.id] = replace(context, task=snapshot)
+    if result.keys() != ids:
+        raise DomainError("operation_task_changed", "工序任务已变化，请刷新后重试", status_code=409)
+    return result
+
+
 def read_schedule_context(
     session: Session, task_id: int, *, lock: bool = False, scope: str | None = None,
 ) -> ScheduleContext:
-    return _read_context(session, task_id, lock=lock, scope=scope)[2]
+    if lock:
+        return _read_context(session, task_id, lock=True, scope=scope)[2]
+    return read_schedule_contexts(session, [task_id], scope=scope)[task_id]
 
 
 def schedule_envelope(context: ScheduleContext, tasks: Iterable[TaskSnapshot], *, revision: int | None = None) -> dict:

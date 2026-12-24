@@ -13,7 +13,7 @@ const props = withDefaults(defineProps<FormProps & {
 
 <template>
   <ComplexFormDialog v-bind="$attrs" :model-value="props.modelValue" :title="title" :size="size"
-    :submit="submit" :validate="validate" :busy="busy" :disabled="disabled"
+    :preview="preview" :submit="submit" :validate="validate" :busy="busy" :disabled="disabled"
     :submit-text="submitText" :cancel-text="cancelText" :success-message="successMessage">
     <DialogSummary :items="summary" />
     <DialogSection :title="section">

@@ -21,13 +21,13 @@ def operation_codes_projection():
 
 
 def account_operation_codes(session: Session, user: User) -> list[str]:
-    if user.position != 'clerk' or user.department_code is None:
+    if user.clerk_scope is None:
         return []
     return list(session.scalars(select(nodes.c.operation_node_code).where(nodes.c.user_id == user.id)))
 
 
 def account_workshop_codes(session: Session, user: User) -> list[str]:
-    if user.position != 'clerk' or user.department_code is None:
+    if user.clerk_scope is None:
         return []
     return list(session.scalars(select(workshops.c.workshop_code).where(workshops.c.user_id == user.id)))
 

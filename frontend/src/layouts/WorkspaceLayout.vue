@@ -32,7 +32,7 @@ const links = computed(() => {
     ]
   }
   if (auth.user?.role === 'business') {
-    return auth.hasPermission([...SALES_WORKSPACE_PERMISSIONS, 'order:view'])
+    return auth.hasPermission(SALES_WORKSPACE_PERMISSIONS)
       ? [{ path: getDefaultDashboardPath(auth.user), label: '工作台', icon: 'progress' as const }]
       : []
   }

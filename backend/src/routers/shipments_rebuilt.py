@@ -41,9 +41,11 @@ def list_shipments(*, user: CurrentUser, order_no: str | None = Query(None, min_
 
 @rebuilt_router.get("/sales-shipments/stock-options", response_model=StockListEnvelope)
 def stock_options(*, user: CurrentUser, order_no: str | None = Query(None, min_length=1, max_length=200),
+                  product_code: str | None = Query(None, min_length=1, max_length=200),
                   order_item_id: int | None = Query(None, gt=0, le=9_223_372_036_854_775_807),
                   after_id: AfterId = 0, page_number: int | None = Query(None, ge=1, le=100_000_000), limit: Limit = 100):
     return shipments.finished_stock_options(_actor(user), order_no=order_no, order_item_id=order_item_id,
+                                            product_code=product_code,
                                             after_id=after_id, page_number=page_number, limit=limit)
 
 

@@ -104,7 +104,7 @@
       "purpose": "Protect stock/progress/route/task edition consistency.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "062f8125d5ab5101d8ca39f42472efe99ef6044116576e91c00a6adce220e218",
+      "body_sha256": "629b609824e79ed3b9cabe173d0da2629cb62391ee9683a93b23f9e0419710fe",
       "lookup_paths": [
         {
           "table": "stock",
@@ -164,8 +164,14 @@
       "purpose": "Protect assignment task/set/process/worker/output references.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "2b5d55f4827d38e228e07578f13abbd86dfb72a03575188da56b773bc32d46a5",
+      "body_sha256": "e8f8409e51cf9984127184776f6a88e749c92c18d74041ec051c91aaad16cce7",
       "lookup_paths": [
+        {
+          "table": "workshop",
+          "columns": [
+            "code"
+          ]
+        },
         {
           "table": "operation_task",
           "columns": [
@@ -197,8 +203,14 @@
       "purpose": "Bind repairs to the rejected material and cap the sum of split repairs.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "894588a2deb2b27b165ed0056e8f9c625cb77bb9bdb42d50d72b2a6d5d36991d",
+      "body_sha256": "8883775805879b5cd90f352261bc478c1f5737aca716ea93c0c141d072e4fcec",
       "lookup_paths": [
+        {
+          "table": "workshop",
+          "columns": [
+            "code"
+          ]
+        },
         {
           "table": "inspection_result",
           "columns": [
@@ -294,11 +306,19 @@
     },
     "check_inspection_reference": {
       "file": "schema/13_reference_integrity.sql",
-      "purpose": "Process inspections and main rechecks consume one complete execution.",
+      "purpose": "Validate inspection origin, rechecks and frozen plan items.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "39c5b99b64839bab8a3845d340bc4483897927214784830180736a7148c1172e",
+      "body_sha256": "19a3de41f31f80a1551156619fc9dca3f084dbfe6f310ad0ab1d16a1483610db",
       "lookup_paths": [
+        {
+          "table": "production_plan_item",
+          "columns": ["id"]
+        },
+        {
+          "table": "production_plan",
+          "columns": ["no"]
+        },
         {
           "table": "processing_record",
           "columns": [
@@ -369,7 +389,7 @@
       "purpose": "Protect result/inspection/account references without duplicating permission logic.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "b6d6cfb067b1c940f7b4c46188c30f826877e81df12411b3a718060b87ef32f7",
+      "body_sha256": "abc7ef8592410dbcec7f336b2b8c76c67a22c9a49b11baaa8f7c7a387f92a6f7",
       "lookup_paths": [
         {
           "table": "processing_record",
@@ -534,14 +554,6 @@
         }
       ]
     },
-    "check_transit_reference": {
-      "file": "schema/13_reference_integrity.sql",
-      "purpose": "Reject obsolete transit postings.",
-      "signature": "",
-      "returns": "TRIGGER",
-      "body_sha256": "8e578ff7a7c4bfe51b28c2591596f756566d20b5735d5174e562cd7e14b51f71",
-      "lookup_paths": []
-    },
     "check_sales_stock_reference": {
       "file": "schema/13_reference_integrity.sql",
       "purpose": "Protect actual finished-stock identity without warehouse-type flags.",
@@ -576,62 +588,8 @@
       "purpose": "Bound the projection to its immutable positive receipt, without replaying history.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "3f9de4a04f344bf406f2783c260e810a0d92cb32a280842a1cd7ef9fc4e54cad",
+      "body_sha256": "7906a48e9a77eb92cf30f6ca3d725eaa3677bf3e2cc611204e7cd1a3e7f0a9ba",
       "lookup_paths": [
-        {
-          "table": "operation_ledger_line",
-          "columns": [
-            "id"
-          ]
-        }
-      ]
-    },
-    "check_reservation_reference": {
-      "file": "schema/13_reference_integrity.sql",
-      "purpose": "Protect reservation-to-credit-to-handoff position references.",
-      "signature": "",
-      "returns": "TRIGGER",
-      "body_sha256": "8dc1a5248b88b3fb2e0685fd30d3ccb25cc4c72f37e12b4b3c4f078ab5376504",
-      "lookup_paths": [
-        {
-          "table": "operation_ledger_line",
-          "columns": [
-            "id"
-          ]
-        },
-        {
-          "table": "material_move_line",
-          "columns": [
-            "id"
-          ]
-        },
-        {
-          "table": "inspection",
-          "columns": [
-            "no"
-          ]
-        },
-        {
-          "table": "stock_in_operation",
-          "columns": [
-            "id"
-          ]
-        }
-      ]
-    },
-    "check_ledger_reservation_reference": {
-      "file": "schema/13_reference_integrity.sql",
-      "purpose": "Keep reservation movements separate from stock and at their real position.",
-      "signature": "",
-      "returns": "TRIGGER",
-      "body_sha256": "8ad04a3c1c1f590c6b811ab972de879cc134e0ca384c9ad446422948547e13ff",
-      "lookup_paths": [
-        {
-          "table": "stock_reservation",
-          "columns": [
-            "id"
-          ]
-        },
         {
           "table": "operation_ledger_line",
           "columns": [
@@ -681,10 +639,10 @@
     },
     "check_inspection_source_reference": {
       "file": "schema/13_reference_integrity.sql",
-      "purpose": "Require complete original sources and inspection-owned reservations.",
+      "purpose": "Require complete original sources and posted inspection items.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "c53e2e3a7e047e29eb6ff9ae5e89f347233eb1131d036b76fd8328c265da61f9",
+      "body_sha256": "ad21cdbf02cd0f22a96279c4c1fdeda564593237af07b1e3b24395e7d3ac59cc",
       "lookup_paths": [
         {
           "table": "inspection_source",
@@ -705,7 +663,7 @@
           ]
         },
         {
-          "table": "stock_reservation",
+          "table": "stock_in_document_item",
           "columns": [
             "inspection_no"
           ]
@@ -791,7 +749,7 @@
       "purpose": "Freeze progress child collections before they can change historical meaning.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "cc54a117cb46f491c45ef11a9e157c551fa88f59f44fde31e039ffa515dcc411",
+      "body_sha256": "0c7abfb8406394a7184801bd7cbafa9ad00de0e549070ca472ae8d045d09b6ad",
       "lookup_paths": [
         {
           "table": "stock_progress",
@@ -812,12 +770,6 @@
           ]
         },
         {
-          "table": "stock_in_transit",
-          "columns": [
-            "progress_id"
-          ]
-        },
-        {
           "table": "processing_record",
           "columns": [
             "prior_progress_id"
@@ -830,14 +782,6 @@
           ]
         }
       ]
-    },
-    "protect_reservation_release": {
-      "file": "schema/14_immutable_facts.sql",
-      "purpose": "Preserve reservation identity and record release only once.",
-      "signature": "",
-      "returns": "TRIGGER",
-      "body_sha256": "9a3ec39d18fadd319e674d2c072d24dc8e6b75bc71d595d94562497c939d2462",
-      "lookup_paths": []
     },
     "assert_operation_open": {
       "file": "schema/14_immutable_facts.sql",
@@ -859,7 +803,7 @@
       "purpose": "Reject late facts without legacy compatibility or extra posting-state columns.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "544271e79f80f2e8a15b2c41560fb3a660a80b6d6083e4f867225adf155a54db",
+      "body_sha256": "215b4d8f6e0d87642feb9c3f42f9cdb4293db7eda2aee13bad5c2dcf93fafb92",
       "lookup_paths": []
     },
     "protect_document_confirmation": {
@@ -867,7 +811,7 @@
       "purpose": "Protect original document confirmation and reversal.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "82d1b3474da38342bee53b0c4b170832a01a32bad110feae327dc8371178afb7",
+      "body_sha256": "8a5e159488d85869de030aee7c95333c6548e219f7eb6da02f3f372b851ab162",
       "lookup_paths": []
     },
     "protect_shipment_milestones": {
@@ -883,7 +827,7 @@
       "purpose": "Protect physical source/debit/output directions with bounded primary-key reads.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "32d00921f6d8e3976d28bda69fc5d8019546bdc7b90a857948b9cd020c46b695",
+      "body_sha256": "d5077dec7843c7f7957d1ec12ac35513da5cb0962a72a2d987bc21ded78ee7c9",
       "lookup_paths": [
         {
           "table": "operation_ledger_line",
@@ -893,33 +837,6 @@
         },
         {
           "table": "operation_ledger",
-          "columns": [
-            "no"
-          ]
-        }
-      ]
-    },
-    "check_reservation_open_operation": {
-      "file": "schema/14_immutable_facts.sql",
-      "purpose": "Allow reservation facts only as part of the original handoff creation.",
-      "signature": "",
-      "returns": "TRIGGER",
-      "body_sha256": "0a2eba46b2dbb81fc4ac1198be7f876142c22a9be64f05ee350087c87cf05480",
-      "lookup_paths": [
-        {
-          "table": "material_move_line",
-          "columns": [
-            "id"
-          ]
-        },
-        {
-          "table": "material_move",
-          "columns": [
-            "no"
-          ]
-        },
-        {
-          "table": "inspection",
           "columns": [
             "no"
           ]
@@ -984,6 +901,72 @@
           ]
         }
       ]
+    },
+    "check_document_item_reference": {
+      "file": "schema/14_immutable_facts.sql",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "7860da0a8b6a487e6574d53cd4caf0eceb29c621ca35572133628fa6f5c95d14",
+      "purpose": "Require matching physical sources, consumption edges and document credits.",
+      "lookup_paths": [
+        {
+          "table": "operation_ledger_line",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "stock_in_document",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "material_stock_consumption",
+          "columns": [
+            "output_ledger_line_id"
+          ]
+        },
+        {
+          "table": "material_move_line",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "table": "material_move",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "inspection",
+          "columns": [
+            "no"
+          ]
+        },
+        {
+          "table": "stock_in_operation",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    "check_document_line_quantity": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Enforce complete document posting for every move line.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "lookup_paths": [
+        {
+          "table": "stock_in_document_item",
+          "columns": [
+            "move_line_id"
+          ]
+        }
+      ],
+      "body_sha256": "43be8c112defe62ae01453330544ffa3884e0daa39ac1d631872210a0de7848d"
     }
   },
   "triggers": {
@@ -1163,14 +1146,6 @@
       "arguments": [],
       "deferred": false
     },
-    "transit_reference": {
-      "table": "stock_in_transit",
-      "function": "check_transit_reference",
-      "timing": "BEFORE",
-      "events": "INSERT OR UPDATE OF quantity",
-      "arguments": [],
-      "deferred": false
-    },
     "sales_stock_reference": {
       "table": "sales_shipment_line",
       "function": "check_sales_stock_reference",
@@ -1184,22 +1159,6 @@
       "function": "check_source_balance_reference",
       "timing": "BEFORE",
       "events": "INSERT OR UPDATE OF remaining_quantity",
-      "arguments": [],
-      "deferred": false
-    },
-    "reservation_reference": {
-      "table": "stock_reservation",
-      "function": "check_reservation_reference",
-      "timing": "BEFORE",
-      "events": "INSERT",
-      "arguments": [],
-      "deferred": false
-    },
-    "ledger_reservation_reference": {
-      "table": "operation_ledger_line",
-      "function": "check_ledger_reservation_reference",
-      "timing": "BEFORE",
-      "events": "INSERT",
       "arguments": [],
       "deferred": false
     },
@@ -1443,24 +1402,12 @@
       "timing": "BEFORE",
       "events": "UPDATE",
       "arguments": [
-        "quantity",
-        "reserved_quantity"
+        "quantity"
       ],
       "deferred": false
     },
     "dimensions_stock_in_warehouse": {
       "table": "stock_in_warehouse",
-      "function": "protect_quantity_dimensions",
-      "timing": "BEFORE",
-      "events": "UPDATE",
-      "arguments": [
-        "quantity",
-        "reserved_quantity"
-      ],
-      "deferred": false
-    },
-    "dimensions_stock_in_transit": {
-      "table": "stock_in_transit",
       "function": "protect_quantity_dimensions",
       "timing": "BEFORE",
       "events": "UPDATE",
@@ -1475,8 +1422,7 @@
       "timing": "BEFORE",
       "events": "UPDATE",
       "arguments": [
-        "remaining_quantity",
-        "reserved_quantity"
+        "remaining_quantity"
       ],
       "deferred": false
     },
@@ -1493,14 +1439,6 @@
       "function": "protect_progress_extension",
       "timing": "BEFORE",
       "events": "INSERT",
-      "arguments": [],
-      "deferred": false
-    },
-    "reservation_release_immutable": {
-      "table": "stock_reservation",
-      "function": "protect_reservation_release",
-      "timing": "BEFORE",
-      "events": "UPDATE OR DELETE",
       "arguments": [],
       "deferred": false
     },
@@ -1726,14 +1664,6 @@
       "arguments": [],
       "deferred": false
     },
-    "reservation_open_operation": {
-      "table": "stock_reservation",
-      "function": "check_reservation_open_operation",
-      "timing": "BEFORE",
-      "events": "INSERT",
-      "arguments": [],
-      "deferred": false
-    },
     "task_identity": {
       "table": "operation_task",
       "function": "protect_task_identity",
@@ -1802,6 +1732,32 @@
         "reversal_ledger_no"
       ],
       "deferred": false
+    },
+    "dimensions_document_stock": {
+      "table": "stock_in_document",
+      "function": "protect_quantity_dimensions",
+      "timing": "BEFORE",
+      "events": "UPDATE",
+      "arguments": [
+        "quantity"
+      ],
+      "deferred": false
+    },
+    "document_item_reference": {
+      "table": "stock_in_document_item",
+      "function": "check_document_item_reference",
+      "timing": "BEFORE",
+      "events": "INSERT OR UPDATE OR DELETE",
+      "arguments": [],
+      "deferred": false
+    },
+    "document_line_quantity": {
+      "table": "material_move_line",
+      "function": "check_document_line_quantity",
+      "timing": "AFTER",
+      "events": "INSERT",
+      "arguments": [],
+      "deferred": true
     }
   }
 }

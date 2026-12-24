@@ -37,7 +37,7 @@ export async function queryOrders(page: number, filters: OrderFilters) {
 }
 
 export async function getOrder(order_no: string) {
-  return (await service.get<{ data: CustomerOrder }>('/customer-orders/detail', { params: { order_no } })).data.data
+  return (await service.get<{ data: CustomerOrder }>('/customer-orders/detail', { dialogLookup: true, params: { order_no } })).data.data
 }
 
 export async function createOrder(input: OrderInput) {

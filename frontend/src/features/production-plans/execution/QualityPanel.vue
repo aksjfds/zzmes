@@ -2,23 +2,22 @@
 import TableIdentity from '@/shared/table/TableIdentity.vue'
 import QuantityPair from '@/shared/table/QuantityPair.vue'
 import ProductCell from '../components/ProductCell.vue'
-import { DialogSummary, OperationDialog, DetailDialog, useConfirm } from '@/shared/dialog'
+import { DialogSummary, OperationDialog, DetailDialog, DocumentDialog } from '@/shared/dialog'
+import ProductionDocumentSheet from '@/shared/printing/ProductionDocumentSheet.vue'
+import type { PrintSheet } from '@/shared/printing/sheet'
+import { handoffPreview } from '../handoffPreview'
 import { operationName } from '@/features/process-designer'
 import { ref, computed } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import PagedTableCard from '../components/PagedTableCard.vue'
 import ResizableTable from '@/shared/table/ResizableTable.vue'
 import { localFilter } from '@/shared/table/localFilter'
-import { read, useDocuments, useWorkshopAction, errorText, type Inspection, type Submission } from './workshop'
+import { readDialog, useDocuments, useWorkshopAction, errorText, type Inspection, type Submission } from './workshop'
 import StaffChoice from './StaffChoice.vue'
 import SubmissionDialog from './SubmissionDialog.vue'
 
-const route = useRoute()
-const router = useRouter()
 const { hasPermission: can } = useAuthStore()
 const inspectionStates = {
-  pending: '待接收',
   unassigned: '待派检',
   assigned: '待检验',
   inspected: '已检验',
@@ -34,20 +33,28 @@ const { saving, error: actionError } = action
 const assigning = ref<Inspection>()
 const worker = ref('')
 const execution = ref<Submission>()
-const confirmAction = useConfirm()
+const returning = ref<{ resultNo: string; sheet: PrintSheet }>()
 const assignment = ref<{ no: string; inspector_worker_code: string; name: string | null }>()
 const { rows, loading, refresh: load } = page
 
-async function transfer(row: Inspection, kind: 'passed' | 'repair') {
-  const material = kind === 'repair' ? '返修' : '合格'
-  const quantity = kind === 'repair' ? row.repair_quantity : row.passed_quantity
-  const accepted = await confirmAction({
-    title: material + '回料 · ' + row.no, confirmText: '确认开单',
-    message: `为全部${material}料（${quantity} 件）创建回料单？`,
-    submit: async () => !!await action.save('/quality/result-transfers', '已开' + material + '回料单，请到「物料交接」发出',
-      { result_type: kind }, { result_no: row.inspection_result_no }),
-  })
-  if (accepted) await load()
+function previewReturn(row: Inspection) {
+  const pending = pendingReturns(row)
+  if (!row.inspection_result_no || !(pending.passed || pending.repair)) return
+  const material = {
+    ...row, source: operationName(row.qc_node_code), destination: operationName(row.source_operation),
+  }
+  const lines = []
+  if (pending.passed && row.passed_quantity) lines.push({ ...material, quantity: row.passed_quantity, result: '合格', next_step: row.passed_next_step })
+  if (pending.repair && row.repair_quantity) lines.push({ ...material, quantity: row.repair_quantity, result: '返修', next_step: row.repair_next_step })
+  returning.value = {
+    resultNo: row.inspection_result_no,
+    sheet: handoffPreview('return_transfer', lines, [['送检单', row.no], ['检验结果单', row.inspection_result_no]]),
+  }
+}
+
+async function sendReturn() {
+  if (!returning.value) return false
+  return !!await action.save('/quality/result-transfers', '回料单已发出', {}, { result_no: returning.value.resultNo })
 }
 
 function pendingReturns(row: Inspection) {
@@ -60,7 +67,7 @@ function pendingReturns(row: Inspection) {
 function inspectionStatus(row: Inspection) {
   if (row.inspection_result_no) return inspectionStates.inspected
   if (row.quality_assignment_no) return inspectionStates.assigned
-  return row.received_at ? inspectionStates.unassigned : inspectionStates.pending
+  return inspectionStates.unassigned
 }
 
 async function assign() {
@@ -70,12 +77,9 @@ async function assign() {
     await load()
   }
 }
-function openHandoffs() {
-  void router.replace({ query: { ...route.query, view: 'handoffs' } })
-}
 async function showAssignment(row: Inspection) {
   try {
-    const page = await read<{ data: { no: string; inspector_worker_code: string }[] }>('/quality/inspections/assignments', { inspection_no: row.no })
+    const page = await readDialog<{ data: { no: string; inspector_worker_code: string }[] }>('/quality/inspections/assignments', { inspection_no: row.no })
     const job = page.data.find(item => item.no === row.quality_assignment_no)
     assignment.value = job && { ...job, name: row.inspector_name }
     actionError.value = assignment.value ? '' : '未找到派检记录'
@@ -85,15 +89,14 @@ async function showAssignment(row: Inspection) {
 }
 const keyword = ref('')
 const visibleRows = computed(() => {
-  const tickets = rows.value.map(row => {
+  const tickets = rows.value.filter(row => row.received_at).map(row => {
     const returns = pendingReturns(row)
     return {
       ...row,
       statusText: inspectionStatus(row),
-      stage: row.inspection_type === 'main' ? '主流程' : '过程',
+      stage: row.inspection_type === 'freeze' ? '冻结转仓' : row.inspection_type === 'main' ? '主流程' : '过程',
       workshop: operationName(row.qc_node_code),
-      canReturnPassed: returns.passed && can('qc:good-issue'),
-      canReturnRepair: returns.repair && can('qc:repair-original'),
+      canReturn: (returns.passed || returns.repair) && can('return:create'),
     }
   })
   return localFilter(tickets, keyword.value, [
@@ -110,7 +113,7 @@ const visibleRows = computed(() => {
         <ElOption v-for="[value, label] in stateOptions" :key="value" :value="value" :label="label" />
       </ElSelect>
     </template>
-    <ElAlert v-if="actionError && !assigning" :title="actionError" type="error" @close="actionError = ''" />
+    <ElAlert v-if="actionError && !assigning && !returning" :title="actionError" type="error" @close="actionError = ''" />
     <ResizableTable width-key="execution.inspections" v-loading="loading" :data="visibleRows" row-key="no"
       :empty-text="keyword.trim() ? '本页无匹配送检单' : '暂无送检单'">
       <ElTableColumn label="送检单" min-width="140">
@@ -132,8 +135,7 @@ const visibleRows = computed(() => {
       </ElTableColumn>
       <ElTableColumn label="实收 / 送检" min-width="124" align="right">
         <template #default="{ row }">
-          <QuantityPair v-if="row.received_at" :actual="row.quantity" :total="row.submitted_quantity" />
-          <span v-else>— / {{ row.submitted_quantity }}</span>
+          <QuantityPair :actual="row.quantity" :total="row.submitted_quantity" />
         </template>
       </ElTableColumn>
       <ElTableColumn label="检验人 / 派检单" min-width="135">
@@ -155,32 +157,32 @@ const visibleRows = computed(() => {
           <span v-else class="erp-muted">—</span>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="状态" width="95">
+      <ElTableColumn label="状态" min-width="160">
         <template #default="{ row }">
           <ElTag size="small" :type="row.statusText === inspectionStates.inspected ? 'success' : 'warning'">{{ row.statusText }}</ElTag>
-          <ElTag v-if="row.frozen" type="warning" size="small">已冻结</ElTag>
+          <ElTag v-if="row.frozen" type="primary" size="small">已冻结</ElTag>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="操作" fixed="right" width="160">
+      <ElTableColumn label="操作" fixed="right" width="160" class-name="table-actions" :show-overflow-tooltip="false">
         <template #default="{ row }">
           <template v-if="row.inspection_result_no">
-            <ElButton v-if="row.canReturnPassed" link type="primary" :disabled="saving || loading"
-              @click="transfer(row, 'passed')">合格回料</ElButton>
-            <ElButton v-if="row.canReturnRepair" link type="primary" :disabled="saving || loading"
-              @click="transfer(row, 'repair')">返修回料</ElButton>
-            <span v-if="!row.canReturnPassed && !row.canReturnRepair">—</span>
+            <ElButton v-if="row.canReturn" link type="primary" :disabled="saving || loading"
+              @click="previewReturn(row)">回料</ElButton>
+            <span v-else>—</span>
           </template>
           <ElButton v-else-if="row.quality_assignment_no && can(row.is_reinspection ? 'qc:reinspect' : 'qc:inspect')"
             link type="primary" @click="execution = { kind: 'quality_assignment', no: row.quality_assignment_no, quantity: row.quantity }">录入结果</ElButton>
           <ElButton v-else-if="row.received_at && !row.quality_assignment_no && can('qc:assign')" link type="primary"
             @click="worker = ''; assigning = row; actionError = ''">派检</ElButton>
-          <ElButton v-else-if="!row.received_at && can('qc:receive')" link type="primary"
-            @click="openHandoffs">物料交接</ElButton>
           <span v-else>—</span>
         </template>
       </ElTableColumn>
     </ResizableTable>
   </PagedTableCard>
+  <DocumentDialog v-if="returning" title="回料单" cancel-text="返回" submit-text="确认发出"
+    :submit="sendReturn" @closed="returning = undefined; actionError = ''" @success="load()">
+    <ProductionDocumentSheet :sheet="returning.sheet" />
+  </DocumentDialog>
   <OperationDialog section="质检工人"
     :summary="{ 送检单: assigning.no, 派检数量: assigning.quantity + ' 件' }"
     v-if="assigning" :model-value="true" title="派检" @closed="assigning = undefined; actionError = ''" :busy="saving">

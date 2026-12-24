@@ -3,16 +3,20 @@ import { nextTick, ref } from 'vue'
 import { ElButton, ElDialog } from 'element-plus'
 import { clearInputWarning } from '@/shared/feedback/actionMessage'
 import { dialogWidths, type DialogProps } from './types'
+import { useDialogResize } from './useDialogResize'
 import { pendingConfirm } from './useConfirm'
 
 defineOptions({ inheritAttrs: false })
 const props = withDefaults(defineProps<DialogProps & {
   confirmation?: boolean
+  back?: () => void
   autofocus?: boolean
 }>(), { modelValue: true, size: 'md', cancelText: '取消' })
 const dialog = ref<InstanceType<typeof ElDialog>>()
 const body = ref<HTMLElement>()
 const cancel = ref<InstanceType<typeof ElButton>>()
+
+useDialogResize(body, () => !!props.back)
 
 function beforeClose(done: () => void) {
   if (!props.busy) done()
@@ -70,7 +74,7 @@ defineExpose({ close, focusError })
     </div>
     <template #footer>
       <slot name="leading" />
-      <ElButton ref="cancel" :disabled="busy" @click="close">{{ cancelText }}</ElButton>
+      <ElButton ref="cancel" :disabled="busy" @click="back ? back() : close()">{{ cancelText }}</ElButton>
       <slot name="footer" />
     </template>
   </ElDialog>
@@ -78,4 +82,5 @@ defineExpose({ close, focusError })
 
 <style scoped>
 .dialog-content { min-width: 0; }
+:global(.el-dialog__body:has(> .dialog-content)) { flex: 1 1 auto; }
 </style>

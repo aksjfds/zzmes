@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { PROCESS_ROUTE } from '@/permission/constants'
 import { useAuthStore } from '@/stores/auth'
 import { departmentNames } from '@/features/production-departments'
@@ -19,6 +19,10 @@ const canViewSets = computed(() => auth.hasPermission(PROCESS_ROUTE.view))
 const canCreateSets = computed(() => auth.hasPermission(PROCESS_ROUTE.create))
 const showSets = computed(() => canViewSets.value || canCreateSets.value)
 const tab = ref<CatalogKind | 'processSets'>(showWorkers.value ? 'workers' : showProcesses.value ? 'processes' : 'processSets')
+const processRevision = ref(0), routeVersion = ref(0)
+watch([tab, processRevision], () => {
+  if (tab.value === 'processSets') routeVersion.value = processRevision.value
+})
 const scopes = ref<SetScope[]>([])
 const loading = ref(false)
 const scopeError = ref('')
@@ -42,14 +46,18 @@ onMounted(loadScopes)
   <main class="catalog">
     <PageHeader :section-name="departmentNames[departmentCode] ?? departmentCode" :page-title="departmentCode === 'outsource' ? '加工商与工艺' : '工人与工艺'" />
     <LoadErrorAlert :message="scopeError" :loading="loading" @retry="loadScopes" />
-    <ElTabs v-model="tab" class="workspace-tabs">
-      <ElTabPane v-if="showWorkers" :label="departmentCode === 'outsource' ? '加工商' : '工人'" name="workers" />
-      <ElTabPane v-if="showProcesses" label="工艺" name="processes" />
-      <ElTabPane v-if="showSets && scopes.length" label="工艺路线" name="processSets" />
+    <ElTabs :key="departmentCode" v-model="tab" class="workspace-tabs">
+      <ElTabPane v-if="showWorkers" :label="departmentCode === 'outsource' ? '加工商' : '工人'" name="workers" lazy>
+        <WorkshopCatalogPanel kind="workers" />
+      </ElTabPane>
+      <ElTabPane v-if="showProcesses" label="工艺" name="processes" lazy>
+        <WorkshopCatalogPanel kind="processes" @changed="processRevision++" />
+      </ElTabPane>
+      <ElTabPane v-if="showSets && scopes.length" label="工艺路线" name="processSets" lazy>
+        <ProcessSetCatalog :department-code="departmentCode" :scopes="scopes" :can-view="canViewSets"
+          :can-create="canCreateSets" :refresh-version="routeVersion" />
+      </ElTabPane>
     </ElTabs>
-    <WorkshopCatalogPanel v-if="tab !== 'processSets'" :key="tab" :kind="tab" />
-    <ProcessSetCatalog v-else-if="showSets && scopes.length" :key="departmentCode"
-      :department-code="departmentCode" :scopes="scopes" :can-view="canViewSets" :can-create="canCreateSets" />
   </main>
 </template>
 

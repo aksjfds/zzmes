@@ -83,6 +83,7 @@ class Worker(Base):
 
 
 class Process(Base):
+    group_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     __tablename__ = "process"
     __table_args__ = (
         CheckConstraint("btrim(code) <> ''", name="ck_process_btrim_1"),
@@ -92,7 +93,10 @@ class Process(Base):
             name="fk_process_workshop_code_department_code",
         ),
         ForeignKeyConstraint(["department_code"], ["department.code"], name="fk_process_department_code"),
-        CheckConstraint("(department_code = 'outsource') = (workshop_code IS NULL)", name="ck_process_placement"),
+        CheckConstraint("(department_code = 'outsource' AND workshop_code IS NULL AND group_code IS NULL) OR (department_code <> 'outsource' AND num_nonnulls(workshop_code, group_code) = 1)", name="ck_process_placement"),
+        ForeignKeyConstraint(["group_code", "department_code"], ["group.code", "group.department_code"],
+                             name="fk_process_group_department"),
+        Index("idx_process_group_department", "group_code", "department_code"),
         UniqueConstraint("code", "workshop_code", name="uq_process_code_workshop_code"),
         Index("idx_process_workshop_code_code", "workshop_code", "code"),
         Index("idx_process_department_code_code", "department_code", "code"),

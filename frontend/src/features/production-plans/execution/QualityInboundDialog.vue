@@ -3,11 +3,16 @@ import { computed, onMounted, ref } from 'vue'
 import { OperationDialog, useDialogRequest } from '@/shared/dialog'
 import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
 import { useCommand } from '@/api/command'
-import { readRows, type Bin, type Inbound, type QualityMaterial } from '../api/materials'
+import { readDialogRows, type Bin, type Inbound, type QualityMaterial } from '../api/materials'
+import { operationName } from '@/features/process-designer'
+import { departmentNames } from '@/features/production-departments'
+import { useAuthStore } from '@/stores/auth'
+import { handoffPreview } from '../handoffPreview'
 import { errorText } from './workshop'
 
 const props = defineProps<{ row: QualityMaterial }>()
 defineEmits<{ close: []; saved: [] }>()
+const auth = useAuthStore()
 const title = props.row.result_type === 'passed' ? '合格入库' : '报废入库'
 const [result_no, ...additional_result_nos] = props.row.result_nos
 const result = { result_no, result_type: props.row.result_type }
@@ -27,8 +32,8 @@ async function load() {
   options.value = []
   try {
     const [routes, bins] = await Promise.all([
-      readRows<Inbound>('/material-documents/inbound-options', result, signal),
-      readRows<Bin>('/warehouse-stock/bins', {}, signal),
+      readDialogRows<Inbound>('/material-documents/inbound-options', result, signal),
+      readDialogRows<Bin>('/warehouse-stock/bins', {}, signal),
     ])
     if (signal.aborted) return
     const names = new Map(bins.data.map(bin => [bin.code, bin.name]))
@@ -46,6 +51,18 @@ async function load() {
   }
 }
 
+function preview() {
+  if (!destination.value) return false
+  const row = props.row
+  const source = row.operation_node_code ? operationName(row.operation_node_code)
+    : departmentNames[auth.user?.department_code ?? '']
+  const warehouse = destination.value.label
+  const lines = row.sources?.length ? row.sources.map(origin => ({
+    ...row, ...origin, source: operationName(origin.qc_node_code), destination: warehouse,
+  })) : [{ ...row, plan_no: row.plan_nos.join('、'), source, destination: warehouse }]
+  return handoffPreview(row.result_type === 'passed' ? 'warehouse_in' : 'scrap_in', lines)
+}
+
 function save() {
   if (!destination.value) return false
   const { warehouse_code, entry_point_code } = destination.value
@@ -61,7 +78,7 @@ onMounted(load)
       计划号: row.plan_nos.join('、'), 结果: row.result_nos.length + ' 笔',
     }"
     :title="title" :submit="save" :disabled="!destination"
-    submit-text="确认开单" :success-message="title + '单已创建，请到「物料交接」发出'"
+    :preview="preview" submit-text="确认发出" :success-message="title + '单已发出'"
     @closed="$emit('close')" @success="$emit('saved')">
     <LoadErrorAlert :message="error" :loading="loading" @retry="load" />
     <ElForm label-position="top" @submit.prevent>
@@ -71,6 +88,6 @@ onMounted(load)
         </ElSelect>
       </ElFormItem>
     </ElForm>
-    <ElText type="info">请到「物料交接」发出，按仓库实收量入库。</ElText>
+    <ElText type="info">按仓库实收量入库。</ElText>
   </OperationDialog>
 </template>

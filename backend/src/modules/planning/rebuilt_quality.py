@@ -71,7 +71,22 @@ def assign_inspection(session, journal, actor, binding, payload):
     return outcome("quality_assignment", number, inspection.qc_task_id, quantity)
 
 
+_RESULT_STATUS = {"passed": "idle", "repair": "pending_repair", "scrap": "pending_scrap"}
+
+
+def _quality_position(balance, kind, progress_id):
+    return operation_key(balance, progress_id=progress_id, processing_worker_code=None,
+                         inspection_worker_code=None, quality_status=kind, work_status=_RESULT_STATUS[kind])
+
+
 def _result_targets(session, sources, allocations, assignment, task, config, inspection):
+    # 转仓检验只判定实物，不完成原工序、加工工艺或路线 QC。返修复检同样保留原进度。
+    if inspection is not None and inspection.inspection_type == "freeze":
+        return {
+            (source.source_ledger_line_id, kind): _quality_position(source.balance, kind, source.balance.progress_id)
+            for source in sources for kind in _RESULT_STATUS
+            if allocations[source.source_ledger_line_id][kind]
+        }
     specs = read_stock_progress(session, {source.balance.progress_id for source in sources})
     independent = inspection is not None and inspection.qc_task_id != task.id
     qc_task = found(session, OperationTask, inspection.qc_task_id) if independent else None
@@ -81,7 +96,7 @@ def _result_targets(session, sources, allocations, assignment, task, config, ins
         original = specs[source.balance.progress_id]
         if original.completed_processes and original.process_task_id != task.id:
             raise DomainError("inspection_progress_scope_invalid", "该份物料的加工进度不属于原生产任务")
-        for kind in ("passed", "repair", "scrap"):
+        for kind in _RESULT_STATUS:
             if not allocations[source.source_ledger_line_id][kind]:
                 continue
             spec = passed_progress(
@@ -93,11 +108,7 @@ def _result_targets(session, sources, allocations, assignment, task, config, ins
     ids = reuse_stock_progress(session, target_specs.values())
     for (source_id, kind), spec in target_specs.items():
         source = by_source[source_id]
-        positions[source_id, kind] = operation_key(
-            source.balance, progress_id=ids[spec], processing_worker_code=None,
-            inspection_worker_code=None, quality_status=kind,
-            work_status={"passed": "idle", "repair": "pending_repair", "scrap": "pending_scrap"}[kind],
-        )
+        positions[source_id, kind] = _quality_position(source.balance, kind, ids[spec])
     return positions
 
 
@@ -126,8 +137,10 @@ def _write_result(session, journal, actor, binding, config, payload, record, sou
 
 
 def record_direct_result(session, journal, actor, binding, config, payload):
-    if binding.repair_no and inspection_targets(session, binding, config):
-        raise DomainError("inspection_required", "本次加工必须实际经过QC，不能由生产文员直接登记")
+    if binding.repair_no:
+        targets = inspection_targets(session, binding, config)
+        if not binding.assignment_no or any(target.inspection_type != "process" for target in targets):
+            raise DomainError("inspection_required", "返修料须送回原质检工序复检")
     permission = p.REPAIR_RESULT if binding.repair_no else p.GRIND_RESULT
     record, sources = submission_sources(session, actor, binding, config, payload, permission)
     return _write_result(session, journal, actor, binding, config, payload, record, sources, None, None)

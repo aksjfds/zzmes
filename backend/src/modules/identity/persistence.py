@@ -47,7 +47,8 @@ class User(Base):
         ForeignKeyConstraint(["clerk_workshop_code", "department_code"], ["workshop.code", "workshop.department_code"],
                              name="fk_users_clerk_workshop"),
         CheckConstraint(
-            "(clerk_scope IS NOT NULL) = (role = 'production' AND position = 'clerk' AND deleted_at IS NULL) "
+            "(clerk_scope IS NOT NULL) = (role = 'production' AND (position = 'clerk' OR (position = 'supervisor' AND department_code = 'polishing')) AND deleted_at IS NULL) "
+            "AND (position <> 'supervisor' OR clerk_scope IS NULL OR clerk_scope IN ('group', 'workshop')) "
             "AND (clerk_scope IS NULL OR clerk_scope IN ('department', 'group', 'workshop')) "
             "AND (clerk_group_code IS NOT NULL) = (clerk_scope IS NOT DISTINCT FROM 'group') "
             "AND (clerk_workshop_code IS NOT NULL) = (clerk_scope IS NOT DISTINCT FROM 'workshop')",
@@ -59,6 +60,8 @@ class User(Base):
         Index(
             "uq_users_coalesce_department_code_role_active",
             text("(COALESCE(department_code, role))"),
+            text("(COALESCE(clerk_scope, 'department'))"),
+            text("(COALESCE(clerk_group_code, clerk_workshop_code, ''))"),
             unique=True,
             postgresql_where=text("enabled AND position = 'supervisor'"),
         ),

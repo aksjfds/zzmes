@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import RefreshButton from '@/shared/layout/RefreshButton.vue'
+import { invalidateQueries } from '@/api/queryReuse'
+import { useTabRefresh } from '../api/tabQueries'
 import { showActionError } from '@/shared/feedback/actionMessage'
 import { ElMessage } from 'element-plus'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
@@ -9,7 +12,7 @@ import ResizableTable from '@/shared/table/ResizableTable.vue'
 import ProductionProgressTable from './ProductionProgressTable.vue'
 import { exportReport, queryReport, type ReportPage, type ReportRequest } from '../api/reports'
 
-const props = defineProps<{ request: ReportRequest; title: string; canPreview: boolean; canExport: boolean }>()
+const props = defineProps<{ request: ReportRequest; title: string; canPreview: boolean; canExport: boolean; inDialog?: boolean }>()
 const result = shallowRef<ReportPage>()
 const previewTable = computed(() => {
   const { columns = [], data = [] } = result.value ?? {}
@@ -30,6 +33,7 @@ const cursors: (string | null)[] = [null]
 let preview: AbortController | undefined
 let download: AbortController | undefined
 
+useTabRefresh('reports', () => load())
 function reset() {
   preview?.abort()
   download?.abort()
@@ -54,7 +58,7 @@ async function load(page = current.value): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const response = await queryReport(props.request, cursor, controller.signal)
+    const response = await queryReport(props.request, cursor, controller.signal, props.inDialog)
     if (controller.signal.aborted) return
     cursors.length = page
     if (response.next_cursor) cursors.push(response.next_cursor)
@@ -99,7 +103,7 @@ async function save() {
   <DataTableCard>
     <template #title>{{ result?.title || title }}</template>
     <template #actions>
-      <ElButton v-if="canPreview" :loading="loading" :disabled="exporting" @click="load(1)">刷新</ElButton>
+      <RefreshButton v-if="canPreview" :loading="loading" :disabled="exporting" @refresh="invalidateQueries(); load(1)" />
       <ElButton v-if="canExport" :loading="exporting" :disabled="loading" @click="save">导出XLSX</ElButton>
     </template>
     <slot />
@@ -111,7 +115,7 @@ async function save() {
         :data="previewTable.rows" v-loading="loading" empty-text="无匹配记录" max-height="560">
         <ElTableColumn v-for="column in previewTable.columns" :key="column.key" :prop="column.key" :label="column.label"
           :class-name="column.numeric ? 'data-metric' : ['plan_no', 'product_code', 'item_code'].includes(column.key) ? 'data-reference' : ''"
-          :align="column.numeric ? 'right' : 'left'" :min-width="column.numeric ? 126 : 160" show-overflow-tooltip />
+          :align="column.numeric ? 'right' : 'left'" :min-width="column.numeric ? 126 : 160" />
       </ResizableTable>
       <ElPagination :current-page="current" :page-count="cursors.length" layout="prev, next"
         :disabled="loading || exporting" @update:current-page="load" />

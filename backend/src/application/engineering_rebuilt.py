@@ -155,7 +155,11 @@ def configure_process_set(product_code, payload, *, scope):
             raise DomainError("process_set_duplicate", "路线内工艺不能重复", path="members")
         locations = process_locations(session, codes)
         if locations.keys() != codes or any(
-            place.department_code != payload.department_code or place.workshop_code not in allowed
+            place.department_code != payload.department_code or (
+                place.workshop_code not in allowed and not (
+                    place.workshop_code is None and payload.scope_kind == "group" and place.group_code == payload.scope_code == "G-ASSEMBLY"
+                )
+            )
             for place in locations.values()
         ):
             raise DomainError("process_set_invalid", "请选择适用范围内启用的加工工艺", path="members")

@@ -3,26 +3,56 @@
 from domain.execution_rules import InspectionTarget
 from modules.engineering.node_api import planning_nodes
 from modules.engineering.rebuilt_planning_api import (
-    process_sets,
-    read_published_design,
+    process_codes_by_set,
+    read_published_designs,
 )
 from modules.errors import DomainError
 from modules.organization.planning_catalog import process_locations
 from modules.planning.execution_api import ExecutionConfiguration
-from modules.planning.plan_api import read_schedule_context
-from modules.planning.task_state_api import discover_task_references
+from modules.planning.plan_api import read_schedule_contexts
+from modules.planning.task_state_api import TaskReference
 
 from application.plans_rebuilt import execution_catalog, route_for_item
 
 
 def execution_configuration(session, task_id):
-    context = read_schedule_context(session, task_id)
-    task, = discover_task_references(session, (task_id,))
-    design = read_published_design(session, (task.product_code, task.version, task.edition))
-    if design.route_id != task.route_id:
-        raise DomainError("execution_route_changed", "任务与工程版号路线不一致", status_code=409)
+    return execution_configurations(session, [task_id])[task_id]
+
+
+def execution_configurations(session, task_ids):
+    contexts = read_schedule_contexts(session, task_ids)
+    if not contexts:
+        return {}
+    editions = {i: (ctx.product_code, ctx.version, ctx.edition) for i, ctx in contexts.items()}
+    designs = read_published_designs(session, set(editions.values()))
     nodes = planning_nodes(session)
-    route, _ = route_for_item(context, design, execution_catalog(nodes), stored=True)
+    sets = process_codes_by_set(session, {ctx.task.process_set_id for ctx in contexts.values()
+                                          if ctx.task.process_set_id is not None})
+    codes = {code for members in sets.values() for code in members}
+    places = process_locations(session, codes, active_only=False) if codes else {}
+    catalog = execution_catalog(nodes)
+    routes = {}
+    result = {}
+    for task_id, context in contexts.items():
+        design = designs[editions[task_id]]
+        if design.route_id != context.route_id:
+            raise DomainError("execution_route_changed", "任务与工程版号路线不一致", status_code=409)
+        key = context.plan_type, context.plan_id, context.route_id
+        if key not in routes:
+            routes[key], _ = route_for_item(context, design, catalog, stored=True)
+        result[task_id] = _configuration(context, design, routes[key], nodes, sets, places)
+    return result
+
+
+def _configuration(context, design, route, nodes, sets, places):
+    row = context.task
+    task = TaskReference(
+        id=row.id, plan_type=context.plan_type, plan_id=context.plan_id, plan_no=context.plan_no,
+        product_code=context.product_code, version=context.version, edition=context.edition,
+        route_id=context.route_id, node_code=row.node_code, preparation_qc_node_code=row.preparation_qc_node_code,
+        operation_node_code=row.operation_node_code, department_code=row.department_code,
+        task_quantity=row.task_quantity, item_kind=row.item_kind, item_code=row.item_code, process_set_id=row.process_set_id,
+    )
     successors = set(route.successors.get((task.node_code, task.item_code), ()))
     main_qc = [row for row in context.tasks if row.department_code == "qc"
                and (row.node_code, row.item_code) in successors]
@@ -33,14 +63,10 @@ def execution_configuration(session, task_id):
         raise DomainError("execution_qc_task_missing", "主流程质检任务不完整，不能跳过检验")
     members = ()
     if task.process_set_id is not None:
-        selected = next((row for row in process_sets(session, task.product_code, task.department_code)
-                         if row["id"] == task.process_set_id), None)
-        if selected is None or not selected["members"]:
+        members = sets.get((task.process_set_id, task.product_code, task.department_code))
+        if not members:
             raise DomainError("execution_set_missing", "已选工艺路线版本不存在或为空")
-        members = tuple(row["process_code"] for row in selected["members"])
-        codes = set(members)
-        places = process_locations(session, codes, active_only=False)
-        if places.keys() != codes or any(place.department_code != task.department_code for place in places.values()):
+        if any(code not in places or places[code].department_code != task.department_code for code in members):
             raise DomainError("execution_process_missing", "路线内的工艺归属不完整")
     targets = [InspectionTarget(task.id, "process", code, place.workshop_code)
                for code, place in nodes.items() if place.department_code == "qc" and place.workshop_code]
@@ -54,4 +80,5 @@ def execution_configuration(session, task_id):
     if node and node.assembly_code == task.item_code and not components:
         raise DomainError("execution_assembly_bom_missing", "组装节点缺少实际装配体BOM")
     return ExecutionConfiguration(task, members, tuple(components), tuple(targets), bool(main_qc),
-                                  frozenset(code for code, kind in design.material_kinds.items() if kind == "part"))
+                                  frozenset(code for code, kind in design.material_kinds.items() if kind == "part"),
+                                  outsource_process=node.outsource_process if node else None)

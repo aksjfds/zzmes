@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 from domain.outsourcing import OutsourceProcess
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ProductCode = Annotated[str, Field(min_length=1, max_length=200)]
 Version = Annotated[str, Field(min_length=1, max_length=100)]
@@ -210,7 +210,7 @@ class RouteScopeChoice(EngineeringContract):
 class RouteProcessChoice(EngineeringContract):
     code: str
     name: str
-    workshop_code: str
+    workshop_code: str | None
     workshop_name: str
     group_code: str | None
 
@@ -222,7 +222,15 @@ class RouteProcessChoices(EngineeringContract):
 
 class ProcessSetMemberInput(EngineeringContract):
     process_code: ElementCode
-    unit_price: Decimal = Field(ge=0, max_digits=18, decimal_places=6, allow_inf_nan=False)
+    unit_price: Decimal = Field(ge=0, max_digits=14, decimal_places=2, allow_inf_nan=False)
+
+    @field_validator("unit_price")
+    @classmethod
+    def check_price_scale(cls, value: Decimal) -> Decimal:
+        # Decimal 的内置位数校验忽略末尾的零，输入精度与前端保持一致。
+        if value.as_tuple().exponent < -2:
+            raise ValueError("加工单价最多保留两位小数")
+        return value
 
 
 class CreateProcessSetInput(EngineeringContract):

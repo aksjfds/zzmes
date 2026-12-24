@@ -2,7 +2,6 @@
 
 from modules.planning.rebuilt_manual_stock import register_stock, stock_editions, stock_entry_options
 from modules.planning.rebuilt_purchase import purchase_options, receive_purchase
-from modules.planning.rebuilt_document_send import send_document, send_task_ids
 from modules.planning.rebuilt_quality_materials import list_quality_materials
 from modules.planning.rebuilt_reversal import cancel_document
 from modules.planning.rebuilt_handoff_queries import list_material_documents, read_material_document
@@ -36,5 +35,5 @@ __all__ = [
     "cancel_document", "create_inbound_handoff", "create_internal_handoff", "internal_selection", "create_material_request", "create_outbound_handoff",
     "discover_material", "list_bins", "list_material_documents", "list_request_tasks", "list_requests", "list_warehouse_stock",
     "read_material_document", "read_request", "receive_handoff", "result_destination_options", "stock_edition_keys",
-    "list_quality_materials", "send_document", "send_task_ids", "warehouse_source_options",
+    "list_quality_materials", "warehouse_source_options",
 ]

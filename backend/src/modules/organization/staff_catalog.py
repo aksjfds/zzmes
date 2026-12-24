@@ -4,17 +4,20 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from modules.errors import DomainError
-from modules.organization.persistence import Process, Worker, Workshop
+from modules.organization.persistence import Group, Process, Worker, Workshop
+from modules.organization.planning_catalog import process_scope
 
 CATALOG_ENTRIES = {"workers": Worker, "processes": Process}
 
 
-def _record(record, workshop):
+def _record(record, workshop, group=None):
     result = {
         "code": record.code, "name": record.name, "enabled": record.enabled,
         "workshop_code": record.workshop_code, "workshop_name": workshop.name if workshop else None,
         "department_code": record.department_code,
     }
+    if group is not None:
+        result.update(group_code=group.code, workshop_name=group.name)
     if isinstance(record, Worker):
         result["pay_type"] = record.pay_type
     return result
@@ -22,16 +25,26 @@ def _record(record, workshop):
 
 def list_rebuilt_staff(session, kind, filters, *, workshop_codes, direct=False):
     model = CATALOG_ENTRIES[kind]
-    query = select(model, Workshop).outerjoin(Workshop, Workshop.code == model.workshop_code).where(
-        model.department_code == "outsource" if direct else Workshop.code.in_(workshop_codes),
-    )
-    for column, value in ((model.code, filters.code), (model.workshop_code, filters.workshop_code)):
-        if value is not None:
-            query = query.where(column == value)
+    query = select(model, Workshop).outerjoin(Workshop, Workshop.code == model.workshop_code)
+    if direct:
+        query = query.where(model.department_code == "outsource")
+    elif model is Process:
+        query = query.add_columns(Group).outerjoin(Group, Group.code == Process.group_code).where(
+            process_scope(Process, workshop_codes),
+        )
+    else:
+        query = query.where(Workshop.code.in_(workshop_codes))
+    if filters.code is not None:
+        query = query.where(model.code == filters.code)
+    if filters.workshop_code is not None:
+        if model is Process and not direct and filters.workshop_code in workshop_codes:
+            query = query.where(process_scope(Process, [filters.workshop_code]))
+        else:
+            query = query.where(model.workshop_code == filters.workshop_code)
     if filters.keyword:
         query = query.where(model.name.icontains(filters.keyword, autoescape=True))
     if filters.enabled_only:
-        query = query.where(model.enabled.is_(True), direct or Workshop.enabled.is_(True))
+        query = query.where(model.enabled.is_(True), direct or model.workshop_code.is_(None) | Workshop.enabled.is_(True))
     total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = session.execute(query.order_by(model.code).offset(
         (filters.page - 1) * filters.page_size,

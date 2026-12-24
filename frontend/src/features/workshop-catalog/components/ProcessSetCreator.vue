@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { DialogSection, DialogTable } from '@/shared/dialog'
+import { DialogFieldGrid, DialogSection, DialogTable } from '@/shared/dialog'
 import { showActionError, warnInput } from '@/shared/feedback/actionMessage'
-import { computed, ref } from 'vue'
+import { useMotion } from '@/shared/motion/useMotion'
+import { computed, nextTick, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getApiErrorDetail } from '@/api/request'
 import { useAuthStore } from '@/stores/auth'
@@ -9,24 +10,31 @@ import { queryTaskProducts } from '@/features/production-departments'
 import { DEPARTMENT_WORK_ORDER_VIEW } from '@/permission/constants'
 import DataTableCard from '@/shared/layout/DataTableCard.vue'
 import { saveSetVersion, memberError, type ProcessSetOption, type SetProcess, type SetScope, type SetMember } from '../processSets'
-import SetPreview from './SetPreview.vue'
 import SetMemberPicker from './SetMemberPicker.vue'
 
-const props = defineProps<{ departmentCode: string; scopes: SetScope[]; taskProduct?: string }>()
+const props = defineProps<{ departmentCode: string; scopes: SetScope[]; taskProduct?: string; initialAssembly?: ProcessSetOption }>()
 const emit = defineEmits<{ created: [option: ProcessSetOption]; saving: [value: boolean] }>()
 const auth = useAuthStore()
+const { play, reducedMotion } = useMotion()
 const scope = ref<SetScope>(props.scopes[0]!)
 const product = ref(props.taskProduct ?? '')
 const productError = ref('')
 const version = ref('')
 const members = ref<SetMember[]>([])
 const picker = ref<{ index?: number }>()
-const preview = ref(false)
 const saving = ref(false)
 const attempted = ref(false)
 const error = ref('')
 let memberKey = 0
 let lookup = 0
+const initial = props.initialAssembly?.members[0]
+if (initial) {
+  members.value.push({
+    key: ++memberKey, price: String(initial.unit_price),
+    process: { code: initial.process_code, name: initial.process_name, workshop_code: null,
+      workshop_name: scope.value.label, group_code: scope.value.code },
+  })
+}
 
 const issues = computed(() => members.value.map(member => memberError(member, scope.value, attempted.value)))
 const firstError = computed(() => {
@@ -78,11 +86,31 @@ function choose(process: SetProcess) {
   picker.value = undefined
 }
 
-function moveStep(index: number, direction: -1 | 1) {
+async function moveStep(event: MouseEvent, index: number, direction: -1 | 1) {
   const target = index + direction
   if (saving.value || target < 0 || target >= members.value.length) return
+  const row = event.currentTarget instanceof Element ? event.currentTarget.closest('tr') : null
+  const neighbor = direction < 0 ? row?.previousElementSibling : row?.nextElementSibling
+  const rows = !reducedMotion.value && row && neighbor instanceof HTMLTableRowElement ? [row, neighbor] : []
+  const tops = rows.map(item => item.getBoundingClientRect().top)
+
   const [step] = members.value.splice(index, 1)
-  if (step) members.value.splice(target, 0, step)
+  if (!step) return
+  members.value.splice(target, 0, step)
+  if (!rows.length) return
+
+  await nextTick()
+  // 连续换位从当前画面接续，只中断这两行上一次的位移动画。
+  for (const item of rows) {
+    item.getAnimations().find(animation => animation.id === 'process-step')?.cancel()
+  }
+  const offsets = rows.map((item, i) => tops[i]! - item.getBoundingClientRect().top)
+  rows.forEach((item, i) => {
+    play(item, [
+      { translate: `0 ${offsets[i]}px`, zIndex: item === row ? 2 : 1 },
+      { translate: '0 0', zIndex: item === row ? 2 : 1 },
+    ], { id: 'process-step' })
+  })
 }
 
 function reset() {
@@ -97,19 +125,16 @@ function reset() {
   attempted.value = false
 }
 
-function review() {
-  if (saving.value) return
+async function create() {
+  if (saving.value) return false
   attempted.value = true
   error.value = ''
-  if (firstError.value) warnInput(firstError.value)
-  else preview.value = true
-}
-
-async function create() {
-  if (saving.value || firstError.value) return false
+  if (firstError.value) {
+    warnInput(firstError.value)
+    return false
+  }
   saving.value = true
   emit('saving', true)
-  error.value = ''
   try {
     const data = await saveSetVersion(props.departmentCode, product.value.trim(), scope.value, version.value, members.value)
     ElMessage.success('已创建工艺路线版本 ' + data.set_version)
@@ -122,22 +147,18 @@ async function create() {
   } finally {
     saving.value = false
     emit('saving', false)
-    preview.value = false
   }
 }
 const dirty = computed(() => !!version.value || members.value.length > 0
   || product.value !== (props.taskProduct ?? '') || scopeValue.value !== scopeKey(props.scopes[0]!))
-function edit() {
-  preview.value = false
-}
-defineExpose({ dirty, preview, review, edit, create, reset })
+defineExpose({ dirty, create, reset })
 </script>
 
 <template>
-  <DataTableCard v-show="!preview" embedded>
-    <ElForm label-position="top" :disabled="saving" @input="error = ''" @change="error = ''" @submit.prevent="review">
+  <DataTableCard embedded>
+    <ElForm label-position="top" :disabled="saving" @input="error = ''" @change="error = ''" @submit.prevent>
       <DialogSection title="路线资料">
-        <div class="fields">
+        <DialogFieldGrid>
           <ElFormItem v-if="!taskProduct" label="产品厂编" required :error="attempted && !product.trim() ? '请填写厂编' : ''">
             <ElAutocomplete v-if="auth.hasPermission(DEPARTMENT_WORK_ORDER_VIEW)" v-model="product"
               :fetch-suggestions="suggestProducts" placeholder="搜索厂编或品名，也可手填厂编" maxlength="200" clearable>
@@ -153,7 +174,7 @@ defineExpose({ dirty, preview, review, edit, create, reset })
           <ElFormItem label="路线版本" required :error="attempted && !version ? '请填写新版本' : ''">
             <ElInput v-model.trim="version" maxlength="100" placeholder="如 V1" clearable />
           </ElFormItem>
-        </div>
+        </DialogFieldGrid>
         <ElText v-if="productError" type="warning">{{ productError }}</ElText>
       </DialogSection>
       <DialogSection :title="'加工工艺（' + members.length + '）'">
@@ -170,16 +191,16 @@ defineExpose({ dirty, preview, review, edit, create, reset })
               </div>
             </template>
           </ElTableColumn>
-          <ElTableColumn prop="process.workshop_name" label="车间" min-width="115" />
+          <ElTableColumn prop="process.workshop_name" label="归属" min-width="115" />
           <ElTableColumn label="加工单价" min-width="155">
             <template #default="{ row }">
-              <ElInput v-model.trim="row.price" inputmode="decimal" placeholder="最多 6 位小数" />
+              <ElInput v-model.trim="row.price" inputmode="decimal" placeholder="最多 2 位小数" />
             </template>
           </ElTableColumn>
-          <ElTableColumn label="操作" width="218" fixed="right">
+          <ElTableColumn label="操作" width="218" fixed="right" class-name="table-actions" :show-overflow-tooltip="false">
             <template #default="{ $index }">
-              <ElButton link type="primary" :disabled="$index === 0" @click="moveStep($index, -1)">上移</ElButton>
-              <ElButton link type="primary" :disabled="$index === members.length - 1" @click="moveStep($index, 1)">下移</ElButton>
+              <ElButton link type="primary" :disabled="$index === 0" @click="moveStep($event, $index, -1)">上移</ElButton>
+              <ElButton link type="primary" :disabled="$index === members.length - 1" @click="moveStep($event, $index, 1)">下移</ElButton>
               <ElButton link type="primary" @click="picker = { index: $index }">更换</ElButton>
               <ElButton link type="danger" @click="members.splice($index, 1)">移除</ElButton>
             </template>
@@ -190,12 +211,8 @@ defineExpose({ dirty, preview, review, edit, create, reset })
     <ElAlert v-if="error || (attempted && firstError)" type="error" :title="error || firstError" :closable="false" />
   </DataTableCard>
   <SetMemberPicker v-if="picker" :scope="scope" @choose="choose" @close="picker = undefined" />
-  <SetPreview v-if="preview" :product="product" :scope="scope" :version="version"
-    :members="members" :task-product="taskProduct" />
 </template>
 
 <style scoped>
-.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px 20px; }
-.fields :deep(.el-autocomplete) { width: 100%; }
 .el-alert { margin: 12px 0; }
 </style>

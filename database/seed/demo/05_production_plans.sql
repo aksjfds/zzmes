@@ -45,3 +45,17 @@ CROSS JOIN (VALUES
 ) AS t(seq, node_code, operation_node_code, department_code, item_kind, item_code)
 WHERE i.plan_no = 'P-3D6DA772'
 ORDER BY t.seq;
+
+WITH created AS (
+    INSERT INTO process_set (scope_kind, scope_code, department_code, product_code, set_version)
+    SELECT DISTINCT 'group', 'G-ASSEMBLY', 'assembly', product_code, '默认组装'
+    FROM operation_task WHERE operation_node_code = 'OP-ASSEMBLY' AND process_set_id IS NULL
+    RETURNING id
+)
+INSERT INTO process_set_member (process_set_id, process_code, unit_price, step_no)
+SELECT id, 'P-ASSEMBLY-01', 0.00, 1 FROM created;
+
+UPDATE operation_task t SET process_set_id = s.id FROM process_set s
+WHERE t.operation_node_code = 'OP-ASSEMBLY' AND t.process_set_id IS NULL
+  AND s.product_code = t.product_code AND s.scope_kind = 'group'
+  AND s.scope_code = 'G-ASSEMBLY' AND s.set_version = '默认组装';

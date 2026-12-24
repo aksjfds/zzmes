@@ -530,4 +530,4 @@ class ProcessSetMember(Base):
     step_no: Mapped[int] = mapped_column(Integer, nullable=False)
     process_set_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, nullable=False)
     process_code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
-    unit_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
+    unit_price: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)

@@ -10,7 +10,7 @@ import { computed, ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useCommand } from '@/api/command'
 import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
-import { errorText, read, type ProcessSetOptions, type Task } from './workshop'
+import { errorText, readDialog, type ProcessSetOptions, type Task } from './workshop'
 
 const props = defineProps<{ task: Task; schedule: boolean }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -27,16 +27,11 @@ const auth = useAuthStore()
 const creating = ref(false)
 const creator = ref<InstanceType<typeof ProcessSetCreator>>()
 const started = ref(false)
-const step = computed(() => !creating.value ? 'select' : creator.value?.preview ? 'preview' : 'create')
+const step = computed(() => creating.value ? 'create' : 'select')
 const stepTitle = computed(() => {
   if (props.schedule) return '排产'
-  if (step.value === 'preview') return '确认路线'
   return creating.value ? '新建路线' : '配置工艺'
 })
-function back() {
-  if (creator.value?.preview) creator.value.edit()
-  else creating.value = false
-}
 const createdId = ref<number>()
 const locked = computed(() => processSets.value?.process_set_locked)
 const creationScope = computed(() => {
@@ -48,6 +43,8 @@ const creationScope = computed(() => {
 })
 const selected = ref<number>()
 const selectedSet = computed(() => processSets.value?.data.find(item => item.id === selected.value))
+const defaultAssembly = computed(() => selectedSet.value?.set_version === '默认组装'
+  && props.task.operation_node_code === 'OP-ASSEMBLY' ? selectedSet.value : undefined)
 const date = ref<string | null>(props.task.due_date)
 
 function selectCreated(option: ProcessSetOption) {
@@ -64,13 +61,13 @@ async function load() {
   loadError.value = ''
   try {
     if (props.schedule) {
-      context.value = (await read<{ data: Schedule }>('/operation-tasks/schedule-context', params)).data
+      context.value = (await readDialog<{ data: Schedule }>('/operation-tasks/schedule-context', params)).data
       if (context.value.revision !== props.task.plan_revision) {
         context.value = undefined
         error.value = '计划已变更，请关闭并重查任务'
       }
     } else {
-      processSets.value = await read<ProcessSetOptions>('/operation-tasks/process-sets', params)
+      processSets.value = await readDialog<ProcessSetOptions>('/operation-tasks/process-sets', params)
       const current = processSets.value.process_set_id
       selected.value = processSets.value.data.find(item => item.id === current)?.id
     }
@@ -106,8 +103,8 @@ onMounted(load)
 </script>
 <template>
   <StepDialog :title="stepTitle + ' · ' + task.item_name" :step="step" :busy="saving"
-    :back-text="creating ? (step === 'preview' ? '返回编辑' : '上一步') : undefined"
-    :cancel-text="locked ? '关闭' : '取消'" @back="back" @closed="emit('close')">
+    :back-text="creating ? '上一步' : undefined"
+    :cancel-text="locked ? '关闭' : '取消'" @back="creating = false" @closed="emit('close')">
     <LoadErrorAlert :message="loadError" :loading="loading" @retry="load" />
     <DialogSection v-if="context" title="交料日期">
       <ElDatePicker v-model="date" value-format="YYYY-MM-DD" placeholder="交料日期" :disabled="saving" />
@@ -121,7 +118,7 @@ onMounted(load)
       <DialogSummary :items="{ 厂编: formatFactoryCode(task), 工序: operationName(task.operation_node_code),
         ...(processSets.process_set_scope ? { 适用范围: processSets.process_set_scope.label } : {}) }" />
       <div v-if="started && creationScope" v-show="creating">
-        <ProcessSetCreator ref="creator" :task-product="task.product_code"
+        <ProcessSetCreator ref="creator" :task-product="task.product_code" :initial-assembly="defaultAssembly"
           :department-code="task.department_code" :scopes="[creationScope]"
           @saving="saving = $event" @created="selectCreated" />
       </div>
@@ -151,10 +148,7 @@ onMounted(load)
     </template>
     <ElAlert v-if="error" :title="error" type="error" :closable="false" />
     <template #footer>
-      <ElButton v-if="creating" type="primary" :loading="saving"
-        @click="step === 'preview' ? creator?.create() : creator?.review()">
-        {{ step === 'preview' ? '确认创建' : '预览' }}
-      </ElButton>
+      <ElButton v-if="creating" type="primary" :loading="saving" @click="creator?.create()">确认创建</ElButton>
       <ElButton v-else-if="!locked" type="primary" :disabled="loading || (!context && !selectedSet)" :loading="saving" @click="save">
         {{ schedule ? '保存' : '保存配置' }}
       </ElButton>

@@ -108,7 +108,7 @@ function bomIdentity(row: BomItem) { return { ...row, part_no: row.part_code, fa
       </div>
     </div>
     <ResizableTable width-key="engineering.bom-editor" :data="modelValue" :empty-text="readonly ? '暂无配件' : '请至少添加一个配件'">
-      <ElTableColumn v-if="readonly" v-for="field in materialIdentityColumns" :key="field.key" :label="field.label" :width="field.width" :min-width="field.minWidth" :class-name="field.className" show-overflow-tooltip>
+      <ElTableColumn v-if="readonly" v-for="field in materialIdentityColumns" :key="field.key" :label="field.label" :width="field.width" :min-width="field.minWidth" :class-name="field.className">
         <template #default="{ row: materialRow }">
           {{ materialIdentity(bomIdentity(materialRow))[field.key] }}
         </template>
@@ -144,7 +144,7 @@ function bomIdentity(row: BomItem) { return { ...row, part_no: row.part_code, fa
           </ElFormItem>
         </template>
       </ElTableColumn>
-      <ElTableColumn v-if="!readonly" label="版本" width="90" show-overflow-tooltip><template #default>{{ versionValue || '—' }}</template></ElTableColumn>
+      <ElTableColumn v-if="!readonly" label="版本" width="90"><template #default>{{ versionValue || '—' }}</template></ElTableColumn>
       <ElTableColumn label="用量" width="140">
         <template #default="{ row, $index }">
           <span v-if="readonly" class="readonly-value numeric">{{ row.usage_quantity }}</span>
@@ -173,7 +173,7 @@ function bomIdentity(row: BomItem) { return { ...row, part_no: row.part_code, fa
           />
         </template>
       </ElTableColumn>
-      <ElTableColumn v-if="!readonly && !structureLocked" label="操作" width="84" :fixed="compact ? false : 'right'">
+      <ElTableColumn v-if="!readonly && !structureLocked" label="操作" width="84" :fixed="compact ? false : 'right'" class-name="table-actions" :show-overflow-tooltip="false">
         <template #default="{ $index }">
           <ElButton type="danger" link :disabled="saving" @click="removeRow($index)">删除</ElButton>
         </template>
@@ -185,7 +185,8 @@ function bomIdentity(row: BomItem) { return { ...row, part_no: row.part_code, fa
 <style scoped>
 .prefixed-field :deep(.el-input__prefix) { max-width: 45%; }
 .prefixed-field :deep(.el-input__prefix-inner) { min-width: 0; }
-.input-prefix { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.prefixed-field :deep(.el-input:has(.input-prefix)) { height: auto; }
+.input-prefix { white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
 
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 16px; }
 .heading-actions { display: flex; align-items: center; flex: none; gap: 8px; }

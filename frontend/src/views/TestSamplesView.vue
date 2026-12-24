@@ -16,8 +16,10 @@ const router = useRouter()
       <ElTabPane label="业务表格" name="tables" />
     </ElTabs>
   </div>
-  <TableSamples v-if="route.query.view === 'tables'" class="tables" />
-  <PrintSamples v-else />
+  <KeepAlive>
+    <TableSamples v-if="route.query.view === 'tables'" class="tables" />
+    <PrintSamples v-else />
+  </KeepAlive>
 </template>
 
 <style scoped>

@@ -1,9 +1,12 @@
 import axios from 'axios'
+import { invalidateQueries, reuseQuery } from './queryReuse'
 import type { ApiErrorDetail } from './types'
 
 declare module 'axios' {
   interface AxiosRequestConfig {
     readOnly?: boolean
+    catalogLookup?: boolean
+    dialogLookup?: boolean
     handlesForbidden?: boolean
   }
 }
@@ -99,11 +102,13 @@ service.interceptors.request.use((config) => {
     }
   }
 
+  reuseQuery(config)
   return config
 })
 
 service.interceptors.response.use(
   (response) => {
+    if (!response.config.readOnly && response.config.method !== 'get') invalidateQueries()
     const responseCsrfToken = response.data?.csrfToken
     if (typeof responseCsrfToken === 'string') {
       csrfToken = responseCsrfToken
@@ -114,6 +119,7 @@ service.interceptors.response.use(
   (error) => {
     const status = error.response?.status
 
+    if (status === 401 || status === 403) invalidateQueries()
     if (status === 401) {
       window.dispatchEvent(new CustomEvent('zzmes:unauthorized'))
     } else if (status === 403 && !error.config?.handlesForbidden) {

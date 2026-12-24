@@ -8,8 +8,8 @@ from schemas.rebuilt_plans import EditionSelection, PlanContract, Quantity, RowI
 BusinessNo = Annotated[str, Field(min_length=1, max_length=200)]
 CatalogCode = Annotated[str, Field(min_length=1, max_length=100)]
 Note = Annotated[str, Field(max_length=1000)]
-MaterialDocumentStatus = Literal["unsent", "pending", "confirmed", "cancelled"]
-MaterialDocumentKind = Literal["requisition", "operation_transfer", "warehouse_in", "scrap_in", "inspection", "passed_transfer", "repair_transfer"]
+MaterialDocumentStatus = Literal["pending", "confirmed", "cancelled"]
+MaterialDocumentKind = Literal["requisition", "operation_transfer", "warehouse_in", "scrap_in", "inspection", "return_transfer"]
 
 
 class RequestItemInput(PlanContract):
@@ -59,15 +59,13 @@ class ReceiptInput(PlanContract):
 
 
 class MaterialDocumentActionInput(PlanContract):
-    action: Literal["send", "confirm", "cancel"]
+    action: Literal["confirm", "cancel"]
     reason: str | None = Field(default=None, min_length=1, max_length=500)
     lines: list[ReceiptLine] | None = Field(default=None, min_length=1)
     note: Note | None = None
 
     @model_validator(mode="after")
     def validate_action(self):
-        if self.action == "send" and any(value is not None for value in (self.reason, self.lines, self.note)):
-            raise ValueError("发出时不能提交取消或接收信息")
         if self.action == "confirm" and (not self.lines or self.reason is not None):
             raise ValueError("确认接收时须填写实收数量")
         if self.action == "cancel" and (self.lines is not None or self.note is not None):
@@ -115,18 +113,27 @@ class StockRow(PlanContract):
     progress_id: int
     entry_point_code: str | None
     process_task_id: int | None
+    freeze_task_id: int | None = None
     completed_operations: list[str]
+    completed_operation_names: list[str] = Field(default_factory=list)
+    completed_process_names: list[str] = Field(default_factory=list)
     completed_processes: list[CompletedProcessRow]
     quality_status: str
     quantity: int
-    reserved_quantity: int
-    available_quantity: int
 
 
 class StockListEnvelope(PlanContract):
     data: list[StockRow]
     total: int | None = None
     next_after_id: int | None
+
+
+class RequestStockRow(StockRow):
+    request_remaining: int
+
+
+class RequestStockList(StockListEnvelope):
+    data: list[RequestStockRow]
 
 
 class RequestTask(PlanContract):
@@ -154,8 +161,6 @@ class MaterialSourceRow(PlanContract):
     received_at: datetime
     source_ledger_line_id: int
     quantity: int
-    reserved_quantity: int
-    available_quantity: int
 
 
 class MaterialSourceList(PlanContract):
@@ -178,6 +183,7 @@ class RequestItemRow(PlanContract):
 
 
 class MaterialRequestRow(PlanContract):
+    cancel_ledger_no: str | None
     can_issue: bool
     frozen: bool
     department_code: str
@@ -214,6 +220,7 @@ class MaterialDocumentLineRow(PlanContract):
     plan_no: str | None
     source_operation: str | None
     target_operation: str | None
+    next_step: str | None = None
     source_bin: str | None
     target_bin: str | None
     result_qc: str | None
@@ -244,9 +251,8 @@ class MaterialDocumentRow(PlanContract):
     no: str
     document_type: MaterialDocumentKind
     state: MaterialDocumentStatus
-    inspection_type: Literal["main", "process"] | None = None
+    inspection_type: Literal["main", "process", "freeze"] | None = None
     sent_at: datetime | None
-    can_send: bool
     can_confirm: bool
     can_cancel: bool
     assignment_no: str | None = None
@@ -268,7 +274,15 @@ class MaterialDocumentListEnvelope(PlanContract):
     next_before_no: str | None
 
 
+class QualitySource(PlanContract):
+    plan_no: str
+    inspection_no: str
+    qc_node_code: str
+    quantity: int
+
+
 class QualityMaterial(PlanContract):
+    sources: list[QualitySource]
     frozen_plan_nos: list[str] | None
     product_name: str
     id: int
@@ -314,11 +328,18 @@ class StockEdition(EditionSelection):
     product_name: str
 
 
+class EntryOperation(PlanContract):
+    node_code: str
+    operation_node_code: str
+
+
 class StockEntryOption(PlanContract):
     item_code: str
     item_name: str
     entry_point_code: str | None
     operations: list[str]
+    request_nodes: list[EntryOperation]
+    processing_nodes: list[EntryOperation]
 
 
 class StockEntrySelection(EditionSelection):
@@ -326,6 +347,7 @@ class StockEntrySelection(EditionSelection):
 
 
 class ManualStockInput(StockEntrySelection):
+    completed_operations: list[CatalogCode] = Field(default_factory=list)
     item_code: CatalogCode
     entry_point_code: CatalogCode | None = None
     quantity: Quantity

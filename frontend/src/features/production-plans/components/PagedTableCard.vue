@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RefreshButton from '@/shared/layout/RefreshButton.vue'
 import DataTableCard from '@/shared/layout/DataTableCard.vue'
 import type { usePage } from '../api/usePage'
 import PageControls from './PageControls.vue'
@@ -12,7 +13,7 @@ const search = defineModel<string>('search')
     <template #title>{{ title }}</template>
     <template #actions>
       <slot name="before-refresh" />
-      <ElButton :loading="page.loading.value" @click="page.refresh">刷新</ElButton>
+      <RefreshButton :loading="page.loading.value" @refresh="page.refresh" />
       <slot name="actions" />
     </template>
     <template #filters><slot name="filters" /></template>

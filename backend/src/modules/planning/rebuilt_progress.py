@@ -3,14 +3,17 @@
 from collections import defaultdict
 
 from domain import permissions as p
-from sqlalchemy import and_, func, literal, or_, select
+from sqlalchemy import and_, case, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 
 from modules.customer_orders.rebuilt_order_api import order_dates_projection, order_line_projection, order_quantities_projection
-from modules.engineering.rebuilt_planning_api import material_labels_projection, process_set_members_projection
+from modules.engineering.rebuilt_planning_api import (
+    machining_operation_names, material_labels_projection, process_set_members_projection,
+)
+from modules.planning.rebuilt_operation_access import freeze_transfer_available
 from modules.errors import DomainError
 from modules.organization.planning_catalog import staff_labels_projection
-from modules.planning.rebuilt_document_feed import document_headers, document_lines
+from modules.planning.rebuilt_document_feed import active_document_items, document_headers
 from modules.planning.rebuilt_inbound import transfer_credits
 from modules.planning.rebuilt_quality_materials import direct_scrap_results
 from modules.planning.rebuilt_read_paging import numbered_query, read_list_page
@@ -197,29 +200,34 @@ _POSITION_FIELDS = (
 
 
 def _on_document():
-    rows = document_lines(pending_only=True)
+    rows = active_document_items()
     line = rows.c
     positions = select(
-        line.position_id.label("id"), line.move_no, line.target_stock_id, line.stock_id,
+        line.position_id.label("id"), line.balance_id, line.balance_quantity, line.move_no, line.target_stock_id, line.stock_id,
         line.target_task_id, line.target_warehouse_code,
         StockInOperation.task_id.label("source_task_id"), StockInWarehouse.warehouse_code.label("source_warehouse_code"),
         func.coalesce(StockInOperation.progress_id, StockInWarehouse.progress_id).label("progress_id"),
         func.coalesce(StockInOperation.quality_status, StockInWarehouse.quality_status).label("quality_status"),
         line.source_stock_in_operation_id, line.source_stock_in_warehouse_id, line.target_progress_id,
-        line.reserved_quantity.label("quantity"),
+        line.document_quantity.label("quantity"),
     ).select_from(rows).outerjoin(
         StockInOperation, StockInOperation.id == line.source_stock_in_operation_id,
     ).outerjoin(StockInWarehouse, StockInWarehouse.id == line.source_stock_in_warehouse_id).subquery()
     dimensions = [column for column in positions.c if column.key not in {"id", "quantity"}]
+    # A balance shared by several source positions must not repeat its total on each row.
+    quantity = case(
+        (func.count().over(partition_by=positions.c.balance_id) == 1, positions.c.balance_quantity),
+        else_=func.sum(positions.c.quantity),
+    )
     return select(func.min(positions.c.id).label("id"), *dimensions,
-                  func.sum(positions.c.quantity).label("quantity")).group_by(*dimensions).subquery()
+                  quantity.label("quantity")).group_by(*dimensions).subquery()
 
 
 def current_material_query(session, actor, location_type):
     on_document = location_type == "document"
     position_rows = _on_document() if on_document else {"operation": StockInOperation, "warehouse": StockInWarehouse}[location_type]
     model = position_rows.c if on_document else position_rows
-    quantity = model.quantity if on_document else model.quantity - model.reserved_quantity
+    quantity = model.quantity
     position = dict.fromkeys(_POSITION_FIELDS)
     if location_type == "operation":
         tasks = task_plan_statement(*OperationTask.__table__.c).subquery()
@@ -247,7 +255,6 @@ def current_material_query(session, actor, location_type):
         model.id, literal(location_type).label("location_type"), Stock.id.label("stock_id"),
         Stock.product_code, Stock.version, Stock.edition, Stock.item_code, labels.c.item_name, labels.c.product_name,
         model.progress_id, model.quality_status, quantity.label("quantity"),
-        literal(0).label("reserved_quantity"),
         *fields,
     ).select_from(position_rows).join(Stock, Stock.id == model.stock_id).join(labels, and_(
         labels.c.product_code == Stock.product_code, labels.c.version == Stock.version, labels.c.item_code == Stock.item_code,
@@ -259,7 +266,8 @@ def current_material_query(session, actor, location_type):
         return query if actor.actor_role == "planner" else query.where(WarehouseBin.department_code == actor.department_code)
     return query.join(headers, head.no == model.move_no).outerjoin(
         tasks, tasks.c.id == func.coalesce(model.source_task_id, model.target_task_id),
-    ).where(head.received_at.is_(None), document_scope(session, actor, head))
+    ).where(head.received_at.is_(None), head.reversed_by.is_(None),
+            document_scope(session, actor, head))
 
 
 def _attach_scrap(session, actor, rows):
@@ -271,6 +279,26 @@ def _attach_scrap(session, actor, rows):
             row = candidates[item.balance_id]
             row.setdefault("scrap_result_nos", []).append(item.result_no)
             row["scrap_quantity"] = row.get("scrap_quantity", 0) + int(item.quantity)
+
+
+def _attach_freeze_transfers(session, actor, rows, progresses):
+    if actor.actor_role != "production" or p.FREEZE_TRANSFER not in actor.permissions:
+        return
+    eligible = []
+    for row in rows:
+        if row["department_code"] == actor.department_code and freeze_transfer_available(
+            department=row["department_code"], plan_type=row["plan_type"], status=row["plan_status"],
+            frozen=row["frozen"], work_status=row["work_status"], quality=row["quality_status"],
+            worker=row["processing_worker_code"], inspector=row["inspection_worker_code"],
+        ):
+            eligible.append((row, progresses[row["progress_id"]]))
+    names = machining_operation_names(session, {
+        (spec.route_id, code) for _, spec in eligible for code in spec.completed_operations
+    })
+    for row, spec in eligible:
+        row["can_freeze_transfer"] = True
+        row["completed_operation_names"] = [names[spec.route_id, code] for code in sorted(spec.completed_operations)
+                                            if (spec.route_id, code) in names]
 
 
 def _attach_transfers(session, actor, rows, progresses, resolve):
@@ -336,6 +364,7 @@ def list_current_materials(session, actor, *, transfer_targets=None, page_number
                 row["target_warehouse_name"] = bins.get(row["target_warehouse_code"])
     if location_type == "operation":
         _attach_scrap(session, actor, rows)
+        _attach_freeze_transfers(session, actor, rows, progresses)
     _attach_transfers(session, actor, rows, progresses, transfer_targets)
     neighbors = task_neighbors(session, {row["task_id"] for row in rows if row["task_id"]})
     codes = {code for progress in progresses.values() for code in progress.completed_processes}
@@ -356,7 +385,6 @@ def list_current_materials(session, actor, *, transfer_targets=None, page_number
         progress = progresses[row["progress_id"]]
         row.update(
             **neighbors.get(row["task_id"], {"upstream": [], "downstream": []}),
-            available_quantity=0 if location_type == "document" else row["quantity"],
             entry_point_code=progress.entry_point_code, process_task_id=progress.process_task_id,
             completed_operations=sorted(progress.completed_operations),
             completed_processes=[{"process_code": code, "process_name": names[code]}

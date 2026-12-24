@@ -38,6 +38,13 @@ def read_list_page(session, query, keys, *, page_number, cursor, limit, descendi
         rows, following = read_page(session, query, keys, cursor=cursor, limit=limit, descending=descending)
         return rows, following, None
     facts = query.order_by(None).subquery()
+    if page_number == 1 and cursor is None:
+        statement = select(facts, func.count().over().label("_page_total"))
+        rows, following = read_page(session, statement, keys, limit=limit, descending=descending)
+        total = 0
+        for row in rows:
+            total = row.pop("_page_total")
+        return rows, following, total
     statement, total = numbered_query(
         session, select(facts), [facts.c[key] for key in keys], page_number, limit,
         descending=descending, has_cursor=cursor is not None,

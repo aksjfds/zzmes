@@ -10,6 +10,6 @@ defineProps<{ actual: number | bigint; total: number | bigint }>()
 </template>
 
 <style scoped>
-.quantities { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.quantities { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .quantities strong { color: var(--erp-primary-strong); font-size: 16px; }
 </style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { CustomerOrdersCard, type CustomerOrder } from '@/features/customer-orders'
 import { PLAN_PERMISSIONS } from '@/permission/constants'
 import { useAuthStore } from '@/stores/auth'
@@ -16,6 +16,11 @@ const canViewOrders = canViewProduction && auth.hasPermission('order:view')
 const tab = ref(canViewOrders ? 'orders' : canViewProduction ? 'production' : 'stock')
 const creating = ref<CustomerOrder>()
 const plansRefreshVersion = ref(0)
+const orderVersion = ref(0), productionVersion = ref(0)
+watch([tab, plansRefreshVersion], () => {
+  if (tab.value === 'orders') orderVersion.value = plansRefreshVersion.value
+  if (tab.value === 'production') productionVersion.value = plansRefreshVersion.value
+})
 const stockRefreshVersion = ref(0), stockCreating = ref(false)
 function stockCreated() {
   stockCreating.value = false
@@ -83,15 +88,15 @@ onBeforeUnmount(() => linksRequest?.abort())
   <main class="plans-page">
     <PageHeader section-name="计划管理" page-title="生产计划" />
     <ElTabs v-model="tab" class="workspace-tabs">
-      <ElTabPane v-if="canViewOrders" label="客户订单" name="orders">
-        <CustomerOrdersCard :focus-order="focusOrder" :refresh-version="plansRefreshVersion" @loaded="ordersLoaded">
+      <ElTabPane v-if="canViewOrders" label="客户订单" name="orders" lazy>
+        <CustomerOrdersCard :focus-order="focusOrder" :refresh-version="orderVersion" @loaded="ordersLoaded">
           <template #feedback><LoadErrorAlert :message="linksError" :loading="linksLoading" @retry="loadLinks" /></template>
           <template #product-plans="{ order, product }">
             <span v-if="linksLoading">加载中</span>
             <div v-else class="plan-links">
               <div v-for="link in linksByProduct.get(`${order.no}:${product.id}`) || []" :key="link.item_id">
                 <ElButton link type="primary" @click="showPlan(link)">{{ link.plan_no }}</ElButton>
-                <ElTag v-if="link.frozen" type="warning" size="small">已冻结</ElTag>
+                <ElTag v-if="link.frozen" type="primary" size="small">已冻结</ElTag>
               </div>
               <span v-if="!linksByProduct.has(`${order.no}:${product.id}`)">—</span>
             </div>
@@ -101,7 +106,7 @@ onBeforeUnmount(() => linksRequest?.abort())
           </template>
         </CustomerOrdersCard>
       </ElTabPane>
-      <ElTabPane v-if="canViewProduction" label="生产计划" name="production" lazy><ProductionPlansCard :refresh-version="plansRefreshVersion" :focus="focusPlan" @show-order="showOrder" @changed="plansRefreshVersion++" /></ElTabPane>
+      <ElTabPane v-if="canViewProduction" label="生产计划" name="production" lazy><ProductionPlansCard :refresh-version="productionVersion" :focus="focusPlan" @show-order="showOrder" @changed="plansRefreshVersion++" /></ElTabPane>
       <ElTabPane v-if="auth.hasPermission(PLAN_PERMISSIONS.preparationView)" label="备料计划" name="stock" lazy>
         <ProductionPlansCard kind="stocking" :refresh-version="stockRefreshVersion" @changed="stockRefreshVersion++">
           <template #actions><ElButton v-if="auth.hasPermission(PLAN_PERMISSIONS.preparationAdd)" type="primary" @click="stockCreating = true">创建计划</ElButton></template>

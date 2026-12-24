@@ -99,7 +99,7 @@ def _context(session, kind, number, header, children):
             rows = list(session.execute(select(*model.__table__.c).where(model.id.in_(ids))).mappings())
             # Historical location dimensions remain meaningful; current quantities are not document quantities.
             positions = [
-                {key: value for key, value in row.items() if key not in {"quantity", "reserved_quantity"}} for row in rows]
+                {key: value for key, value in row.items() if key != "quantity"} for row in rows]
             context[f"source_{name}_positions"] = positions
             facts.extend(positions)
             stock_ids.update(row["stock_id"] for row in rows)

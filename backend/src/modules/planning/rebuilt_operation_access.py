@@ -20,6 +20,12 @@ from modules.planning.persistence_rebuilt_inventory import (
 )
 
 
+def freeze_transfer_available(*, department, plan_type, status, frozen, work_status, quality, worker, inspector):
+    return (department not in {"qc", "warehouse", "purchase"} and plan_type == "production"
+            and status == "published" and frozen and work_status == "idle"
+            and quality in {"passed", "unclassified"} and not worker and not inspector)
+
+
 def require_department_operation(actor: OperationActor, department_code, permission):
     if permission is not None:
         require_grant(actor.permissions, permission)
@@ -49,7 +55,10 @@ def require_assignment_access(session, actor: OperationActor, task, assignment, 
     place = process_locations(session, {assignment.process_code}, active_only=False).get(assignment.process_code)
     if place is None or place.department_code != task.department_code:
         raise DomainError("assignment_process_missing", "派工单实际工艺归属不存在", status_code=409)
-    require_task_access(session, actor, task, permission, workshop_code=place.workshop_code)
+    workshop = place.workshop_code
+    if place.group_code == "G-ASSEMBLY" and not workshop:
+        workshop = worker_reference(session, assignment.worker_code)["workshop_code"]
+    require_task_access(session, actor, task, permission, workshop_code=workshop)
 
 
 def require_inspection_access(session, actor: OperationActor, inspection, permission):

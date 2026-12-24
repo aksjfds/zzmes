@@ -33,6 +33,7 @@ BASE_DATA_FILES = _files("seed/base", (
     "01_production_departments.sql",
     "02_development_accounts.sql",
     "03_warehouse_bins.sql",
+    "04_outsource_processes.sql",
 ))
 
 DEMO_DATA_FILES = _files("seed/demo", (

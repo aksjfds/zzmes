@@ -54,8 +54,8 @@ async function search(more: boolean) {
 }
 </script>
 <template>
-  <SearchFilters aria-label="计划筛选">
-    <span>计划筛选</span>
+  <SearchFilters class="plan-filters" :class="{ 'with-dates': $slots.filters }" aria-label="计划筛选">
+    <slot name="filters"><span>计划筛选</span></slot>
     <ElSelect v-if="!scope" v-model="kind" aria-label="计划类型">
       <ElOption value="production" label="生产" />
       <ElOption value="stocking" label="备料" />
@@ -81,4 +81,11 @@ async function search(more: boolean) {
 <style scoped>
 .selection { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .choices { max-height: 170px; overflow: auto; }
+.with-dates { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto; }
+.with-dates :deep(.el-date-editor) { width: 100%; }
+@media (max-width: 650px) {
+  .dialog-content .plan-filters:not(.with-dates) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dialog-content .plan-filters > span { grid-column: 1 / -1; }
+  .with-dates { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+}
 </style>

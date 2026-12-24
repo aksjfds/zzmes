@@ -3,7 +3,7 @@
 from sqlalchemy import and_, or_, select
 
 from modules.engineering.node_api import covered_workshop_codes, permitted_nodes
-from modules.organization.planning_catalog import staff_labels_projection, staff_scope
+from modules.organization.planning_catalog import shared_worker_scope, staff_labels_projection, staff_scope
 from modules.planning.persistence_rebuilt_execution import (
     Assignment,
     Inspection,
@@ -56,6 +56,7 @@ def assignment_visibility(session, actor, model=Assignment):
     places = staff_labels_projection("processes")
     return and_(
         select(OperationTask.id).where(OperationTask.id == model.task_id, task_visibility(session, actor)).exists(),
+        shared_worker_scope(actor.department_code, _grants(session, actor)[1], model.process_code, model.worker_code),
         model.process_code.in_(select(places.c.code).where(
             staff_scope(places.c, actor.department_code, _grants(session, actor)[1]),
         )),
@@ -75,7 +76,7 @@ def inspection_visibility(session, actor):
     process = select(Assignment.no).join(ProcessingRecord, ProcessingRecord.assignment_no == Assignment.no).where(
         ProcessingRecord.no == Inspection.processing_record_no, assignment_visibility(session, actor),
     ).correlate(Inspection).exists()
-    return or_(and_(Inspection.inspection_type == "main", main),
+    return or_(and_(Inspection.inspection_type.in_(("main", "freeze")), main),
                and_(Inspection.inspection_type == "process", process))
 
 
@@ -120,7 +121,7 @@ def direct_transfer_visibility(session, actor):
 def handoff_visibility(session, actor, *, side=None):
     condition = or_(
         and_(MaterialMove.move_type.in_(("requisition", "operation_transfer", "warehouse_in", "scrap_in")), handoff_scope(session, actor, side=side)),
-        and_(MaterialMove.move_type.in_(("passed_transfer", "repair_transfer")),
+        and_(MaterialMove.move_type == "return_transfer",
              direct_transfer_visibility(session, actor)),
     )
     if side is not None and actor.actor_role == "production":
@@ -138,7 +139,7 @@ def record_visibility(session, actor, kind, number):
         ).exists())
     conditions = []
     if actor.department_code == "warehouse":
-        conditions.append(kind.in_(("purchase_receipt", "manual_stock")))
+        conditions.append(kind.in_(("purchase_receipt", "manual_stock", "stock_adjustment")))
     if actor.department_code == "stamp":
         inputs = stamp_input_lines()
         conditions.append(and_(kind == "stamp_input", select(inputs.c.task_id).join(

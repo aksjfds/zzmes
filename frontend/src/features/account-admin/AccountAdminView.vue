@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RefreshButton from '@/shared/layout/RefreshButton.vue'
+import { useRefreshCooldown } from '@/shared/layout/useRefreshCooldown'
 import { DialogFieldGrid, DialogSection, ComplexFormDialog, useConfirm } from '@/shared/dialog'
 import { showActionError, warnInput } from '@/shared/feedback/actionMessage'
 import { computed, onMounted, reactive, ref } from 'vue'
@@ -52,7 +54,11 @@ const departmentScopes = computed(() => new Map(directory.value.departments.map(
   }
   return [department.code, [...scopes.values()]] as const
 })))
-const draftScopes = computed(() => draft.position === 'clerk' ? departmentScopes.value.get(draft.department) : [])
+const draftScopes = computed(() => {
+  const department = directory.value.departments.find(item => item.code === draft.department)
+  if (draft.position === 'supervisor' && !department?.supervisor_scoped) return []
+  return departmentScopes.value.get(draft.department) ?? []
+})
 const selectedScopes = computed(() => departmentScopes.value.get(selectedDepartment.value?.code ?? '') ?? [])
 
 function accountScope(account: ManagedAccount) {
@@ -61,7 +67,7 @@ function accountScope(account: ManagedAccount) {
 }
 
 function scopeLabel(account: ManagedAccount) {
-  if (account.position === 'supervisor' || !account.department_code) return '本部门'
+  if (account.operation_node_codes === null) return '本部门'
   return accountScope(account)?.label ?? '无可用工序'
 }
 const departmentAccounts = computed(() => directory.value.accounts.filter(account => account.account_department === activeTab.value))
@@ -214,7 +220,7 @@ async function savePermissions() {
   const account = selected.value
   if (!account) return
   await save(async () => {
-    const scope = account.position === 'clerk' && account.department_code ? scopeNode.value : undefined
+    const scope = account.operation_node_codes !== null ? scopeNode.value : undefined
     replaceAccount(await setAccountPermissions(account, useDefault.value ? null : grants.value, scope))
     permissionDialog.value = false
     ElMessage.success('权限已保存')
@@ -222,6 +228,8 @@ async function savePermissions() {
 }
 
 onMounted(refresh)
+
+const refreshCooldown = useRefreshCooldown()
 </script>
 
 <template>
@@ -235,7 +243,7 @@ onMounted(refresh)
       @update:search="accountQuery = $event">
       <template #title>{{ isAdministratorTab ? '管理员账户' : '账户管理' }}</template>
       <template #actions>
-        <ElButton :loading="loading" :disabled="saving" @click="refresh">刷新</ElButton>
+        <RefreshButton :loading="loading" :disabled="saving" :cooldown="refreshCooldown" @refresh="refresh" />
         <ElButton v-if="!isAdministratorTab" type="primary" :disabled="loading || saving || !activeTab" @click="editAccount()">创建账户</ElButton>
       </template>
       <LoadErrorAlert :message="loadError" :loading="loading" @retry="refresh" />
@@ -251,7 +259,7 @@ onMounted(refresh)
             </ElTag>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="操作" fixed="right" :show-overflow-tooltip="false" width="140">
+        <ElTableColumn label="操作" fixed="right" width="140" class-name="table-actions" :show-overflow-tooltip="false">
           <template #default="{ row }">
             <ElButton link type="primary" :disabled="saving" @click="editAccount(row)">编辑</ElButton>
             <ElButton v-if="!row.is_system" link :type="row.enabled ? 'warning' : 'success'" :disabled="saving" @click="changeState(row)">{{ row.enabled ? '停用' : '启用' }}</ElButton>
@@ -262,7 +270,7 @@ onMounted(refresh)
     <DataTableCard v-if="!isAdministratorTab" v-model:search="permissionQuery" search-placeholder="用户名、姓名、部门或岗位">
       <template #title>权限划分</template>
       <template #actions>
-        <ElButton :loading="loading" :disabled="saving" @click="refresh">刷新</ElButton>
+        <RefreshButton :loading="loading" :disabled="saving" :cooldown="refreshCooldown" @refresh="refresh" />
       </template>
       <ResizableTable v-loading="loading" width-key="admin-permissions" :data="permissionRows" row-key="id" stripe>
         <ElTableColumn class-name="data-reference" prop="username" label="用户名" min-width="155" />
@@ -282,7 +290,7 @@ onMounted(refresh)
         <ElTableColumn label="操作权限" min-width="150">
           <template #default="{ row }">{{ row.uses_default_permissions ? '岗位默认' : '自定义' }} · {{ row.permissions.length }} 项</template>
         </ElTableColumn>
-        <ElTableColumn label="操作" fixed="right" :show-overflow-tooltip="false" width="120">
+        <ElTableColumn label="操作" fixed="right" width="120" class-name="table-actions" :show-overflow-tooltip="false">
           <template #default="{ row }">
             <ElButton link type="primary" :disabled="saving" @click="editPermissions(row)">分配权限</ElButton>
           </template>
@@ -303,7 +311,7 @@ onMounted(refresh)
               </ElSelect>
             </ElFormItem>
             <ElFormItem label="岗位">
-              <ElSelect v-model="draft.position">
+              <ElSelect v-model="draft.position" @change="scopeNode = ''">
                 <ElOption label="主管" value="supervisor" /><ElOption label="文员" value="clerk" />
               </ElSelect>
             </ElFormItem>
@@ -332,7 +340,7 @@ onMounted(refresh)
       </div>
       <fieldset v-if="selectedScopes.length" class="workshop-permissions">
         <legend>管理范围</legend>
-        <span v-if="selected?.position === 'supervisor'">本部门全部工序和车间</span>
+        <span v-if="selected?.operation_node_codes === null">本部门全部工序和车间</span>
         <ElSelect v-else v-model="scopeNode" :disabled="saving" placeholder="选择管理范围">
           <ElOption v-for="item in selectedScopes" :key="item.code" :label="item.label" :value="item.code" />
         </ElSelect>

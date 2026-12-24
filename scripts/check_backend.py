@@ -469,6 +469,7 @@ def application_check() -> list[str]:
             "/quality/inspections": {"get"},
             "/quality/inspections/send": {"post"},
             "/quality/inspections/send-main": {"post"},
+            "/quality/inspections/send-freeze": {"post"},
             "/quality/inspections/receive": {"post"},
             "/quality/inspections/result": {"post"},
             "/quality/inspections/assignments": {"get", "post"},

@@ -7,15 +7,16 @@ export type WarehouseStock = {
   item_name: string
   quality_status: string
   quantity: number
-  reserved_quantity: number
   warehouse_code: string
   item_code: string
   product_code: string
   version: string
   edition: string
-  available_quantity: number
   entry_point_code: string | null
+  freeze_task_id: number | null
   completed_operations: string[]
+  completed_operation_names: string[]
+  completed_process_names: string[]
 }
 export type RequestTask = {
   frozen: boolean
@@ -27,6 +28,7 @@ export type RequestItem = {
   item_name: string; item_code: string; id: number; stock_in_warehouse_id: number; quantity: number
 }
 export type MaterialRequest = {
+  cancel_ledger_no: string | null
   can_issue: boolean
   frozen: boolean
   move_state: MaterialDocument['state'] | null
@@ -36,6 +38,8 @@ export type MaterialRequest = {
   no: string; plan_no: string; operation_node_code: string; warehouse_code: string; target_task_id: number; move_no: string | null; items: RequestItem[]
 }
 export type QualityMaterial = {
+  sources?: { plan_no: string; inspection_no: string; qc_node_code: string; quantity: number }[]
+  operation_node_code?: string | null
   frozen_plan_nos: string[] | null
   product_name: string
   id: number
@@ -55,10 +59,9 @@ export type MaterialDocument = {
   issuer_name: string | null
   receiver_name: string | null
   worker_name: string | null
-  document_type: 'requisition' | 'operation_transfer' | 'warehouse_in' | 'scrap_in' | 'inspection' | 'passed_transfer' | 'repair_transfer'
-  state: 'unsent' | 'pending' | 'confirmed' | 'cancelled'
-  inspection_type: 'main' | 'process' | null
-  can_send: boolean
+  document_type: 'requisition' | 'operation_transfer' | 'warehouse_in' | 'scrap_in' | 'inspection' | 'return_transfer'
+  state: 'pending' | 'confirmed' | 'cancelled'
+  inspection_type: 'main' | 'process' | 'freeze' | null
   sent_at: string | null
   can_confirm: boolean
   can_cancel: boolean
@@ -75,27 +78,41 @@ export type MaterialDocument = {
     frozen: boolean
     product_code: string; version: string; edition: string
     product_name: string | null; item_name: string | null; plan_no: string | null
-    source_operation: string | null; target_operation: string | null; result_qc: string | null
+    source_operation: string | null; target_operation: string | null; next_step?: string | null; result_qc: string | null
     inspection_no: string | null
     source_bin: string | null; target_bin: string | null
     item_code: string; stock_id: number; target_stock_id: number; target_task_id: number | null; target_warehouse_code: string | null
+    result_type: 'passed' | 'repair' | 'scrap' | null
     inspection_result_no: string | null; quantity: number; received_quantity: number | null; line_no: number }[]
 }
 export type Inbound = { entry_point_code: string | null; target_item_code: string; warehouse_codes: string[] }
 export type TransferMaterial = {
+  product_code: string; version: string; edition: string
+  operation_node_code: string | null; plan_no: string | null
   item_code: string
   item_name: string
   transfer_targets: Transfer[]
   id: number
   transfer_quantity: number
 }
+export type FreezeMaterial = TransferMaterial & {
+  task_id: number
+  operation_node_code: string
+  quantity: number
+  completed_operation_names: string[]
+  completed_processes: { process_name: string }[]
+}
 export type Transfer = { task_id: number; node_code: string; item_code: string; operation_node_code: string }
 export type Bin = { code: string; name: string; department_code: string }
 export type MaterialResult = { data: { record_no: string; state: string; quantity: number } }
 
-export async function readRows<T>(path: string, params: object = {}, signal?: AbortSignal) {
+export function readDialogRows<T>(path: string, params: object, signal?: AbortSignal) {
+  return readRows<T>(path, params, signal, true)
+}
+
+export async function readRows<T>(path: string, params: object = {}, signal?: AbortSignal, dialogLookup = false) {
   return (await service.get<{ data: T[]; total?: number | null; next_after_id?: number | null; next_before_no?: string | null; next_cursor?: string | null }>(
-    path, { params, signal },
+    path, { params, signal, dialogLookup },
   )).data
 }
 

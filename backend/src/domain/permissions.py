@@ -28,8 +28,7 @@ REQUEST_CREATE = 'material-request:create'
 REQUEST_CANCEL = 'material-request:cancel'
 REQUEST_REJECT = 'material-request:reject'
 REQUEST_TICKET = 'material-request:ticket'
-TRANSFER_CONFIRM = 'transfer:confirm'
-REPAIR_RECEIVE = 'repair:receive'
+RETURN_RECEIVE = 'return:receive'
 REPAIR_ASSIGN = 'repair:assign'
 REPAIR_RETURN = 'repair:return'
 REPORT_VIEW = 'department-report:view'
@@ -39,12 +38,11 @@ QC_ASSIGN = 'qc:assign'
 QC_RECEIVE = 'qc:receive'
 QC_INSPECT = 'qc:inspect'
 QC_REINSPECT = 'qc:reinspect'
-QC_REPAIR_ORIGINAL = 'qc:repair-original'
-QC_GOOD = 'qc:good-issue'
+RETURN_CREATE = 'return:create'
 QC_SCRAP = 'qc:scrap-issue'
 QC_HISTORY = 'qc:history'
 
-INSPECTION_READ = (QC_HISTORY, QC_RECEIVE, QC_ASSIGN, QC_INSPECT, QC_REINSPECT, QC_GOOD, QC_REPAIR_ORIGINAL)
+INSPECTION_READ = (QC_HISTORY, QC_RECEIVE, QC_ASSIGN, QC_INSPECT, QC_REINSPECT, RETURN_CREATE)
 
 STAMP_INPUT = 'stamp:input'
 STAMP_OUTPUT = 'stamp:output'
@@ -79,12 +77,12 @@ PRODUCT_FLOW_EDIT = 'engineering:product:flow-edit'
 
 GRIND_RESULT = 'grinding:result'
 MAIN_INSPECTION = 'grinding:main-inspection'
+FREEZE_TRANSFER = 'material:freeze-transfer'
 REPAIR_RESULT = 'repair:result'
 STAMP_REINSPECT = 'stamp:reinspect'
 DISPATCH_READ = (GRIND_ASSIGN, GRIND_RESULT, GRIND_ISSUE, MAIN_INSPECTION,
                  REPAIR_ASSIGN, REPAIR_RESULT, REPAIR_RETURN, STAMP_REINSPECT)
 
-HANDOFF_SEND = 'handoff:send'
 SCRAP_IN = 'handoff:scrap-in'
 QC_IN = 'qc:good-in'
 MOVE_RECEIVE = 'handoff:move-receive'
@@ -141,7 +139,7 @@ DEPARTMENT_NAMES = {
 }
 MANAGEMENT_ROLES = {'engineering': 'engineer', 'business': 'business', 'pmc': 'planner'}
 
-RESULT_TRANSFER_READ = (HANDOFF_VIEW, TRANSFER_CONFIRM, REPAIR_RECEIVE, QC_HISTORY, QC_GOOD, QC_REPAIR_ORIGINAL)
+RESULT_TRANSFER_READ = (HANDOFF_VIEW, RETURN_RECEIVE, QC_HISTORY, RETURN_CREATE)
 
 
 def require_grant(grants, *required: str) -> None:

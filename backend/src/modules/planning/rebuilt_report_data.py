@@ -76,8 +76,18 @@ def _wire(value):
 
 
 def report_page(session, dataset, *, cursor=None, limit=50, include_total=False):
-    rows, following = read_page(session, dataset.query, dataset.keys, cursor=cursor, limit=limit)
-    total = session.scalar(select(func.count()).select_from(dataset.query.order_by(None).subquery())) if include_total else None
+    query = dataset.query
+    total = None
+    if include_total and cursor is None:
+        query = query.add_columns(func.count().over().label("_page_total"))
+    rows, following = read_page(session, query, dataset.keys, cursor=cursor, limit=limit)
+    if include_total:
+        if cursor is None:
+            total = 0
+            for row in rows:
+                total = row.pop("_page_total")
+        else:
+            total = session.scalar(select(func.count()).select_from(dataset.query.order_by(None).subquery()))
     return {"title": dataset.title,
             "columns": [{"key": col.key, "label": col.title, "numeric": col.numeric} for col in dataset.columns],
             "data": [{key: _wire(value) for key, value in row.items()} for row in _rows(session, dataset, rows)],

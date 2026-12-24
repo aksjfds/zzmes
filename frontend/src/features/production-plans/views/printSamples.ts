@@ -78,8 +78,11 @@ export const sampleGroups: { name: string; samples: PrintSample[] }[] = [
       [...columns, '检验员', '派检数量'], [[...material, '林静', 200]], ['派检人', '检验员']),
     business('inspection_result', result, [['送检单', inspection], ['派检单', 'Q-TEST-001'], ['检验员', '林静']],
       [...columns, '检验数量', '合格', '返修', '报废', '遗失'], [[...material, 200, 180, 12, 6, 2]], ['检验员', '复核人']),
-    movement('passed_transfer', 'PASS-TEST-001', qc, machining, 180, [resultField]),
-    movement('repair_transfer', 'REPAIR-TEST-001', qc, machining, 12, [resultField]),
+    {
+      ...movement('return_transfer', 'RETURN-TEST-001', qc, machining, 192, [resultField]),
+      columns: ['下一步', '质检结果', ...columns, '发出数量', '实收数量', '遗失数量'],
+      rows: [['精加工', '合格', ...material, 180, 180, 0], ['粗加工', '返修', ...material, 12, 12, 0]],
+    },
   ] },
   { name: '仓库与销售', samples: [
     movement('warehouse_in', 'IN-TEST-001', '品质部 · IQC', '仓库部 · 胚仓', 500, [['送检单', 'I-TEST-002']]),

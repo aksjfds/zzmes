@@ -68,11 +68,9 @@ def _handoffs(session, actor, tasks):
         queries.append(_row("receive_inspection", "inspection", Inspection.no, Inspection.quantity,
                             Inspection.sent_at, Inspection.qc_task_id).where(
             Inspection.received_at.is_(None), inspection_visibility(session, actor)))
-    kinds = [kind for kind, grant in (("passed_transfer", p.TRANSFER_CONFIRM), ("repair_transfer", p.REPAIR_RECEIVE))
-             if grant in actor.permissions]
-    if kinds:
+    if p.RETURN_RECEIVE in actor.permissions:
         queries.append(_row("receive_result_transfer", "material_move", head.no, quantity, head.sent_at).where(
-            head.move_type.in_(kinds), head.sent_at.is_not(None), head.received_at.is_(None),
+            head.move_type == "return_transfer", head.sent_at.is_not(None), head.received_at.is_(None),
             handoff_visibility(session, actor, side="receiver"),
         ))
     return queries
@@ -107,7 +105,7 @@ def _completed_material(facts, actor):
     ).correlate(OperationTask, StockInOperation).exists()
     receipt = select(MaterialMove.received_ledger_no).join(
         MaterialMoveLine, MaterialMoveLine.move_no == MaterialMove.no,
-    ).where(MaterialMove.move_type == "passed_transfer", MaterialMove.received_at.is_not(None),
+    ).where(MaterialMove.move_type == "return_transfer", MaterialMoveLine.result_type == "passed", MaterialMove.received_at.is_not(None),
             MaterialMoveLine.inspection_result_no == facts.c.inspection_result_no).correlate(facts)
     return select(StockSourceBalance.source_ledger_line_id).join(
         OperationLedgerLine, OperationLedgerLine.id == StockSourceBalance.source_ledger_line_id,
@@ -117,7 +115,7 @@ def _completed_material(facts, actor):
                                       StockProgressOperation.node_code == OperationTask.node_code)).where(
         StockInOperation.task_id == facts.c.task_id, StockInOperation.department_code == actor.department_code,
         StockInOperation.quality_status == "passed", StockInOperation.work_status == "idle",
-        StockSourceBalance.remaining_quantity > StockSourceBalance.reserved_quantity,
+        StockSourceBalance.remaining_quantity > 0,
         destination,
         or_(and_(facts.c.inspection_no.is_(None), OperationLedgerLine.ledger_no == facts.c.result_ledger_no),
             OperationLedgerLine.ledger_no.in_(receipt)),
@@ -131,9 +129,11 @@ def _execution(session, actor, tasks):
         InspectionResult, InspectionResult.no == Repair.source_inspection_result_no,
     ).where(Repair.no == facts.c.record_no, InspectionResult.inspection_no.is_(None)).exists()
     submit = or_(
-        and_(facts.c.record_kind == "assignment", bool(actor.permissions.intersection((p.GRIND_ISSUE, p.GRIND_RESULT)))),
+        and_(facts.c.record_kind == "assignment", p.GRIND_RESULT in actor.permissions
+             or p.GRIND_ISSUE in actor.permissions),
         and_(facts.c.record_kind == "repair", or_(
-            and_(direct, p.REPAIR_RESULT in actor.permissions), and_(~direct, p.REPAIR_RETURN in actor.permissions),
+            and_(facts.c.assignment_no.is_not(None), p.REPAIR_RESULT in actor.permissions),
+            and_(~direct, p.REPAIR_RETURN in actor.permissions),
         )),
     )
     query = select(
@@ -157,10 +157,22 @@ def _execution(session, actor, tasks):
             facts.c.quality_assignment_no.is_not(None), facts.c.inspection_result_no.is_(None),
             allowed, record_visibility(session, actor, literal("inspection"), facts.c.inspection_no),
         ))
+    if actor.department_code == "qc" and p.RETURN_CREATE in actor.permissions:
+        claimed = select(MaterialMoveLine.id).where(
+            MaterialMoveLine.inspection_result_no == facts.c.inspection_result_no,
+        )
+        amount = case((and_(facts.c.inspection_type == "process",
+                            ~claimed.where(MaterialMoveLine.result_type == "passed").exists()),
+                       facts.c.passed_quantity), else_=0) + case((
+            ~claimed.where(MaterialMoveLine.result_type == "repair").exists(), facts.c.repair_quantity,
+        ), else_=0)
+        queries.append(_row("open_return_transfer", "inspection_result", facts.c.inspection_result_no,
+                            amount, facts.c.result_at, facts.c.qc_task_id).where(
+            facts.c.inspection_no.is_not(None), facts.c.inspection_result_no.is_not(None), amount > 0,
+            record_visibility(session, actor, literal("inspection_result"), facts.c.inspection_result_no),
+        ))
     for kind, action, grant in (
-        ("passed", "open_passed_handoff", p.QC_GOOD),
         ("passed", "open_passed_handoff", p.QC_IN),
-        ("repair", "open_repair_transfer", p.QC_REPAIR_ORIGINAL),
         ("scrap", "open_scrap_handoff", p.QC_SCRAP),
     ):
         if actor.department_code == "qc":
@@ -168,9 +180,7 @@ def _execution(session, actor, tasks):
                 continue
         elif kind != "scrap" or p.SCRAP_IN not in actor.permissions:
             continue
-        scope = True
-        if grant in (p.QC_GOOD, p.QC_IN):
-            scope = facts.c.inspection_type == ("main" if grant == p.QC_IN else "process")
+        scope = facts.c.inspection_type.in_(("main", "freeze")) if grant == p.QC_IN else True
         amount = getattr(facts.c, f"{kind}_quantity")
         claimed = select(MaterialMoveLine.id).where(
             MaterialMoveLine.inspection_result_no == facts.c.inspection_result_no,
@@ -185,7 +195,7 @@ def _execution(session, actor, tasks):
         returned = select(MaterialMove.no).join(
             MaterialMoveLine, MaterialMoveLine.move_no == MaterialMove.no,
         ).where(MaterialMoveLine.inspection_result_no == facts.c.inspection_result_no,
-                MaterialMove.move_type == "repair_transfer", MaterialMove.received_at.is_not(None)).exists()
+                MaterialMove.move_type == "return_transfer", MaterialMoveLine.result_type == "repair", MaterialMove.received_at.is_not(None)).exists()
         allocated = select(func.coalesce(func.sum(Repair.quantity), 0)).where(
             Repair.source_inspection_result_no == facts.c.inspection_result_no,
         ).correlate(facts).scalar_subquery()

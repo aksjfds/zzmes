@@ -6,6 +6,7 @@ ALTER TABLE workshop ADD CONSTRAINT fk_workshop_group_code_department_code FOREI
 ALTER TABLE worker ADD CONSTRAINT fk_worker_department_code FOREIGN KEY (department_code) REFERENCES department (code);
 ALTER TABLE worker ADD CONSTRAINT fk_worker_workshop_department FOREIGN KEY (workshop_code, department_code) REFERENCES workshop (code, department_code);
 ALTER TABLE process ADD CONSTRAINT fk_process_department_code FOREIGN KEY (department_code) REFERENCES department (code);
+ALTER TABLE process ADD CONSTRAINT fk_process_group_department FOREIGN KEY (group_code, department_code) REFERENCES "group" (code, department_code);
 ALTER TABLE process ADD CONSTRAINT fk_process_workshop_code_department_code FOREIGN KEY (workshop_code, department_code) REFERENCES workshop (code, department_code);
 ALTER TABLE users ADD CONSTRAINT fk_users_department_code FOREIGN KEY (department_code) REFERENCES department (code);
 ALTER TABLE user_sessions ADD CONSTRAINT fk_user_sessions_user_id FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE;
@@ -74,6 +75,7 @@ ALTER TABLE stock ADD CONSTRAINT fk_stock_product_code_version_edition FOREIGN K
 ALTER TABLE stock ADD CONSTRAINT fk_stock_product_code_version_item_code FOREIGN KEY (product_code, version, item_code) REFERENCES product_material (product_code, version, item_code);
 ALTER TABLE stock_progress ADD CONSTRAINT fk_stock_progress_stock_id FOREIGN KEY (stock_id) REFERENCES stock (id);
 ALTER TABLE stock_progress ADD CONSTRAINT fk_stock_progress_route_id FOREIGN KEY (route_id) REFERENCES product_route (id);
+ALTER TABLE stock_progress ADD CONSTRAINT fk_stock_progress_freeze_task_id FOREIGN KEY (freeze_task_id) REFERENCES operation_task (id);
 ALTER TABLE stock_progress ADD CONSTRAINT fk_stock_progress_process_task_id FOREIGN KEY (process_task_id) REFERENCES operation_task (id);
 ALTER TABLE stock_progress ADD CONSTRAINT fk_stock_progress_route_id_entry_node_code FOREIGN KEY (route_id, entry_node_code) REFERENCES product_route_node (route_id, code);
 ALTER TABLE stock_progress ADD CONSTRAINT fk_stock_progress_route_id_preparation_first_node_code FOREIGN KEY (route_id, preparation_first_node_code) REFERENCES product_route_node (route_id, code);
@@ -90,13 +92,6 @@ ALTER TABLE stock_in_operation ADD CONSTRAINT fk_stock_in_operation_inspection_w
 ALTER TABLE stock_in_warehouse ADD CONSTRAINT fk_stock_in_warehouse_stock_id FOREIGN KEY (stock_id) REFERENCES stock (id);
 ALTER TABLE stock_in_warehouse ADD CONSTRAINT fk_stock_in_warehouse_warehouse_code FOREIGN KEY (warehouse_code) REFERENCES warehouse_bin (code);
 ALTER TABLE stock_in_warehouse ADD CONSTRAINT fk_stock_in_warehouse_progress_id_stock_id FOREIGN KEY (progress_id, stock_id) REFERENCES stock_progress (id, stock_id);
-ALTER TABLE stock_in_transit ADD CONSTRAINT fk_stock_in_transit_move_line_id FOREIGN KEY (move_line_id) REFERENCES material_move_line (id);
-ALTER TABLE stock_in_transit ADD CONSTRAINT fk_stock_in_transit_stock_id FOREIGN KEY (stock_id) REFERENCES stock (id);
-ALTER TABLE stock_in_transit ADD CONSTRAINT fk_stock_in_transit_source_task_id FOREIGN KEY (source_task_id) REFERENCES operation_task (id);
-ALTER TABLE stock_in_transit ADD CONSTRAINT fk_stock_in_transit_target_task_id FOREIGN KEY (target_task_id) REFERENCES operation_task (id);
-ALTER TABLE stock_in_transit ADD CONSTRAINT fk_stock_in_transit_source_warehouse_code FOREIGN KEY (source_warehouse_code) REFERENCES warehouse_bin (code);
-ALTER TABLE stock_in_transit ADD CONSTRAINT fk_stock_in_transit_target_warehouse_code FOREIGN KEY (target_warehouse_code) REFERENCES warehouse_bin (code);
-ALTER TABLE stock_in_transit ADD CONSTRAINT fk_stock_in_transit_progress_id_stock_id FOREIGN KEY (progress_id, stock_id) REFERENCES stock_progress (id, stock_id);
 ALTER TABLE assignment ADD CONSTRAINT fk_assignment_task_id FOREIGN KEY (task_id) REFERENCES operation_task (id);
 ALTER TABLE assignment ADD CONSTRAINT fk_assignment_process_set_id_process_code FOREIGN KEY (process_set_id, process_code) REFERENCES process_set_member (process_set_id, process_code);
 ALTER TABLE assignment ADD CONSTRAINT fk_assignment_process_code FOREIGN KEY (process_code) REFERENCES process (code);
@@ -124,7 +119,6 @@ ALTER TABLE inspection ADD CONSTRAINT fk_inspection_qc_node_code_qc_department_c
 ALTER TABLE inspection ADD CONSTRAINT fk_inspection_sent_ledger FOREIGN KEY (sent_ledger_no, sent_by, sent_at) REFERENCES operation_ledger (no, actor_id, operated_at) DEFERRABLE INITIALLY DEFERRED;
 ALTER TABLE inspection ADD CONSTRAINT fk_inspection_received_by FOREIGN KEY (received_by) REFERENCES users (id);
 ALTER TABLE inspection ADD CONSTRAINT fk_inspection_received_ledger FOREIGN KEY (received_ledger_no, received_by, received_at) REFERENCES operation_ledger (no, actor_id, operated_at) DEFERRABLE INITIALLY DEFERRED;
-ALTER TABLE stock_reservation ADD CONSTRAINT fk_stock_reservation_inspection FOREIGN KEY (inspection_no) REFERENCES inspection (no);
 ALTER TABLE inspection ADD CONSTRAINT fk_inspection_created_by FOREIGN KEY (created_by) REFERENCES users (id);
 ALTER TABLE inspection ADD CONSTRAINT fk_inspection_created_ledger_no_created_by_created_at FOREIGN KEY (created_ledger_no, created_by, created_at) REFERENCES operation_ledger (no, actor_id, operated_at) DEFERRABLE INITIALLY DEFERRED;
 ALTER TABLE quality_assignment ADD CONSTRAINT fk_quality_assignment_inspection_no FOREIGN KEY (inspection_no) REFERENCES inspection (no);
@@ -161,8 +155,6 @@ ALTER TABLE material_move_line ADD CONSTRAINT fk_move_line_target_stock FOREIGN 
 ALTER TABLE material_move_line ADD CONSTRAINT fk_move_line_target_progress_stock FOREIGN KEY (target_progress_id, target_stock_id) REFERENCES stock_progress (id, stock_id);
 ALTER TABLE material_move_line ADD CONSTRAINT fk_material_move_line_request_item_id FOREIGN KEY (request_item_id) REFERENCES material_request_item (id);
 ALTER TABLE material_move_line ADD CONSTRAINT fk_material_move_line_inspection_result_no FOREIGN KEY (inspection_result_no) REFERENCES inspection_result (no);
-ALTER TABLE stock_reservation ADD CONSTRAINT fk_stock_reservation_move_line_id FOREIGN KEY (move_line_id) REFERENCES material_move_line (id);
-ALTER TABLE stock_reservation ADD CONSTRAINT fk_stock_reservation_source_ledger_line_id FOREIGN KEY (source_ledger_line_id) REFERENCES operation_ledger_line (id);
 ALTER TABLE sales_shipment ADD CONSTRAINT fk_sales_shipment_order_no_customer_code FOREIGN KEY (order_no, customer_code) REFERENCES customer_order (no, customer_code);
 ALTER TABLE sales_shipment ADD CONSTRAINT fk_sales_shipment_confirmed_by FOREIGN KEY (confirmed_by) REFERENCES users (id);
 ALTER TABLE sales_shipment ADD CONSTRAINT fk_sales_shipment_dispatched_by FOREIGN KEY (dispatched_by) REFERENCES users (id);
@@ -172,16 +164,15 @@ ALTER TABLE sales_shipment ADD CONSTRAINT fk_sales_shipment_confirmed_ledger_no_
 ALTER TABLE sales_shipment ADD CONSTRAINT fk_sales_shipment_dispatched_ledger_no_dispatched_by_d_1c1f8a10 FOREIGN KEY (dispatched_ledger_no, dispatched_by, dispatched_at) REFERENCES operation_ledger (no, actor_id, operated_at) DEFERRABLE INITIALLY DEFERRED;
 ALTER TABLE sales_shipment_item ADD CONSTRAINT fk_sales_shipment_item_shipment_no_order_no FOREIGN KEY (shipment_no, order_no) REFERENCES sales_shipment (no, order_no);
 ALTER TABLE sales_shipment_item ADD CONSTRAINT fk_sales_shipment_item_order_item_id_order_no FOREIGN KEY (order_item_id, order_no) REFERENCES customer_order_item (id, order_no);
-ALTER TABLE sales_shipment_item ADD CONSTRAINT fk_sales_shipment_item_product_code_version_edition FOREIGN KEY (product_code, version, edition) REFERENCES product_edition (product_code, version, edition);
-ALTER TABLE sales_shipment_line ADD CONSTRAINT fk_sales_shipment_line_shipment_no_order_item_id_produ_1d4f5e61 FOREIGN KEY (shipment_no, order_item_id, product_code, version, edition) REFERENCES sales_shipment_item (shipment_no, order_item_id, product_code, version, edition);
+ALTER TABLE sales_shipment_item ADD CONSTRAINT fk_sales_shipment_item_product FOREIGN KEY (product_code) REFERENCES product (code);
+ALTER TABLE sales_shipment_line ADD CONSTRAINT fk_sales_shipment_line_product FOREIGN KEY (shipment_no, order_item_id, product_code) REFERENCES sales_shipment_item (shipment_no, order_item_id, product_code);
+ALTER TABLE sales_shipment_line ADD CONSTRAINT fk_sales_shipment_line_edition FOREIGN KEY (product_code, version, edition) REFERENCES product_edition (product_code, version, edition);
 ALTER TABLE sales_shipment_line ADD CONSTRAINT fk_sales_shipment_line_stock_in_warehouse_id FOREIGN KEY (stock_in_warehouse_id) REFERENCES stock_in_warehouse (id);
 ALTER TABLE operation_ledger ADD CONSTRAINT fk_operation_ledger_actor_id FOREIGN KEY (actor_id) REFERENCES users (id);
 ALTER TABLE operation_ledger ADD CONSTRAINT fk_operation_ledger_department_code FOREIGN KEY (department_code) REFERENCES department (code);
 ALTER TABLE operation_ledger_line ADD CONSTRAINT fk_operation_ledger_line_ledger_no FOREIGN KEY (ledger_no) REFERENCES operation_ledger (no) DEFERRABLE INITIALLY DEFERRED;
 ALTER TABLE operation_ledger_line ADD CONSTRAINT fk_operation_ledger_line_stock_in_operation_id FOREIGN KEY (stock_in_operation_id) REFERENCES stock_in_operation (id);
 ALTER TABLE operation_ledger_line ADD CONSTRAINT fk_operation_ledger_line_stock_in_warehouse_id FOREIGN KEY (stock_in_warehouse_id) REFERENCES stock_in_warehouse (id);
-ALTER TABLE operation_ledger_line ADD CONSTRAINT fk_operation_ledger_line_stock_in_transit_id FOREIGN KEY (stock_in_transit_id) REFERENCES stock_in_transit (id);
-ALTER TABLE operation_ledger_line ADD CONSTRAINT fk_operation_ledger_line_reservation_id FOREIGN KEY (reservation_id) REFERENCES stock_reservation (id);
 ALTER TABLE operation_ledger_line ADD CONSTRAINT fk_operation_ledger_line_order_item_id FOREIGN KEY (order_item_id) REFERENCES customer_order_item (id);
 ALTER TABLE material_stock_consumption ADD CONSTRAINT fk_material_stock_consumption_source_ledger_line_id FOREIGN KEY (source_ledger_line_id) REFERENCES operation_ledger_line (id);
 ALTER TABLE material_stock_consumption ADD CONSTRAINT fk_material_stock_consumption_consumer_ledger_line_id FOREIGN KEY (consumer_ledger_line_id) REFERENCES operation_ledger_line (id);
@@ -189,7 +180,6 @@ ALTER TABLE material_stock_consumption ADD CONSTRAINT fk_material_stock_consumpt
 ALTER TABLE stock_source_balance ADD CONSTRAINT fk_stock_source_balance_source_ledger_line_id FOREIGN KEY (source_ledger_line_id) REFERENCES operation_ledger_line (id);
 ALTER TABLE stock_source_balance ADD CONSTRAINT fk_stock_source_balance_stock_in_operation_id FOREIGN KEY (stock_in_operation_id) REFERENCES stock_in_operation (id);
 ALTER TABLE stock_source_balance ADD CONSTRAINT fk_stock_source_balance_stock_in_warehouse_id FOREIGN KEY (stock_in_warehouse_id) REFERENCES stock_in_warehouse (id);
-ALTER TABLE stock_source_balance ADD CONSTRAINT fk_stock_source_balance_stock_in_transit_id FOREIGN KEY (stock_in_transit_id) REFERENCES stock_in_transit (id);
 ALTER TABLE repair_source ADD CONSTRAINT fk_repair_source_repair_no FOREIGN KEY (repair_no) REFERENCES repair (no);
 ALTER TABLE repair_source ADD CONSTRAINT fk_repair_source_source_stock_in_operation_id FOREIGN KEY (source_stock_in_operation_id) REFERENCES stock_in_operation (id);
 
@@ -233,3 +223,14 @@ ALTER TABLE material_request ADD CONSTRAINT fk_material_request_reversed_by FORE
 ALTER TABLE material_move ADD CONSTRAINT fk_material_move_reversed_by FOREIGN KEY (reversed_by) REFERENCES operation_reversal (reversal_ledger_no);
 ALTER TABLE material_move_line ADD CONSTRAINT fk_material_move_line_reversed_by FOREIGN KEY (reversed_by) REFERENCES operation_reversal (reversal_ledger_no);
 ALTER TABLE sales_shipment ADD CONSTRAINT fk_sales_shipment_reversed_by FOREIGN KEY (reversed_by) REFERENCES operation_reversal (reversal_ledger_no);
+
+ALTER TABLE stock_in_document ADD CONSTRAINT fk_document_creation FOREIGN KEY (created_ledger_no) REFERENCES operation_ledger (no) DEFERRABLE INITIALLY DEFERRED;
+ALTER TABLE stock_in_document ADD CONSTRAINT fk_document_stock FOREIGN KEY (stock_id) REFERENCES stock (id);
+ALTER TABLE stock_in_document_item ADD CONSTRAINT fk_document_item_move FOREIGN KEY (move_line_id) REFERENCES material_move_line (id);
+ALTER TABLE stock_in_document_item ADD CONSTRAINT fk_document_item_inspection FOREIGN KEY (inspection_no) REFERENCES inspection (no);
+ALTER TABLE stock_in_document_item ADD CONSTRAINT fk_document_item_source FOREIGN KEY (source_ledger_line_id) REFERENCES operation_ledger_line (id);
+ALTER TABLE stock_in_document_item ADD CONSTRAINT fk_document_item_balance FOREIGN KEY (stock_in_document_id) REFERENCES stock_in_document (id);
+ALTER TABLE stock_in_document_item ADD CONSTRAINT fk_document_item_credit FOREIGN KEY (credit_line_id) REFERENCES operation_ledger_line (id);
+ALTER TABLE operation_ledger_line ADD CONSTRAINT fk_ledger_document FOREIGN KEY (stock_in_document_id) REFERENCES stock_in_document (id);
+ALTER TABLE operation_ledger_line ADD CONSTRAINT fk_receipt_item FOREIGN KEY (receipt_item_id) REFERENCES stock_in_document_item (id);
+ALTER TABLE stock_source_balance ADD CONSTRAINT fk_source_document FOREIGN KEY (stock_in_document_id) REFERENCES stock_in_document (id);

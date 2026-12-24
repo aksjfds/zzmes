@@ -2,6 +2,7 @@
 import { quantityIssue } from '@/shared/feedback/quantityMessage'
 import { computed, inject, ref, watch } from 'vue'
 import { DocumentDialog } from '@/shared/dialog'
+import { useHandoffActions } from '../useHandoffActions'
 import { useAuthStore } from '@/stores/auth'
 import { HANDOFF_LIST_PERMISSIONS } from '@/permission/constants'
 import { useCommand } from '@/api/command'
@@ -14,6 +15,7 @@ import ProductionDocumentPrintDialog from './ProductionDocumentPrintDialog.vue'
 
 const props = defineProps<{ includeQc: boolean; includeSales: boolean }>()
 const auth = useAuthStore()
+const { canReceive, canCancel } = useHandoffActions()
 const submit = useCommand()
 const canReadOrdinary = computed(() => auth.hasPermission(HANDOFF_LIST_PERMISSIONS))
 const canRead = computed(() => canReadOrdinary.value || props.includeQc || props.includeSales)
@@ -28,19 +30,12 @@ function refresh() {
   void cards.value?.refresh()
 }
 
-const sending = ref<MaterialDocument>()
 const receiving = ref<MaterialDocument>()
 const quantities = ref<(number | undefined)[]>([])
 const note = ref('')
 
-function sendDocument() {
-  const row = sending.value
-  if (!row?.can_send || row.state !== 'unsent') return false
-  return submit('post', '/material-documents/actions', { action: 'send' }, { document_no: row.no })
-}
-
 function openReceipt(row: MaterialDocument) {
-  if (!row.can_confirm || row.state !== 'pending') return
+  if (!canReceive(row)) return
   quantities.value = row.lines.map(line => line.quantity)
   note.value = ''
   receiving.value = row
@@ -51,7 +46,7 @@ if (scanned) {
   watch(scanned, row => {
     if (!row) return
     scanned.value = undefined
-    if (row.state === 'pending' && row.can_confirm) openReceipt(row)
+    if (canReceive(row)) openReceipt(row)
     else viewing.value = row
   }, { immediate: true })
 }
@@ -87,7 +82,7 @@ const receiptError = computed(() => {
 
 function receiveDocument() {
   const row = receiving.value
-  if (!row?.can_confirm || row.state !== 'pending' || receiptError.value) return false
+  if (!row || !canReceive(row) || receiptError.value) return false
   const payload = {
     lines: row.lines.map((line, index) => ({ line_no: line.line_no, quantity: quantities.value[index] })),
     note: note.value.trim() || null,
@@ -95,7 +90,7 @@ function receiveDocument() {
   if (row.document_type === 'inspection') {
     return submit('post', '/quality/inspections/receive', payload, { inspection_no: row.no })
   }
-  if (['passed_transfer', 'repair_transfer'].includes(row.document_type)) {
+  if (row.document_type === 'return_transfer') {
     return submit('post', '/quality/result-transfers/receive', payload, { move_no: row.no })
   }
   return submit('post', '/material-documents/actions', { action: 'confirm', ...payload }, { document_no: row.no })
@@ -106,19 +101,12 @@ const reason = ref('')
 
 function cancelDocument() {
   const row = cancelling.value
-  if (!row?.can_cancel) return false
+  if (!row || !canCancel(row)) return false
   return submit('post', '/material-documents/actions', { action: 'cancel', reason: reason.value.trim() }, { document_no: row.no })
 }
 
 </script>
 <template>
-  <DocumentDialog v-if="sending" :title="'确认发出 · ' + kindLabels[sending.document_type] + '单'" cancel-text="返回"
-    :submit="sendDocument" submit-text="发出"
-    :success-message="kindLabels[sending.document_type] + '单已发出 · ' + sending.no"
-    @success="refresh" @closed="sending = undefined">
-    <ElAlert v-if="sending.lines.some(line => line.frozen)" type="warning" :closable="false" title="计划明细已冻结，本单可继续办理" />
-    <MaterialDocumentSheet :document="sending" />
-  </DocumentDialog>
   <DocumentDialog v-if="receiving" :title="'确认接收 · ' + kindLabels[receiving.document_type] + '单'" cancel-text="返回"
     :submit="receiveDocument" :disabled="!!receiptError" submit-text="确认接收"
     :success-message="kindLabels[receiving.document_type] + '单已接收 · ' + receiving.no"
@@ -169,7 +157,7 @@ function cancelDocument() {
   <ProductionDocumentPrintDialog v-if="viewing" :title="kindLabels[viewing.document_type] + '单'" @closed="viewing = undefined"
     :kind="viewing.document_type === 'inspection' ? 'inspection' : 'material_move'" :number="viewing.no" />
   <MaterialDocumentCards v-if="canRead" ref="cards" :include-qc="includeQc" :include-sales="includeSales" :kinds="kinds"
-    @view="viewing = $event" @send="sending = $event" @receive="openReceipt" @cancel="cancelling = $event" />
+    @view="viewing = $event" @receive="openReceipt" @cancel="cancelling = $event" />
 </template>
 
 <style scoped>

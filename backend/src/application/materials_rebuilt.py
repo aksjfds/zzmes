@@ -22,8 +22,9 @@ def _lock(session, task_ids, *, documents=(), cleanup=False):
 
 def create_request(payload, *, request_id, actor):
     def perform(session, journal):
-        _lock(session, [payload.target_task_id])
-        return api.create_material_request(session, journal, actor, payload, MaterialPolicy(session).request)
+        tasks = discover_task_references(session, [payload.target_task_id])
+        lock_material_subjects(session, tasks, write_task_ids={payload.target_task_id})
+        return api.create_material_request(session, journal, actor, payload, MaterialPolicy(session))
     return execute_operation(request_id, actor, "material_request_create", payload, MaterialOperationEnvelope, perform)
 
 
@@ -44,7 +45,7 @@ def _result_command(payload, request_id, actor, *, internal):
                    else [payload.result_no, *payload.additional_result_nos])
 
         def discover():
-            return tuple(execution_api.discover_execution(session, result_no=no) for no in numbers)
+            return execution_api.discover_results(session, numbers)
 
         before = discover()
         ids = {task_id for binding in before for task_id in binding.task_ids}
@@ -75,11 +76,6 @@ def create_internal(payload, *, request_id, actor):
 
 def act_document(document_no, payload, *, request_id, actor):
     def perform(session, journal):
-        if payload.action == "send":
-            task_ids = api.send_task_ids(session, actor, document_no)
-            if task_ids:
-                _lock(session, task_ids, cleanup=True)
-            return api.send_document(session, journal, actor, document_no)
         if payload.action == "cancel":
             return api.cancel_document(session, journal, actor, document_no, payload.reason or "取消单据")
         before = api.discover_material(session, move_no=document_no)
@@ -87,7 +83,7 @@ def act_document(document_no, payload, *, request_id, actor):
         if api.discover_material(session, move_no=document_no) != before:
             raise DomainError("document_changed", "单据已变化，请重试", status_code=409)
         return api.receive_handoff(session, journal, actor, document_no, payload)
-    action = {"send": "document_send", "cancel": "document_cancel", "confirm": "material_move_receive"}[payload.action]
+    action = {"cancel": "document_cancel", "confirm": "material_move_receive"}[payload.action]
     return execute_operation(request_id, actor, action, payload, MaterialOperationEnvelope, perform, document_no=document_no)
 
 
@@ -112,7 +108,7 @@ def list_stock(actor, **filters):
 def request_stock(task_id, *, actor, **filters):
     def read(session):
         task, = discover_task_references(session, [task_id])
-        return api.list_warehouse_stock(session, actor, task=task, eligible=MaterialPolicy(session).eligible, **filters)
+        return api.list_warehouse_stock(session, actor, task=task, policy=MaterialPolicy(session), **filters)
     return _read(read)
 
 
@@ -175,8 +171,8 @@ def register_stock(payload, *, request_id, actor):
     return execute_operation(request_id, actor, "manual_stock", payload, MaterialOperationEnvelope, perform)
 
 
-def purchase_options(actor, after_id, limit):
-    return _read(lambda session: api.purchase_options(session, actor, after_id, limit))
+def purchase_options(actor, after_id, limit, keyword=""):
+    return _read(lambda session: api.purchase_options(session, actor, after_id, limit, keyword))
 
 
 def receive_purchase(payload, *, request_id, actor):

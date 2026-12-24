@@ -14,7 +14,7 @@ from modules.engineering.rebuilt_planning_api import (
     product_names_by_codes,
 )
 from modules.errors import DomainError
-from modules.organization.planning_catalog import staff_labels_projection
+from modules.organization.planning_catalog import process_scope, staff_labels_projection
 from modules.planning.rebuilt_purchase_facts import purchase_totals
 from modules.planning.rebuilt_document_feed import move_received_quantity
 from modules.planning.rebuilt_read_paging import numbered_query
@@ -53,6 +53,7 @@ def completion_statement(kind, item_ids):
     ).where(
         OperationTask.plan_type == kind, OperationTask.plan_id.in_(item_ids),
         MaterialMove.move_type == "warehouse_in", MaterialMove.received_at.is_not(None),
+        StockProgress.freeze_task_id.is_(None),
         MaterialMoveLine.target_warehouse_code.is_not(None), MaterialMoveLine.result_type == "passed",
     ).group_by(OperationTask.plan_id)
     finished = Stock.item_code == Stock.product_code
@@ -222,7 +223,7 @@ def _task_process_sets(session, set_ids, scope):
     allowed = workshop_scope(scope)
     if allowed is not None:
         # 与配置弹窗一致，不能将部分可见的工艺展示为完整路线。
-        query = query.having(func.bool_and(processes.c.workshop_code.in_(allowed)))
+        query = query.having(func.bool_and(func.coalesce(process_scope(processes.c, allowed), False)))
     return {
         key: {"set_version": version, "process_names": names}
         for key, version, names in session.execute(query)

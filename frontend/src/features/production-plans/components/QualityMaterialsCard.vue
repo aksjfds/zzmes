@@ -15,7 +15,7 @@ const { hasPermission: can } = useAuthStore()
 const selected = ref<QualityMaterial>()
 const page = usePage((cursor, page_number) => readRows<QualityMaterial>('/materials/quality', {
   cursor, page_number,
-}), [])
+}), [], 50, 'materials')
 const keyword = ref('')
 const visibleRows = computed(() => localFilter(
   page.rows.value.map(row => ({ ...row, plan_no: row.plan_nos.join('、') })), keyword.value,
@@ -29,7 +29,7 @@ const visibleRows = computed(() => localFilter(
       <ElTableColumn prop="plan_no" label="计划号" min-width="150">
         <template #default="{ row }">
           <div v-for="no in row.plan_nos" :key="no">
-            {{ no }} <ElTag v-if="row.frozen_plan_nos?.includes(no)" type="warning" size="small">已冻结</ElTag>
+            {{ no }} <ElTag v-if="row.frozen_plan_nos?.includes(no)" type="primary" size="small">已冻结</ElTag>
           </div>
         </template>
       </ElTableColumn>
@@ -45,7 +45,7 @@ const visibleRows = computed(() => localFilter(
         </template>
       </ElTableColumn>
       <ElTableColumn prop="quantity" class-name="data-metric" label="数量（件）" width="120" align="right" />
-      <ElTableColumn label="操作" fixed="right" width="105">
+      <ElTableColumn label="操作" fixed="right" width="105" class-name="table-actions" :show-overflow-tooltip="false">
         <template #default="{ row }">
           <ElButton v-if="can(row.result_type === 'passed' ? 'qc:good-in' : 'qc:scrap-issue')"
             link type="primary" :disabled="page.loading.value" @click="selected = row">{{ qualityStatus[row.result_type] }}入库</ElButton>

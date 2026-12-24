@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { provideTabQueries } from '../api/tabQueries'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
@@ -22,9 +23,10 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const tab = ref('')
+provideTabQueries(tab)
 const includeSales = computed(() => props.code === 'warehouse' && auth.hasPermission('sales:records'))
 const canViewQuality = computed(() => props.code === 'qc'
-  && auth.hasPermission(['qc:history', 'qc:receive', 'qc:assign', 'qc:inspect', 'qc:reinspect', 'qc:good-issue', 'qc:repair-original']))
+  && auth.hasPermission(['qc:history', 'qc:assign', 'qc:inspect', 'qc:reinspect', 'return:create']))
 const canReadQcTransfers = computed(() => Boolean(props.code) && auth.user?.role === 'production'
   && auth.hasPermission([...HANDOFF_READ_PERMISSIONS, ...QC_HANDOFF_ACTIONS]))
 const tabs = computed(() => [
@@ -44,7 +46,7 @@ const tabs = computed(() => [
         : props.code === 'warehouse' ? auth.hasPermission(['stock:view', 'warehouse:manual-stock', 'warehouse:purchase-receive'])
           : auth.hasPermission(['material:view', 'material:document']) },
   { name: 'requests', label: props.code === 'warehouse' ? '领料处理' : '领料申请',
-    show: !['qc', 'stamp'].includes(props.code)
+    show: props.code !== 'qc'
       && auth.hasPermission(['material-request:view', 'material-request:ticket', 'material-request:create']) },
   { name: 'handoffs', label: '物料交接', show: includeSales.value || canReadQcTransfers.value
     || auth.hasPermission(HANDOFF_LIST_PERMISSIONS) },
@@ -64,20 +66,21 @@ function change(name: string | number) {
 <template>
   <main class="workspace">
     <PageHeader :section-name="code ? names[code] ?? code : '生产协同'" :page-title="code ? '工作台' : '生产进度'" />
-    <ElTabs v-model="tab" class="workspace-tabs" @tab-change="change">
-      <ElTabPane v-for="item in tabs" :key="item.name" :name="item.name" :label="item.label" />
+    <ElTabs v-if="tabs.length" :key="code" v-model="tab" class="workspace-tabs" @tab-change="change">
+      <ElTabPane v-for="item in tabs" :key="item.name" :name="item.name" :label="item.label" lazy>
+        <PlanProgressBoard v-if="item.name === 'progress'" />
+        <TasksPanel v-else-if="item.name === 'schedule'" :department-code="code" />
+        <QualityPanel v-else-if="item.name === 'dispatch' && canViewQuality" />
+        <DispatchPanel v-else-if="item.name === 'dispatch'" />
+        <ProductionBoard v-else-if="item.name === 'stocking' || item.name === 'orders'" :view="item.name" />
+        <QualityMaterialsCard v-else-if="item.name === 'materials' && code === 'qc'" />
+        <DepartmentMaterialsPanel v-else-if="item.name === 'materials'" :department-code="code" />
+        <MaterialRequestsPanel v-else-if="item.name === 'requests'" :processing="code === 'warehouse'" />
+        <MaterialDocumentsPanel v-else-if="item.name === 'handoffs'" :include-qc="canReadQcTransfers" :include-sales="includeSales" />
+        <DepartmentLedgerPanel v-else-if="item.name === 'ledger'" />
+        <ProductionReportDialog v-else-if="item.name === 'reports'" />
+      </ElTabPane>
     </ElTabs>
-    <PlanProgressBoard v-if="tab === 'progress'" />
-    <TasksPanel v-else-if="tab === 'schedule'" :department-code="code" />
-    <QualityPanel v-else-if="tab === 'dispatch' && canViewQuality" />
-    <DispatchPanel v-else-if="tab === 'dispatch'" :key="code" />
-    <ProductionBoard v-else-if="tab === 'stocking' || tab === 'orders'" :key="tab" :view="tab" />
-    <QualityMaterialsCard v-else-if="tab === 'materials' && code === 'qc'" />
-    <DepartmentMaterialsPanel v-else-if="tab === 'materials'" :key="code" :department-code="code" />
-    <MaterialRequestsPanel v-else-if="tab === 'requests'" :key="code" :processing="code === 'warehouse'" />
-    <MaterialDocumentsPanel v-else-if="tab === 'handoffs'" :key="code" :include-qc="canReadQcTransfers" :include-sales="includeSales" />
-    <DepartmentLedgerPanel v-else-if="tab === 'ledger'" />
-    <ProductionReportDialog v-else-if="tab === 'reports'" />
     <ElEmpty v-else description="暂无工作台权限" />
   </main>
 </template>

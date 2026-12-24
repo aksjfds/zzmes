@@ -1,8 +1,10 @@
 """Eligibility and document effects for reversing one sealed business operation."""
 
+from collections import defaultdict
+
 from domain import permissions as p
 from domain.errors import DomainViolation
-from sqlalchemy import select, update
+from sqlalchemy import select, tuple_, update
 
 from modules.customer_orders.rebuilt_order_api import lock_order_reference, order_statuses
 from modules.errors import DomainError
@@ -30,6 +32,7 @@ _CREATIONS = {
     "repair_create": Repair,
     "execution_complete": ProcessingRecord,
     "inspection_send": Inspection,
+    "freeze_transfer": Inspection,
     "stamp_output": Inspection,
     "stamp_reinspect": Inspection,
     "quality_assignment_create": QualityAssignment,
@@ -77,6 +80,29 @@ def _check_orders(session, numbers, lock):
         statuses = order_statuses(session, numbers).values()
     if len(statuses) != len(numbers) or "closed" in statuses:
         _blocked("客户订单已结单或不存在，不能撤回")
+
+
+def _page_plan_tasks(session, ledgers):
+    # Read the authorized page in the active snapshot. Never reuse this for a locked reversal.
+    keys = {(row.record_kind, row.record_no) for row in ledgers
+            if row.record_kind != "sales_shipment" and row.action_kind != "manual_stock"}
+    if not keys:
+        return {}
+    links = record_tasks().c
+    by_record = defaultdict(set)
+    task_ids = set()
+    for kind, number, task_id in session.execute(select(links.record_kind, links.record_no, links.task_id).where(
+        tuple_(links.record_kind, links.record_no).in_(sorted(keys)),
+    )):
+        task_ids.add(task_id)
+        by_record[kind, number].add(task_id)
+    if not task_ids:
+        return {}
+    plans = session.execute(task_plan_statement(OperationTask.id).where(OperationTask.id.in_(task_ids))).all()
+    statuses = order_statuses(session, {plan.order_no for plan in plans if plan.order_no})
+    ready = {plan.id for plan in plans if plan.status == "published"
+             and (not plan.order_no or statuses.get(plan.order_no, "closed") != "closed")}
+    return {key: ids for key, ids in by_record.items() if ids <= ready}
 
 
 def _check_plans(session, ledger, lock):
@@ -154,6 +180,8 @@ def _check_execution(session, actor, ledger, lock):
         require_assignment_access(session, actor, task, repair or assignment, permission)
     else:
         permission = {"stamp_output": p.STAMP_OUTPUT, "stamp_reinspect": p.STAMP_REINSPECT}.get(kind, p.MAIN_INSPECTION)
+        if kind == "freeze_transfer":
+            permission = p.FREEZE_TRANSFER
         require_task_access(session, actor, task, permission)
     if kind in {"assignment_create", "repair_create"} and binding.processing_record_no:
         _blocked(f"请先撤回加工结算 {binding.processing_record_no}")
@@ -162,7 +190,7 @@ def _check_execution(session, actor, ledger, lock):
             _blocked(f"请先撤回送检单 {binding.inspection_no}")
         if binding.result_no:
             _blocked(f"请先撤回结果单 {binding.result_no}")
-    if kind in {"inspection_send", "stamp_output", "stamp_reinspect"} and found(session, Inspection, binding.inspection_no).received_at:
+    if kind in {"inspection_send", "freeze_transfer", "stamp_output", "stamp_reinspect"} and found(session, Inspection, binding.inspection_no).received_at:
         _blocked(f"送检单 {binding.inspection_no} 已确认，请先撤回确认")
     if kind == "quality_assignment_create" and binding.result_no:
         _blocked(f"请先撤回质检结果 {binding.result_no}")
@@ -174,10 +202,10 @@ def _check_direct(session, actor, head, action):
     binding = discover_execution(session, move_no=head.no)
     inspection = found(session, Inspection, binding.inspection_no)
     if action == "qc_direct_transfer_create":
-        permission = p.QC_GOOD if head.move_type == "passed_transfer" else p.QC_REPAIR_ORIGINAL
+        permission = p.RETURN_CREATE
         require_inspection_access(session, actor, inspection, permission)
     else:
-        permission = p.REPAIR_RECEIVE if head.move_type == "repair_transfer" else p.TRANSFER_CONFIRM
+        permission = p.RETURN_RECEIVE
         assignment, _, task = execution_rows(session, binding)
         if assignment:
             require_assignment_access(session, actor, task, assignment, permission)
@@ -191,15 +219,16 @@ def _check_handoff(session, actor, ledger):
     receiving = action in {"material_move_receive", "qc_direct_transfer_receive"}
     if not receiving and head.received_at:
         _blocked("单据已确认，无法直接撤回开单")
-    if head.move_type in {"passed_transfer", "repair_transfer"}:
+    if head.move_type == "return_transfer":
         _check_direct(session, actor, head, action)
     elif receiving:
         permission = p.ORDINARY_RECEIVE[head.move_type]
-        for line in move_lines(session, head.no):
-            if line.target_warehouse_code:
-                require_warehouse_access(session, actor, line.target_warehouse_code, permission)
+        targets = dict.fromkeys((line.target_warehouse_code, line.target_task_id) for line in move_lines(session, head.no))
+        for warehouse_code, task_id in targets:
+            if warehouse_code:
+                require_warehouse_access(session, actor, warehouse_code, permission)
             else:
-                require_task_access(session, actor, found(session, OperationTask, line.target_task_id), permission)
+                require_task_access(session, actor, found(session, OperationTask, task_id), permission)
     elif head.request_no:
         request = found(session, MaterialRequest, head.request_no)
         require_warehouse_access(session, actor, request.warehouse_code, p.REQUEST_TICKET)
@@ -210,7 +239,19 @@ def _check_handoff(session, actor, ledger):
         require_source_handoff_access(session, actor, move_lines(session, head.no), permission)
 
 
-def validate_reversal(session, actor, ledger, *, lock=False):
+def validate_page_reversals(session, actor, ledgers):
+    ledgers = [row for row in ledgers if row.action_kind in _CREATIONS or row.action_kind in _MILESTONES
+               or row.action_kind in {"stamp_input", "purchase_receipt", "manual_stock"}]
+    tasks = _page_plan_tasks(session, ledgers)
+    for ledger in ledgers:
+        try:
+            validate_reversal(session, actor, ledger, page_tasks=tasks)
+        except DomainError:
+            continue
+        yield ledger.no
+
+
+def validate_reversal(session, actor, ledger, *, lock=False, page_tasks=None):
     kind = ledger.action_kind
     if kind == "document_send":
         _blocked("发出后请在物料交接中取消未接收的单据")
@@ -226,7 +267,12 @@ def validate_reversal(session, actor, ledger, *, lock=False):
             location = manual_stock_bin(session, ledger.record_no)
             require_warehouse_access(session, actor, location.code, p.WAREHOUSE_MANUAL)
             return
-        ids = _check_plans(session, ledger, lock)
+        if lock or page_tasks is None:
+            ids = _check_plans(session, ledger, lock)
+        else:
+            ids = page_tasks.get((ledger.record_kind, ledger.record_no))
+            if not ids:
+                _blocked("计划或订单不允许撤回")
         if kind == "purchase_receipt":
             receipt = found(session, PurchaseReceipt, ledger.record_no)
             require_warehouse_access(session, actor, receipt.warehouse_code, p.PURCHASE_RECEIVE)

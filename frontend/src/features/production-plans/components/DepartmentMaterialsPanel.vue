@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RefreshButton from '@/shared/layout/RefreshButton.vue'
 import PlanActionButton from './PlanActionButton.vue'
 import RouteNeighbors from './RouteNeighbors.vue'
 import ProductCell from './ProductCell.vue'
@@ -9,12 +10,13 @@ import { computed, ref, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { operationName } from '@/features/process-designer'
 import { departmentNames } from '@/features/production-departments'
-import { readRows, type Bin, type QualityMaterial, type TransferMaterial, type WarehouseStock } from '../api/materials'
+import { readRows, type Bin, type FreezeMaterial, type QualityMaterial, type TransferMaterial, type WarehouseStock } from '../api/materials'
 import { usePage } from '../api/usePage'
 import SalesDispatchRecordsCard from './SalesDispatchRecordsCard.vue'
 import StockEntryDialog from './StockEntryDialog.vue'
 import PurchaseReceiptDialog from './PurchaseReceiptDialog.vue'
 import QualityInboundDialog from '../execution/QualityInboundDialog.vue'
+import FreezeTransferDialog from '../execution/FreezeTransferDialog.vue'
 import TransferDialog from '../execution/TransferDialog.vue'
 import DataTableCard from '@/shared/layout/DataTableCard.vue'
 import PageControls from './PageControls.vue'
@@ -24,18 +26,19 @@ import { kindLabels, stateColors, stateLabels, workStatus } from '../materialSta
 
 type Material = TransferMaterial & {
   frozen: boolean
+  can_freeze_transfer: boolean
   scrap_result_nos: string[]
   scrap_quantity: number
   upstream: string[]; downstream: string[]
-  id: number; product_code: string; product_name: string; version: string; edition: string
-  department_code: string | null; operation_node_code: string | null
-  document_type: keyof typeof kindLabels | null; document_sent: boolean | null
-  location_type: string; warehouse_code: string | null; plan_no: string | null
+  product_name: string
+  department_code: string | null
+  document_type: keyof typeof kindLabels | null
+  location_type: string; warehouse_code: string | null
   source_department_code: string | null; target_department_code: string | null
   source_warehouse_code: string | null; target_warehouse_code: string | null
   source_warehouse_name: string | null; target_warehouse_name: string | null
-  document_no: string | null; work_status: string | null; quality_status: string; quantity: number; reserved_quantity: number
-  available_quantity: number; completed_processes: { process_name: string }[]
+  document_no: string | null; work_status: string | null; quality_status: string; quantity: number
+  completed_processes: { process_name: string }[]
 }
 type MaterialSummary = Pick<Material, 'id' | 'item_code' | 'item_name' | 'product_name' | 'product_code' | 'version' | 'edition' | 'quantity'>
 const props = defineProps<{ departmentCode: string }>()
@@ -78,7 +81,7 @@ const page = usePage<MaterialSummary>(async (cursor, page_number) => {
   return readRows<Material>('/materials/current', {
     cursor, page_number, location_type: location.value,
   })
-}, [location, warehouse])
+}, [location, warehouse], 50, 'materials')
 const { rows, loading } = page
 const registering = ref(false)
 function stockRegistered(code: string) {
@@ -94,8 +97,10 @@ function openScrap(row: Material) {
     plan_nos: row.plan_no ? [row.plan_no] : [], frozen_plan_nos: row.frozen && row.plan_no ? [row.plan_no] : [],
   }
 }
+const freezing = ref<FreezeMaterial>()
 const transferring = ref<TransferMaterial>()
 function transferSaved() {
+  freezing.value = undefined
   transferring.value = undefined
   void page.refresh()
 }
@@ -122,7 +127,7 @@ const visibleRows = computed(() => localFilter(rows.value, keyword.value, [
       <ElButton v-if="isWarehouse && auth.hasPermission('warehouse:manual-stock')" type="primary" :disabled="binsLoading || !!binsError"
         @click="registering = true">登记入库</ElButton>
       <ElButton v-if="isWarehouse && auth.hasPermission('warehouse:purchase-receive')" type="primary" @click="purchasing = true">外购入库</ElButton>
-      <ElButton v-if="location" :loading="loading" @click="page.refresh">刷新</ElButton>
+      <RefreshButton v-if="location" :loading="loading" @refresh="page.refresh" />
     </template>
     <template #filters>
       <ElSelect v-if="locations.length > 1" v-model="location" aria-label="物料范围">
@@ -169,29 +174,40 @@ const visibleRows = computed(() => localFilter(rows.value, keyword.value, [
         </template>
       </ElTableColumn>
       <ElTableColumn prop="quantity" class-name="data-metric" label="数量" min-width="85" align="right" />
-      <ElTableColumn v-if="inStock" prop="available_quantity" label="可用" min-width="85" align="right" />
+      <ElTableColumn v-if="inStock" label="已加工工序" min-width="160">
+        <template #default="{ row }"><CompletedProcessTags :names="row.completed_operation_names ?? []" /></template>
+      </ElTableColumn>
+      <ElTableColumn v-if="inStock" label="已加工工艺" min-width="160">
+        <template #default="{ row }"><CompletedProcessTags :names="row.completed_process_names ?? []" /></template>
+      </ElTableColumn>
       <ElTableColumn v-if="location === 'operation'" label="已加工" min-width="150">
         <template #default="{ row }">
           <CompletedProcessTags :names="(row as Material).completed_processes.map(p => p.process_name)" />
         </template>
       </ElTableColumn>
-      <ElTableColumn v-if="location === 'operation'" label="状态" min-width="105">
+      <ElTableColumn v-if="location === 'operation'" label="状态" min-width="185">
         <template #default="{ row }">
           <ElTag size="small" :type="row.work_status === 'idle' ? 'info' : 'primary'">{{ workStatus[row.work_status] }}</ElTag>
-          <ElTag v-if="row.frozen" type="warning" size="small">已冻结</ElTag>
+          <ElTag v-if="row.frozen" type="primary" size="small">已冻结</ElTag>
         </template>
       </ElTableColumn>
-      <ElTableColumn v-if="location === 'document'" label="状态" min-width="100">
+      <ElTableColumn v-if="location === 'document'" label="状态" min-width="205" :show-overflow-tooltip="false">
         <template #default="{ row }">
-          <ElTag size="small" :type="stateColors[row.document_sent ? 'pending' : 'unsent']">
-            {{ stateLabels[row.document_sent ? 'pending' : 'unsent'] }}
-          </ElTag>
-          <ElTag v-if="row.frozen" type="warning" size="small">已冻结</ElTag>
+          <div class="table-tags">
+            <ElTag v-if="row.document_type === 'return_transfer'" size="small"
+              :type="row.quality_status === 'repair' ? 'warning' : 'success'">{{ row.quality_status === 'repair' ? '返修' : '合格' }}</ElTag>
+            <ElTag size="small" :type="stateColors.pending">
+              {{ stateLabels.pending }}
+            </ElTag>
+            <ElTag v-if="row.frozen" type="primary" size="small">已冻结</ElTag>
+          </div>
         </template>
       </ElTableColumn>
-      <ElTableColumn v-if="location === 'operation' && !planner && auth.hasPermission(['handoff:create', 'handoff:scrap-in'])" label="操作" width="105" fixed="right">
+      <ElTableColumn v-if="location === 'operation' && !planner && auth.hasPermission(['handoff:create', 'handoff:scrap-in', 'material:freeze-transfer'])" label="操作" width="105" fixed="right" class-name="table-actions" :show-overflow-tooltip="false">
         <template #default="{ row }">
           <ElButton v-if="row.scrap_quantity > 0 && auth.hasPermission('handoff:scrap-in')" link type="primary" :disabled="loading" @click="openScrap(row)">报废入库</ElButton>
+          <ElButton v-else-if="row.frozen && row.can_freeze_transfer && auth.hasPermission('material:freeze-transfer')"
+            link type="primary" :disabled="loading" @click="freezing = row">转仓</ElButton>
           <PlanActionButton v-else-if="row.transfer_quantity > 0 && auth.hasPermission('handoff:create')" :frozen="row.frozen" link :disabled="loading" @click="transferring = row">移料</PlanActionButton>
           <span v-else>—</span>
         </template>
@@ -202,5 +218,6 @@ const visibleRows = computed(() => localFilter(rows.value, keyword.value, [
   <StockEntryDialog v-if="registering" :bins="bins" :initial-bin="warehouse" @close="registering = false" @saved="stockRegistered" />
   <PurchaseReceiptDialog v-if="purchasing" :initial-bin="warehouse" @close="purchasing = false" @saved="page.refresh()" />
   <QualityInboundDialog v-if="scrapping" :row="scrapping" @close="scrapping = undefined" @saved="page.refresh()" />
+  <FreezeTransferDialog v-if="freezing" :material="freezing" @close="freezing = undefined" @saved="transferSaved" />
   <TransferDialog v-if="transferring" :material="transferring" @close="transferring = undefined" @saved="transferSaved" />
 </template>

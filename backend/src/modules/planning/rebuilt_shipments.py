@@ -22,7 +22,7 @@ from modules.planning.persistence_rebuilt_inventory import (
 from modules.planning.rebuilt_execution_facts import fact_values, found
 from modules.planning.rebuilt_material_facts import (
     material_outcome,
-    require_warehouse_access,
+    require_warehouse_accesses,
     fifo_groups,
     warehouse_stocks,
 )
@@ -32,7 +32,11 @@ from modules.planning.rebuilt_material_facts import (
 class ShipmentBinding:
     order_no: str
     item_ids: tuple[int, ...]
-    product_codes: tuple[str, ...]
+    editions: frozenset[tuple[str, str, str]]
+
+    @property
+    def product_codes(self):
+        return tuple(sorted({key[0] for key in self.editions}))
 
 
 def require_sales_access(actor, *permissions):
@@ -51,7 +55,7 @@ def discover_shipment(session, number):
     head = found(session, SalesShipment, number)
     lines = shipment_lines(session, number)
     return ShipmentBinding(head.order_no, tuple(sorted({line.order_item_id for line in lines})),
-                           tuple(sorted({line.product_code for line in lines})))
+                           frozenset((line.product_code, line.version, line.edition) for line in lines))
 
 
 def _require_sale_stock(balance, stock, material_kind):
@@ -60,8 +64,8 @@ def _require_sale_stock(balance, stock, material_kind):
         raise DomainError("sales_finished_stock_required", "销售只允许使用成品仓的合格厂编成品")
 
 
-def validate_sale_lines(lines, stocks, order_items, mappings, material_kinds):
-    identities, totals, seen = {}, defaultdict(int), set()
+def validate_sale_lines(lines, stocks, order_items, material_kinds):
+    products, totals, seen = {}, defaultdict(int), set()
     stock_totals = defaultdict(int)
     for line in lines:
         if line.order_item_id not in order_items:
@@ -73,56 +77,53 @@ def validate_sale_lines(lines, stocks, order_items, mappings, material_kinds):
         balance, stock = stocks[line.stock_in_warehouse_id]
         key = stock.product_code, stock.version, stock.edition
         _require_sale_stock(balance, stock, material_kinds[key].get(stock.item_code))
-        item = order_items[line.order_item_id]
-        if mappings.get(item.customer_product_code) != key[:2]:
-            raise DomainError("sales_customer_product_mismatch", "成品的工程厂编和版本不匹配订单客编")
-        if line.order_item_id in identities and identities[line.order_item_id] != key:
-            raise DomainError("sales_item_edition_mixed", "同单同订单明细只能选择一个厂编、版本和版号")
-        identities[line.order_item_id] = key
+        if products.setdefault(line.order_item_id, stock.product_code) != stock.product_code:
+            raise DomainError("sales_item_product_mixed", "同一订单明细只能划拨同一厂编的成品")
         totals[line.order_item_id] += line.quantity
         stock_totals[line.stock_in_warehouse_id] += line.quantity
-        if stock_totals[line.stock_in_warehouse_id] > balance.quantity - balance.reserved_quantity:
-            raise DomainError("sales_stock_exceeded", "可用库存不足，请刷新库存", status_code=409)
+        if stock_totals[line.stock_in_warehouse_id] > balance.quantity:
+            raise DomainError("sales_stock_exceeded", "库存不足，请刷新库存", status_code=409)
     for item_id, quantity in totals.items():
         require_quantity(quantity)
         item = order_items[item_id]
         if item.delivered_quantity + quantity > item.quantity:
             raise DomainError("sales_order_exceeded", "累计销售数量超过客户订单数", status_code=409)
-    return identities, dict(totals)
+    return products, dict(totals)
 
 
-def create_sales_shipment(session, journal, actor, payload, order, items, mappings, material_kinds):
+def create_sales_shipment(session, journal, actor, payload, order, items, material_kinds):
     require_sales_access(actor, "sales:add")
     stocks = warehouse_stocks(session, [line.stock_in_warehouse_id for line in payload.lines])
-    identities, totals = validate_sale_lines(payload.lines, stocks, items, mappings, material_kinds)
+    products, totals = validate_sale_lines(payload.lines, stocks, items, material_kinds)
     number = f"S-{journal.no}"
     journal.record("sales_shipment", number)
     session.add(SalesShipment(no=number, **fact_values(journal, actor), order_no=order.order_no,
                               customer_code=order.customer_code))
     session.flush()
     session.add_all([SalesShipmentItem(shipment_no=number, order_no=order.order_no, order_item_id=item_id,
-                                      product_code=key[0], version=key[1], edition=key[2])
-                     for item_id, key in sorted(identities.items())])
+                                      product_code=product_code)
+                     for item_id, product_code in sorted(products.items())])
     session.flush()
-    session.add_all([SalesShipmentLine(
-        shipment_no=number, line_no=index, order_item_id=line.order_item_id,
-        stock_in_warehouse_id=line.stock_in_warehouse_id, quantity=line.quantity,
-        product_code=identities[line.order_item_id][0], version=identities[line.order_item_id][1],
-        edition=identities[line.order_item_id][2],
-    ) for index, line in enumerate(payload.lines, 1)])
+    for index, line in enumerate(payload.lines, 1):
+        _, stock = stocks[line.stock_in_warehouse_id]
+        session.add(SalesShipmentLine(
+            shipment_no=number, line_no=index, order_item_id=line.order_item_id,
+            stock_in_warehouse_id=line.stock_in_warehouse_id, quantity=line.quantity,
+            product_code=stock.product_code, version=stock.version, edition=stock.edition,
+        ))
     session.flush()
     return material_outcome("sales_shipment", number, sum(totals.values()), "pending")
 
 
-def confirm_sales_shipment(session, journal, actor, number, payload, items, mappings, material_kinds, delivery_locks):
+def confirm_sales_shipment(session, journal, actor, number, payload, items, material_kinds, delivery_locks):
     head = found(session, SalesShipment, number)
     if head.confirmed_at is not None:
         raise DomainError("shipment_already_confirmed", "销售出库单已确认，不能重复出库", status_code=409)
     lines = shipment_lines(session, number)
     stocks = warehouse_stocks(session, [line.stock_in_warehouse_id for line in lines])
-    _, totals = validate_sale_lines(lines, stocks, items, mappings, material_kinds)
-    for code in sorted({balance.warehouse_code for balance, _ in stocks.values()}):
-        require_warehouse_access(session, actor, code, p.WAREHOUSE_SALE_CONFIRM)
+    _, totals = validate_sale_lines(lines, stocks, items, material_kinds)
+    require_warehouse_accesses(session, actor, {balance.warehouse_code for balance, _ in stocks.values()},
+                               p.WAREHOUSE_SALE_CONFIRM)
     groups = fifo_groups(session, {
         line.id: (line.stock_in_warehouse_id, line.quantity) for line in lines
     })

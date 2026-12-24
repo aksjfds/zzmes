@@ -68,7 +68,7 @@ class DepartmentOperationEnvelope(PlanContract):
 
 TodoAction = Literal["submit_assignment", "submit_repair", "receive_inspection", "assign_inspection", "record_inspection_result",
                      "receive_handoff", "receive_result_transfer", "open_requisition", "open_passed_handoff",
-                     "open_repair_transfer", "open_scrap_handoff", "create_repair", "confirm_sale",
+                     "open_return_transfer", "open_scrap_handoff", "create_repair", "confirm_sale",
                      "review_operation_transfer"]
 
 

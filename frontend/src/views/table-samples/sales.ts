@@ -11,8 +11,8 @@ const allocation = items.map((_, i) => table('可划拨库存', stockColumns + '
   [...stock, i ? 120 : 280, '划拨'],
 ]))
 export const sales = [
-  table('成品库存', stockColumns + '|库存 / 占用|可用', [
-    [...stock, '300 / 20', 280], ['成品仓', 'Z8802-A01', '双针日字扣', '120 / 0', 120],
+  table('成品库存', stockColumns + '|数量', [
+    [...stock, 280], ['成品仓', 'Z8802-A01', '双针日字扣', 120],
   ]),
   table('销售出库', '出库单号|客户单号|客户|出库数量|状态|开单时间|出库时间|操作', [
     ['S-TEST-001', order, 'Celine', 180, '已出库', time, '2026-12-14 10:00', '单据'],

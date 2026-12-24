@@ -12,7 +12,7 @@ const pair = computed(() => typeof props.value === 'string' && /^\d+ \/ \d+$/.te
 
 function tagType(value: string) {
   if (['报废', '停用', '已取消', '已结单', '空闲'].includes(value)) return 'info'
-  if (value.startsWith('待') || ['草稿', '已冻结', '送检待发出'].includes(value)) return 'warning'
+  if (value.startsWith('待') || ['草稿', '已冻结'].includes(value)) return 'warning'
   if (['合格', '启用', '已接收', '已完成', '已检验', '已出库'].includes(value)) return 'success'
   return 'primary'
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSearchTerm } from '@/shared/table/useSearchTerm'
 import PlanActionButton from '../components/PlanActionButton.vue'
 import ProductCell from '../components/ProductCell.vue'
 import RouteNeighbors from '../components/RouteNeighbors.vue'
@@ -36,7 +37,8 @@ function applyPlanLink() {
   advanced.value = Boolean(draft.plan_no)
   draft.kind = route.query.kind === 'production' || route.query.kind === 'stocking' ? route.query.kind : ''
 }
-applyPlanLink()
+if (route.query.view === 'schedule') applyPlanLink()
+const term = useSearchTerm(() => draft.keyword)
 const filters = ref({ ...draft })
 const selected = ref<Task>()
 const inputTask = ref<{ task: Task; output: boolean }>()
@@ -57,7 +59,7 @@ const page = usePage<Task>(async (after_id, page_number) => {
   return read<{ data: Task[]; total: number | null; next_after_id: number | null }>(url, {
     ...params, [props.departmentCode ? 'status' : 'state']: status || undefined, after_id, page_number,
   })
-}, [filters])
+}, [filters], 50, 'schedule')
 const { rows, loading, error, refresh: load } = page
 const showProcessSet = computed(() => rows.value.some(task => task.supports_process_set || task.process_set_id != null))
 const showActions = computed(() => props.departmentCode
@@ -72,16 +74,18 @@ function search() {
   }
   if (draft.kind === 'stocking') draft.order_no = ''
   if (props.departmentCode) draft.department_code = ''
-  filters.value = { ...draft }
+  const next = { ...draft, keyword: term.value }
+  if (JSON.stringify(filters.value) !== JSON.stringify(next)) filters.value = next
 }
-watch(() => [props.departmentCode, route.query.plan_no, route.query.kind], () => {
+watch([() => route.query.view, () => route.query.plan_no, () => route.query.kind], ([view, planNo]) => {
+  if (view !== 'schedule' || !planNo) return
   applyPlanLink()
   selected.value = undefined
   inputTask.value = undefined
   search()
 })
 
-watch([() => draft.keyword, () => draft.department_code], search)
+watch([term, () => draft.department_code], search)
 
 function saved() {
   selected.value = undefined
@@ -168,24 +172,22 @@ function saved() {
       </ElTableColumn>
       <ElTableColumn label="状态" width="88">
         <template #default="{row}">
-          <ElTag size="small" :type="row.frozen ? 'warning' : row.status === 'completed' ? 'success' : 'primary'">
+          <ElTag size="small" :type="row.frozen ? 'primary' : row.status === 'completed' ? 'success' : 'primary'">
             {{ row.frozen ? '已冻结' : row.status === 'completed' ? '已完成' : '已发布' }}
           </ElTag>
         </template>
       </ElTableColumn>
       <ElTableColumn v-if="showActions" label="操作" fixed="right" :width="canInput && canOutput ? 210 : canInput || canOutput ? 160 : 100"
-        :column-key="departmentCode === 'stamp' ? 'stamp-actions' : undefined" :show-overflow-tooltip="false">
+        :column-key="departmentCode === 'stamp' ? 'stamp-actions' : undefined" class-name="table-actions" :show-overflow-tooltip="false">
         <template #default="{row}">
-          <div :class="{ 'stamp-actions': departmentCode === 'stamp' }">
-            <template v-if="row.stamp_input_quantity != null">
-              <PlanActionButton v-if="canInput" link :frozen="row.frozen" :disabled="stampDisabled(row)" @click="inputTask = { task: row, output: false }">投料</PlanActionButton>
-              <PlanActionButton v-if="canOutput" link :frozen="row.frozen" :disabled="stampDisabled(row)"
-                @click="inputTask = { task: row, output: true }">出料</PlanActionButton>
-            </template>
-            <PlanActionButton :frozen="row.frozen" v-if="row.status === 'published' && (!departmentCode || (canSelectSet && row.supports_process_set))" link @click="selected = row">
-              {{ departmentCode ? '配置工艺' : '排产' }}
-            </PlanActionButton>
-          </div>
+          <template v-if="row.stamp_input_quantity != null">
+            <PlanActionButton v-if="canInput" link :frozen="row.frozen" :disabled="stampDisabled(row)" @click="inputTask = { task: row, output: false }">投料</PlanActionButton>
+            <PlanActionButton v-if="canOutput" link :frozen="row.frozen" :disabled="stampDisabled(row)"
+              @click="inputTask = { task: row, output: true }">出料</PlanActionButton>
+          </template>
+          <PlanActionButton :frozen="row.frozen" v-if="row.status === 'published' && (!departmentCode || (canSelectSet && row.supports_process_set))" link @click="selected = row">
+            {{ departmentCode ? '配置工艺' : '排产' }}
+          </PlanActionButton>
         </template>
       </ElTableColumn>
     </ResizableTable>
@@ -193,8 +195,3 @@ function saved() {
   <StampInputDialog v-if="inputTask" v-bind="inputTask" @close="inputTask = undefined" @saved="saved" />
   <TaskSettings v-if="selected" :task="selected" :schedule="!departmentCode" @close="selected = undefined" @saved="saved" />
 </template>
-<style scoped>
-.stamp-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 12px; }
-.stamp-actions :deep(.plan-action + .plan-action) { margin-left: 0; }
-.stamp-actions :deep(.el-button.is-link) { margin-right: 0; }
-</style>

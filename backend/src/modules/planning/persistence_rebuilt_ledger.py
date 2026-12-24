@@ -73,7 +73,15 @@ class OperationLedger(Base):
 class OperationLedgerLine(Base):
     __tablename__ = "operation_ledger_line"
     __table_args__ = (
-        CheckConstraint("receipt_lost_quantity = 0 OR (reservation_id IS NOT NULL AND receipt_lost_quantity BETWEEN 1 AND -reserved_quantity_delta)", name="ck_operation_ledger_line_receipt_lost_quantity"),
+        ForeignKeyConstraint(["stock_in_document_id"], ["stock_in_document.id"], name="fk_ledger_document"),
+        ForeignKeyConstraint(["receipt_item_id"], ["stock_in_document_item.id"], name="fk_receipt_item"),
+        Index("idx_ledger_document", "stock_in_document_id", "id"),
+        Index("idx_ledger_receipt_item", "receipt_item_id"),
+        CheckConstraint(
+            "(receipt_item_id IS NULL AND receipt_lost_quantity = 0) OR "
+            "(receipt_item_id IS NOT NULL AND receipt_lost_quantity BETWEEN 1 AND -quantity_delta)",
+            name="ck_operation_ledger_line_receipt_lost_quantity",
+        ),
         ForeignKeyConstraint(
             ["ledger_no"],
             ["operation_ledger.no"],
@@ -92,16 +100,6 @@ class OperationLedgerLine(Base):
             name="fk_operation_ledger_line_stock_in_warehouse_id",
         ),
         ForeignKeyConstraint(
-            ["stock_in_transit_id"],
-            ["stock_in_transit.id"],
-            name="fk_operation_ledger_line_stock_in_transit_id",
-        ),
-        ForeignKeyConstraint(
-            ["reservation_id"],
-            ["stock_reservation.id"],
-            name="fk_operation_ledger_line_reservation_id",
-        ),
-        ForeignKeyConstraint(
             ["order_item_id"],
             ["customer_order_item.id"],
             name="fk_operation_ledger_line_order_item_id",
@@ -113,23 +111,15 @@ class OperationLedgerLine(Base):
             name="ck_operation_ledger_line_quantity_delta_9",
         ),
         CheckConstraint(
-            "reserved_quantity_delta BETWEEN -9007199254740991 AND 9007199254740991",
-            name="ck_operation_ledger_line_reserved_quantity_delta_10",
-        ),
-        CheckConstraint(
             "delivered_quantity_delta BETWEEN -9007199254740991 AND 9007199254740991",
             name="ck_operation_ledger_line_delivered_quantity_delta_11",
         ),
         CheckConstraint(
-            "(quantity_delta <> 0 AND reserved_quantity_delta = 0 AND delivered_quantity_delta = 0 "
-            "AND num_nonnulls(stock_in_operation_id, stock_in_warehouse_id, stock_in_transit_id) = "
-            "1 AND reservation_id IS NULL AND order_item_id IS NULL) OR (quantity_delta = 0 AND "
-            "reserved_quantity_delta <> 0 AND delivered_quantity_delta = 0 AND "
-            "num_nonnulls(stock_in_operation_id, stock_in_warehouse_id, stock_in_transit_id) = 1 "
-            "AND reservation_id IS NOT NULL AND order_item_id IS NULL) OR (quantity_delta = 0 AND "
-            "reserved_quantity_delta = 0 AND delivered_quantity_delta <> 0 AND "
-            "num_nonnulls(stock_in_operation_id, stock_in_warehouse_id, stock_in_transit_id, "
-            "reservation_id) = 0 AND order_item_id IS NOT NULL)",
+            "(quantity_delta <> 0 AND delivered_quantity_delta = 0 AND "
+            "num_nonnulls(stock_in_operation_id, stock_in_warehouse_id, stock_in_document_id) = 1 "
+            "AND order_item_id IS NULL) OR (quantity_delta = 0 AND delivered_quantity_delta <> 0 AND "
+            "num_nonnulls(stock_in_operation_id, stock_in_warehouse_id, stock_in_document_id) = 0 "
+            "AND order_item_id IS NOT NULL)",
             name="ck_operation_ledger_line_quantity_delta_12",
         ),
         Index(
@@ -145,18 +135,6 @@ class OperationLedgerLine(Base):
             postgresql_where=text("stock_in_warehouse_id IS NOT NULL"),
         ),
         Index(
-            "idx_operation_ledger_line_stock_in_transit_id_id_active",
-            "stock_in_transit_id",
-            "id",
-            postgresql_where=text("stock_in_transit_id IS NOT NULL"),
-        ),
-        Index(
-            "idx_operation_ledger_line_reservation_id_id_active",
-            "reservation_id",
-            "id",
-            postgresql_where=text("reservation_id IS NOT NULL"),
-        ),
-        Index(
             "idx_operation_ledger_line_order_item_id_id_active",
             "order_item_id",
             "id",
@@ -170,12 +148,11 @@ class OperationLedgerLine(Base):
     ledger_no: Mapped[str] = mapped_column(Text, nullable=False)
     line_no: Mapped[int] = mapped_column(Integer, nullable=False)
     stock_in_operation_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    stock_in_document_id: Mapped[int | None] = mapped_column(BigInteger)
+    receipt_item_id: Mapped[int | None] = mapped_column(BigInteger)
     stock_in_warehouse_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    stock_in_transit_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    reservation_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     order_item_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     quantity_delta: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
-    reserved_quantity_delta: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     delivered_quantity_delta: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
 
 

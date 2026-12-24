@@ -1,4 +1,6 @@
-import { onScopeDispose, ref, shallowRef, watch, type WatchSource } from 'vue'
+import { onActivated, onScopeDispose, ref, shallowRef, watch, type WatchSource } from 'vue'
+import { invalidateQueries } from '@/api/queryReuse'
+import { useTabRefresh } from './tabQueries'
 import { getApiErrorDetail } from '@/api/request'
 
 type Cursor = string | number
@@ -15,6 +17,7 @@ export function usePage<T>(
   query: (cursor: Cursor | undefined, pageNumber: number) => Promise<Slice<T>>,
   filters: WatchSource[] = [],
   pageSize = 50,
+  tabName?: string,
 ) {
   const rows = shallowRef<T[]>([])
   const loading = ref(false)
@@ -24,6 +27,7 @@ export function usePage<T>(
   const knownPages = ref(1)
   const cursors = new Map<number, Cursor>()
   let sequence = 0
+  const requestPage = useTabRefresh(tabName, () => { void goTo(current.value, true) })
 
   async function goTo(number: number, refresh = false): Promise<void> {
     const request = ++sequence
@@ -60,8 +64,17 @@ export function usePage<T>(
     current.value = knownPages.value = 1
     total.value = undefined
     rows.value = []
-    void goTo(1)
+    sequence++
+    requestPage()
   }, { immediate: true })
+  // 展开行保留当前页和进行中的请求。重新展开时仅重试失败的查询。
+  onActivated(() => {
+    if (!loading.value && error.value) void goTo(current.value, true)
+  })
   onScopeDispose(() => { sequence++ })
-  return { rows, loading, error, current, total, knownPages, pageSize, goTo, refresh: () => goTo(current.value, true) }
+  function refresh() {
+    invalidateQueries()
+    return goTo(current.value, true)
+  }
+  return { rows, loading, error, current, total, knownPages, pageSize, goTo, refresh }
 }

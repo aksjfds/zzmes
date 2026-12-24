@@ -158,9 +158,18 @@ def _standalone_operation():
 def list_department_operations(session, actor, filters, *, operator_ids=None):
     query = ledger_query(session, actor).where(_standalone_operation())
     if filters.handoff_only:
-        query = query.where(OperationLedger.action_kind.in_((
-            "document_send", "inspection_receive", "material_move_receive", "qc_direct_transfer_receive",
-        )))
+        # 合并开单与发出后，按单据实际发出流水匹配，避免将历史分步开单重复计入。
+        query = query.where(or_(
+            OperationLedger.action_kind.in_((
+                "document_send", "inspection_receive", "material_move_receive", "qc_direct_transfer_receive",
+            )),
+            OperationLedger.no.in_(select(MaterialMove.sent_ledger_no).where(
+                MaterialMove.sent_ledger_no == MaterialMove.created_ledger_no,
+            )),
+            OperationLedger.no.in_(select(Inspection.sent_ledger_no).where(
+                Inspection.sent_ledger_no == Inspection.created_ledger_no,
+            )),
+        ))
     if operator_ids is not None:
         query = query.where(OperationLedger.actor_id.in_(operator_ids))
     if filters.move_type == "inspection":

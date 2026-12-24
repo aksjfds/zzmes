@@ -6,7 +6,7 @@ export type ProcessSetOption = {
   members: { process_code: string; process_name: string; unit_price: string }[]
 }
 export type SetProcess = {
-  code: string; name: string; workshop_code: string; workshop_name: string; group_code: string | null
+  code: string; name: string; workshop_code: string | null; workshop_name: string; group_code: string | null
 }
 export type SetMember = { key: number; process: SetProcess; price: string }
 const path = '/products/process-sets'
@@ -26,6 +26,7 @@ export async function querySetScopes(): Promise<SetScope[]> {
 
 export async function querySetProcesses(scope: SetScope, keyword: string, after?: string) {
   const { data } = await service.get<{ data: SetProcess[]; next_code: string | null }>(path + '/processes', {
+    catalogLookup: true,
     params: {
       keyword, after_code: after,
       scope_kind: scope.kind, scope_code: scope.code,
@@ -37,7 +38,10 @@ export async function querySetProcesses(scope: SetScope, keyword: string, after?
 export function memberError(member: SetMember, scope: SetScope, requirePrice: boolean) {
   if (scope.kind === 'group' && member.process.group_code !== scope.code) return '工艺超出范围，请重选'
   if (!member.price) return requirePrice ? '请填写加工单价' : ''
-  if (!/^\d{1,12}(\.\d{1,6})?$/.test(member.price)) return '单价须非负，整数最多 12 位，小数最多 6 位'
+  if (!/^\d+(\.\d+)?$/.test(member.price)) return '请填写非负单价'
+  const [whole, fraction = ''] = member.price.split('.')
+  if (whole!.length > 12) return '单价整数最多 12 位'
+  if (fraction.length > 2) return '单价最多 2 位小数'
   return ''
 }
 

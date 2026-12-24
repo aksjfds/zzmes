@@ -1,8 +1,8 @@
 import type { OrderStatus } from '@/features/customer-orders'
 import type { DocumentData } from './operations'
-import { readRows, type WarehouseStock } from './materials'
+import { readDialogRows, readRows, type WarehouseStock } from './materials'
 
-export type SalesStock = WarehouseStock & { reserved_quantity: number; quantity: number }
+export type SalesStock = WarehouseStock
 export type ShipmentLine = {
   id: number
   line_no: number
@@ -35,8 +35,9 @@ export function queryShipments(order_no: string, state?: Shipment['state'], befo
   return readRows<Shipment>('/sales-shipments', { order_no: order_no.trim() || undefined, state, before_no, page_number })
 }
 
-export function querySalesStocks(after_id?: string | number, page_number?: number, order_no?: string, order_item_id?: number) {
-  return readRows<SalesStock>('/sales-shipments/stock-options', { after_id, page_number, order_no, order_item_id, limit: 50 })
+export function querySalesStocks(after_id?: string | number, page_number?: number, order_no?: string, order_item_id?: number, product_code?: string) {
+  const query = order_item_id != null ? readDialogRows : readRows
+  return query<SalesStock>('/sales-shipments/stock-options', { after_id, page_number, order_no, order_item_id, product_code, limit: 50 })
 }
 
 export function deliveryNote(document: DocumentData) {

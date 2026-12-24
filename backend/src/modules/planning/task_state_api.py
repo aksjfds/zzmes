@@ -26,6 +26,7 @@ class TaskReference:
     preparation_qc_node_code: str | None
     operation_node_code: str
     department_code: str
+    task_quantity: int
     item_kind: str
     item_code: str
     process_set_id: int | None

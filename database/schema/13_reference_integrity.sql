@@ -128,6 +128,12 @@ BEGIN
        ROW(route_scope.product_code, route_scope.version, route_scope.edition) THEN
         RAISE EXCEPTION 'Progress material and route editions differ' USING ERRCODE = '23514';
     END IF;
+    IF NEW.freeze_task_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM operation_task t WHERE t.id = NEW.freeze_task_id AND t.plan_type = 'production'
+          AND t.route_id = NEW.route_id AND t.department_code NOT IN ('qc', 'warehouse', 'purchase')
+    ) THEN
+        RAISE EXCEPTION 'Frozen stock must retain its production task' USING ERRCODE = '23514';
+    END IF;
     IF NEW.process_task_id IS NOT NULL THEN
         SELECT product_code, version, edition INTO task_scope FROM operation_task
         WHERE id = NEW.process_task_id FOR SHARE;
@@ -188,7 +194,9 @@ BEGIN
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM process p JOIN worker w ON w.department_code = p.department_code
-            AND w.workshop_code IS NOT DISTINCT FROM p.workshop_code
+            AND ((p.group_code IS NULL AND w.workshop_code IS NOT DISTINCT FROM p.workshop_code)
+                OR EXISTS (SELECT 1 FROM workshop ws WHERE ws.code = w.workshop_code
+                           AND ws.group_code = p.group_code AND ws.department_code = p.department_code))
         WHERE w.code = NEW.worker_code AND p.code = NEW.process_code
             AND p.department_code = task_scope.department_code FOR SHARE OF p, w
     ) THEN
@@ -226,7 +234,9 @@ BEGIN
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM process p JOIN worker w ON w.department_code = p.department_code
-            AND w.workshop_code IS NOT DISTINCT FROM p.workshop_code
+            AND ((p.group_code IS NULL AND w.workshop_code IS NOT DISTINCT FROM p.workshop_code)
+                OR EXISTS (SELECT 1 FROM workshop ws WHERE ws.code = w.workshop_code
+                           AND ws.group_code = p.group_code AND ws.department_code = p.department_code))
         JOIN operation_task t ON t.department_code = p.department_code
         WHERE w.code = NEW.worker_code AND p.code = NEW.process_code AND t.id = NEW.task_id FOR SHARE OF p, w
     ) THEN
@@ -297,11 +307,20 @@ BEGIN
               AND COALESCE(r.task_id, a.task_id) = NEW.task_id
               AND COALESCE(r.output_stock_id, a.output_stock_id) = NEW.stock_id
               AND COALESCE(r.quantity, a.quantity) = NEW.quantity
-              AND (p.assignment_no IS NULL) = (NEW.inspection_type = 'main')
+              AND (p.assignment_no IS NULL) = (NEW.inspection_type IN ('main', 'freeze'))
+              AND (NEW.inspection_type <> 'freeze' OR i.inspection_type = 'freeze')
               AND (p.repair_no IS NULL OR (i.qc_task_id = NEW.qc_task_id AND i.qc_node_code = NEW.qc_node_code))
         ) THEN
             RAISE EXCEPTION 'Inspection differs from its actual execution' USING ERRCODE = '23514';
         END IF;
+    END IF;
+    IF NEW.inspection_type = 'freeze' AND NEW.processing_record_no IS NULL AND NOT EXISTS (
+        SELECT 1 FROM operation_task t JOIN production_plan_item pi ON pi.id = t.plan_id
+        JOIN production_plan pp ON pp.no = pi.plan_no
+        WHERE t.id = NEW.task_id AND t.plan_type = 'production' AND pi.frozen AND pp.status = 'published'
+          AND t.department_code NOT IN ('qc', 'warehouse', 'purchase')
+    ) THEN
+        RAISE EXCEPTION 'Freeze inspection requires a frozen production item' USING ERRCODE = '23514';
     END IF;
     IF NEW.inspection_type = 'main' AND NOT EXISTS (
         SELECT 1 FROM operation_task q JOIN operation_task t
@@ -345,7 +364,10 @@ BEGIN
         LEFT JOIN repair r ON r.no = p.repair_no
         LEFT JOIN inspection_result prior ON prior.no = r.source_inspection_result_no
         WHERE p.no = NEW.processing_record_no AND a.task_id = NEW.task_id AND a.output_stock_id = NEW.stock_id
-          AND prior.inspection_no IS NULL AND NOT EXISTS (
+          AND (prior.inspection_no IS NULL OR EXISTS (
+              SELECT 1 FROM inspection i WHERE i.no = prior.inspection_no AND i.inspection_type = 'process'
+          ))
+          AND NOT EXISTS (
               SELECT 1 FROM inspection WHERE processing_record_no = p.no AND reversed_by IS NULL
           );
     ELSE
@@ -477,14 +499,6 @@ BEGIN
 END;
 $function$;
 
--- Validate transit snapshot references, retaining the dispatched source progress.
-CREATE FUNCTION check_transit_reference() RETURNS TRIGGER
-LANGUAGE plpgsql AS $function$
-BEGIN
-    RAISE EXCEPTION 'Transit postings are disabled' USING ERRCODE = '23514';
-END;
-$function$;
-
 -- Protect actual finished-stock identity without warehouse-type flags.
 CREATE FUNCTION check_sales_stock_reference() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
@@ -515,8 +529,8 @@ BEGIN
     END IF;
     SELECT * INTO source FROM operation_ledger_line WHERE id = NEW.source_ledger_line_id;
     IF source.quantity_delta IS NULL OR source.quantity_delta <= 0 OR
-       ROW(source.stock_in_operation_id, source.stock_in_warehouse_id, source.stock_in_transit_id) IS DISTINCT FROM
-       ROW(NEW.stock_in_operation_id, NEW.stock_in_warehouse_id, NEW.stock_in_transit_id) OR
+       ROW(source.stock_in_operation_id, source.stock_in_warehouse_id, source.stock_in_document_id) IS DISTINCT FROM
+       ROW(NEW.stock_in_operation_id, NEW.stock_in_warehouse_id, NEW.stock_in_document_id) OR
        NEW.remaining_quantity > source.quantity_delta THEN
         RAISE EXCEPTION 'Source projection must reference its real physical credit' USING ERRCODE = '23514';
     END IF;
@@ -524,49 +538,12 @@ BEGIN
 END;
 $function$;
 
--- Protect reservation-to-credit-to-handoff position references.
-CREATE FUNCTION check_reservation_reference() RETURNS TRIGGER
+-- A movement line must be posted in full at document creation.
+CREATE FUNCTION check_document_line_quantity() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
-DECLARE
-    source operation_ledger_line%ROWTYPE;
-    line material_move_line%ROWTYPE;
 BEGIN
-    SELECT * INTO source FROM operation_ledger_line WHERE id = NEW.source_ledger_line_id;
-    IF NEW.inspection_no IS NOT NULL THEN
-        IF NOT EXISTS (
-            SELECT 1 FROM inspection i JOIN stock_in_operation b ON b.id = source.stock_in_operation_id
-            WHERE i.no = NEW.inspection_no AND i.created_ledger_no = source.ledger_no
-              AND i.task_id = b.task_id AND i.stock_id = b.stock_id
-              AND source.quantity_delta = NEW.quantity AND b.work_status = 'pending_inspection'
-        ) THEN
-            RAISE EXCEPTION 'Invalid inspection reservation' USING ERRCODE = '23514';
-        END IF;
-        RETURN NEW;
-    END IF;
-    SELECT * INTO line FROM material_move_line WHERE id = NEW.move_line_id;
-    IF source.quantity_delta IS NULL OR source.quantity_delta <= 0 OR
-       source.stock_in_operation_id IS DISTINCT FROM line.source_stock_in_operation_id OR
-       source.stock_in_warehouse_id IS DISTINCT FROM line.source_stock_in_warehouse_id OR
-       source.stock_in_transit_id IS NOT NULL THEN
-        RAISE EXCEPTION 'Reservation does not protect the actual handoff source' USING ERRCODE = '23514';
-    END IF;
-    RETURN NEW;
-END;
-$function$;
-
--- Keep reservation movements separate from stock and at their real position.
-CREATE FUNCTION check_ledger_reservation_reference() RETURNS TRIGGER
-LANGUAGE plpgsql AS $function$
-DECLARE
-    source operation_ledger_line%ROWTYPE;
-BEGIN
-    IF NEW.reservation_id IS NULL THEN RETURN NEW; END IF;
-    SELECT l.* INTO source FROM stock_reservation r
-    JOIN operation_ledger_line l ON l.id = r.source_ledger_line_id WHERE r.id = NEW.reservation_id;
-    IF source.id IS NULL OR
-       ROW(source.stock_in_operation_id, source.stock_in_warehouse_id, source.stock_in_transit_id) IS DISTINCT FROM
-       ROW(NEW.stock_in_operation_id, NEW.stock_in_warehouse_id, NEW.stock_in_transit_id) THEN
-        RAISE EXCEPTION 'Reservation movement must use the protected physical position' USING ERRCODE = '23514';
+    IF NEW.quantity IS DISTINCT FROM (SELECT sum(quantity) FROM stock_in_document_item WHERE move_line_id = NEW.id) THEN
+        RAISE EXCEPTION 'Document items must cover the entire move line' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
 END;
@@ -616,8 +593,8 @@ BEGIN
        ) THEN
         RAISE EXCEPTION 'Inspection sources do not match the submitted material' USING ERRCODE = '23514';
     END IF;
-    IF NEW.quantity IS DISTINCT FROM (SELECT sum(quantity) FROM stock_reservation WHERE inspection_no = NEW.no) THEN
-        RAISE EXCEPTION 'Inspection reservation must cover the entire quantity' USING ERRCODE = '23514';
+    IF NEW.quantity IS DISTINCT FROM (SELECT sum(quantity) FROM stock_in_document_item WHERE inspection_no = NEW.no) THEN
+        RAISE EXCEPTION 'Inspection document items must cover the entire quantity' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
 END;
@@ -724,10 +701,6 @@ CREATE TRIGGER request_item_warehouse
 BEFORE INSERT ON material_request_item
 FOR EACH ROW EXECUTE FUNCTION check_request_item_warehouse();
 
-CREATE TRIGGER transit_reference
-BEFORE INSERT OR UPDATE OF quantity ON stock_in_transit
-FOR EACH ROW EXECUTE FUNCTION check_transit_reference();
-
 CREATE TRIGGER sales_stock_reference
 BEFORE INSERT ON sales_shipment_line
 FOR EACH ROW EXECUTE FUNCTION check_sales_stock_reference();
@@ -736,13 +709,10 @@ CREATE TRIGGER source_balance_reference
 BEFORE INSERT OR UPDATE OF remaining_quantity ON stock_source_balance
 FOR EACH ROW EXECUTE FUNCTION check_source_balance_reference();
 
-CREATE TRIGGER reservation_reference
-BEFORE INSERT ON stock_reservation
-FOR EACH ROW EXECUTE FUNCTION check_reservation_reference();
-
-CREATE TRIGGER ledger_reservation_reference
-BEFORE INSERT ON operation_ledger_line
-FOR EACH ROW EXECUTE FUNCTION check_ledger_reservation_reference();
+CREATE CONSTRAINT TRIGGER document_line_quantity
+AFTER INSERT ON material_move_line
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW EXECUTE FUNCTION check_document_line_quantity();
 
 CREATE CONSTRAINT TRIGGER result_output_reference
 AFTER INSERT ON inspection_result_output

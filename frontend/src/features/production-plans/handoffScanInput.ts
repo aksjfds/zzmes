@@ -3,7 +3,7 @@ import { scanPrefix } from '@/shared/printing/documentScanText'
 export function scanNumber(value: string) {
   const text = value.trim().toUpperCase()
   if (text.startsWith(scanPrefix)) return text.slice(scanPrefix.length)
-  const match = text.match(/(?:^|[\r\n])(?:单号[：:]\s*|MATERIAL_MOVE:|INSPECTION:)?((?:I|PICK|MOVE|PASS|REPAIR|IN|SCRAP)-L-\d+)(?:[\r\n]|$)/)
+  const match = text.match(/(?:^|[\r\n])(?:单号[：:]\s*|MATERIAL_MOVE:|INSPECTION:)?((?:I|PICK|MOVE|RETURN|PASS|REPAIR|IN|SCRAP)-L-\d+)(?:[\r\n]|$)/)
   return match?.[1]
 }
 

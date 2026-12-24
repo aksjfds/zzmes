@@ -1,4 +1,4 @@
-"""Receive reserved stock once, preserving the full source debit and any loss."""
+"""Consume each dispatched share once, recording the shortfall on its debit."""
 
 from collections import Counter
 
@@ -6,10 +6,10 @@ from domain.material_posting import MaterialLine, PostingBatch, SourceTake
 from modules.errors import DomainError
 
 
-def receipt_batch(payload, line_numbers, sources, targets, releases):
+def receipt_batch(payload, line_numbers, sources, targets, item_ids):
     # The document presents one line per source balance and destination, using its first line number.
     first = {}
-    keys = [(source.ref, target) for source, target in zip(sources, targets, strict=True)]
+    keys = [(source.balance.id, target) for source, target in zip(sources, targets, strict=True)]
     for key, number in zip(keys, line_numbers, strict=True):
         first[key] = min(first.get(key, number), number)
     line_numbers = [first[key] for key in keys]
@@ -25,10 +25,10 @@ def receipt_batch(payload, line_numbers, sources, targets, releases):
     if actual != expected and not note:
         raise DomainError("receipt_note_required", "少收时必须填写接收备注，差额将记为遗失")
 
-    # Multiple reserved sources on a line are consumed in reservation order.
+    # Consume each line in its original document item order.
     remaining = actual.copy()
-    movements, losses = [], []
-    for number, source, target, reservation_id in zip(line_numbers, sources, targets, releases, strict=True):
+    movements = []
+    for number, source, target, item_id in zip(line_numbers, sources, targets, item_ids, strict=True):
         received = min(remaining[number], source.quantity)
         remaining[number] -= received
         lost = source.quantity - received
@@ -37,10 +37,9 @@ def receipt_batch(payload, line_numbers, sources, targets, releases):
             takes.append(SourceTake(source.source, received, len(movements) + 2))
         if lost:
             takes.append(SourceTake(source.source, lost, None))
-            losses.append((reservation_id, lost))
-        movements.append(MaterialLine(source.ref, -source.quantity, tuple(takes)))
+        movements.append(MaterialLine(source.ref, -source.quantity, tuple(takes),
+                                      receipt_item_id=item_id if lost else None, receipt_lost_quantity=lost))
         if received:
             movements.append(MaterialLine(target, received))
-    batch = PostingBatch(materials=tuple(movements), release_reservation_ids=tuple(releases),
-                         receipt_losses=tuple(losses))
+    batch = PostingBatch(materials=tuple(movements))
     return batch, sum(actual.values()), note or None

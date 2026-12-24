@@ -7,6 +7,7 @@ from modules.planning.rebuilt_material_queries import (
 )
 from modules.planning.rebuilt_shipment_queries import (
     get_sales_shipment,
+    require_visible_shipment,
     list_sales_shipments,
 )
 from modules.planning.rebuilt_shipments import (
@@ -18,6 +19,6 @@ from modules.planning.rebuilt_shipments import (
 
 __all__ = [
     "confirm_sales_shipment", "create_sales_shipment", "discover_shipment",
-    "get_sales_shipment", "list_sales_shipments", "list_warehouse_stock", "require_sales_access",
+    "get_sales_shipment", "require_visible_shipment", "list_sales_shipments", "list_warehouse_stock", "require_sales_access",
     "stock_edition_keys", "warehouse_source_options",
 ]

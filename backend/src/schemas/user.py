@@ -111,6 +111,7 @@ class AccountDepartment(UserModel):
     name: str
     permissions: list[OperationPermission]
     supervisor: list[str]
+    supervisor_scoped: bool
     clerk: list[str]
     workshops: list[AccountWorkshop]
     operation_nodes: list[AccountOperationNode]

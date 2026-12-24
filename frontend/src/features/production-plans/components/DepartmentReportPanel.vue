@@ -7,7 +7,7 @@ import type { ReportPlan, ReportRequest } from '../api/reports'
 import ReportPreview from './ReportPreview.vue'
 import ReportPlans from './ReportPlans.vue'
 
-const props = defineProps<{ departmentCode: string }>()
+const props = defineProps<{ departmentCode: string; inDialog?: boolean }>()
 const auth = useAuthStore()
 function can(type: DepartmentReportType, action: 'view' | 'export') {
   if (auth.user?.role === 'planner') return auth.hasPermission('plan:report-' + action)
@@ -36,9 +36,9 @@ const request = computed<ReportRequest | undefined>(() => {
 })
 </script>
 <template>
-  <ReportPreview v-if="selected && request" :request="request" :title="departmentReports[selected].title"
+  <ReportPreview :in-dialog="inDialog" v-if="selected && request" :request="request" :title="departmentReports[selected].title"
     :can-preview="can(selected, 'view')" :can-export="can(selected, 'export')">
-    <SearchFilters aria-label="部门报表筛选">
+    <SearchFilters class="department-filters" :class="{ 'with-worker': selected !== 'issues' }" aria-label="部门报表筛选">
       <ElSelect :model-value="selected" aria-label="部门报表类型" @change="choice = $event">
         <ElOption v-for="type in types" :key="type" :value="type" :label="departmentReports[type].title" />
       </ElSelect>
@@ -55,3 +55,18 @@ const request = computed<ReportRequest | undefined>(() => {
   </ReportPreview>
   <ElEmpty v-else description="暂无报表权限" />
 </template>
+
+<style scoped>
+.dialog-content .department-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.dialog-content .department-filters .filter-row { display: contents; }
+.dialog-content .department-filters :deep(.el-date-editor) { width: 100%; }
+.dialog-content .department-filters.with-worker {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.dialog-content .department-filters.with-worker > .el-select,
+.dialog-content .department-filters.with-worker .el-date-editor { grid-column: span 3; }
+.dialog-content .department-filters.with-worker .filter-row > .el-input { grid-column: span 2; }
+</style>

@@ -6,10 +6,13 @@ from domain import permissions as p
 from domain.material_moves import FINISHED_WAREHOUSES, handoff_state
 from sqlalchemy import and_, func, or_, select
 
+from modules.customer_orders.rebuilt_order_api import order_statuses
 from modules.engineering.node_api import covered_workshop_codes, permitted_nodes
-from modules.engineering.rebuilt_planning_api import material_labels_projection
+from modules.engineering.rebuilt_planning_api import (
+    machining_operation_names, material_labels_projection, process_set_members_projection, published_editions,
+)
 from modules.errors import DomainError
-from modules.organization.planning_catalog import staff_labels_projection, staff_scope
+from modules.organization.planning_catalog import shared_worker_scope, staff_labels_projection, staff_scope
 from modules.planning.rebuilt_read_paging import numbered_query
 from modules.planning.persistence_rebuilt_execution import (
     Assignment,
@@ -26,12 +29,16 @@ from modules.planning.persistence_rebuilt_inventory import (
     Stock,
     StockInOperation,
     StockInWarehouse,
+    StockProgress,
+    StockProgressProcess,
     WarehouseBin,
 )
 from modules.planning.persistence_rebuilt_ledger import OperationLedger, OperationLedgerLine
 from modules.planning.rebuilt_consumption import read_source_availability
 from modules.planning.rebuilt_material_facts import (
     handoff_source_results,
+    pending_reclaims,
+    remaining_request_quantities,
     require_warehouse_access,
     warehouse_stocks,
 )
@@ -66,19 +73,43 @@ def _stock_row(balance, stock, department, progress, warehouse_name, item_name, 
             "department_code": department, "product_code": stock.product_code, "version": stock.version,
             "edition": stock.edition, "item_code": stock.item_code, "progress_id": balance.progress_id,
             "entry_point_code": progress.entry_point_code, "process_task_id": progress.process_task_id,
+            "freeze_task_id": progress.freeze_task_id,
             "completed_operations": sorted(progress.completed_operations),
             "completed_processes": [{"process_code": code} for code in sorted(progress.completed_processes)],
-            "quality_status": balance.quality_status, "quantity": balance.quantity,
-            "reserved_quantity": balance.reserved_quantity,
-            "available_quantity": balance.quantity - balance.reserved_quantity}
+            "quality_status": balance.quality_status, "quantity": balance.quantity}
 
 
-def list_warehouse_stock(session, actor, *, page_number=None, after_id, limit, warehouse_code=None, task=None, eligible=None,
-                         finished=False, sale_product=None):
+def _attach_stock_names(session, rows, progresses):
+    keys = {(spec.route_id, node) for spec in progresses.values() for node in spec.completed_operations}
+    operations = machining_operation_names(session, keys)
+    process_ids = [key for key, spec in progresses.items() if spec.completed_processes]
+    names = defaultdict(list)
+    if process_ids:
+        recorded = StockProgressProcess
+        processes = staff_labels_projection("processes")
+        members = process_set_members_projection()
+        query = select(recorded.progress_id, processes.c.name).select_from(recorded).join(
+            processes, processes.c.code == recorded.process_code,
+        ).join(OperationTask, OperationTask.id == recorded.task_id).outerjoin(
+            members, and_(members.c.process_set_id == OperationTask.process_set_id,
+                                members.c.process_code == recorded.process_code),
+        ).where(recorded.progress_id.in_(process_ids)).order_by(recorded.progress_id, members.c.step_no, recorded.id)
+        for progress_id, name in session.execute(query):
+            names[progress_id].append(name)
+    for row in rows:
+        spec = progresses[row["progress_id"]]
+        row["completed_operation_names"] = [
+            operations[spec.route_id, code] for code in row["completed_operations"] if (spec.route_id, code) in operations
+        ]
+        row["completed_process_names"] = names[row["progress_id"]]
+
+
+def list_warehouse_stock(session, actor, *, page_number=None, after_id, limit, warehouse_code=None, task=None, policy=None,
+                         finished=False, for_order=False, product_code=None):
     if task is not None:
         require_task_access(session, actor, task, p.REQUEST_CREATE)
     elif actor.actor_role == "business":
-        require_material_reader(actor, "sales:add" if sale_product is not None else p.SALES_STOCK)
+        require_material_reader(actor, "sales:add" if for_order else p.SALES_STOCK)
     else:
         require_material_reader(actor, p.STOCK_VIEW)
     labels = material_labels_projection()
@@ -92,18 +123,25 @@ def list_warehouse_stock(session, actor, *, page_number=None, after_id, limit, w
         StockInWarehouse.quantity > 0,
     )
     if task is not None:
-        query = query.where(Stock.product_code == task.product_code, Stock.version == task.version,
-                            Stock.edition == task.edition, StockInWarehouse.quality_status == "passed")
+        task_state = task_plan_statement(OperationTask.id).where(OperationTask.id == task.id).subquery()
+        reclaim = and_(StockProgress.freeze_task_id == task.id, select(task_state.c.id).where(
+            ~task_state.c.frozen, task_state.c.status == "published",
+        ).exists())
+        query = query.join(StockProgress, StockProgress.id == StockInWarehouse.progress_id).where(
+            Stock.product_code == task.product_code, Stock.version == task.version,
+            Stock.edition == task.edition, StockInWarehouse.quality_status == "passed",
+            reclaim if task.department_code == "stamp" else or_(StockProgress.freeze_task_id.is_(None), reclaim),
+        )
     elif actor.actor_role == "production":
         query = query.where(WarehouseBin.department_code == actor.department_code)
     if actor.actor_role == "business" or finished:
         query = query.where(StockInWarehouse.warehouse_code.in_(FINISHED_WAREHOUSES),
                             StockInWarehouse.quality_status == "passed")
-    if sale_product is not None:
-        product_code, version, editions = sale_product
-        query = query.where(Stock.product_code == product_code, Stock.version == version,
-                            Stock.edition.in_(editions), labels.c.item_kind == "finished",
-                            StockInWarehouse.quantity > StockInWarehouse.reserved_quantity)
+    if for_order:
+        query = query.where(labels.c.item_kind == "finished",
+                            Stock.edition.in_(published_editions(Stock.product_code, Stock.version)))
+    if product_code is not None:
+        query = query.where(Stock.product_code == product_code)
     if warehouse_code is not None:
         query = query.where(StockInWarehouse.warehouse_code == warehouse_code)
     query, total = numbered_query(
@@ -114,7 +152,20 @@ def list_warehouse_stock(session, actor, *, page_number=None, after_id, limit, w
     progress = read_stock_progress(session, [row[0].progress_id for row in page])
     data = [_stock_row(balance, stock, department, progress[balance.progress_id], warehouse_name, item_name, product_name)
             for balance, stock, department, warehouse_name, item_name, product_name in page
-            if task is None or eligible(stock, progress[balance.progress_id], task)]
+            if task is None or policy.eligible(stock, progress[balance.progress_id], task)]
+    if task is None and not finished and actor.actor_role != "business" and data:
+        _attach_stock_names(session, data, progress)
+    if task is not None and data:
+        reclaimed = [row for row in data if row["freeze_task_id"] is not None]
+        if reclaimed:
+            _attach_stock_names(session, reclaimed, {row["progress_id"]: progress[row["progress_id"]] for row in reclaimed})
+        pending = pending_reclaims(session, [row["stock_in_warehouse_id"] for row in reclaimed])
+        remaining = remaining_request_quantities(session, task, policy) if len(reclaimed) < len(data) else {}
+        for row in data:
+            row["request_remaining"] = (
+                max(0, row["quantity"] - pending.get(row["stock_in_warehouse_id"], 0))
+                if row["freeze_task_id"] is not None else remaining.get(row["item_code"], 0)
+            )
     return {"data": data, "total": total, "next_after_id": page[-1][0].id if len(rows) > limit else None}
 
 
@@ -133,9 +184,8 @@ def warehouse_source_options(session, actor, balance_id, *, after_id, limit, tas
             raise DomainError("sales_stock_denied", "仅能查看合格成品来源", status_code=403)
     else:
         require_warehouse_access(session, actor, balance.warehouse_code, p.STOCK_VIEW)
-    available = balance.quantity - balance.reserved_quantity
     if summary_only:
-        return {"available_quantity": available, "data": [], "next_after_id": None}
+        return {"available_quantity": balance.quantity, "data": [], "next_after_id": None}
     rows = read_source_availability(session, [BalanceRef("warehouse", balance_id)], after_id=after_id, limit=limit)
     line = OperationLedgerLine
     receipts = select(line.id, OperationLedger.operated_at).join_from(
@@ -146,12 +196,10 @@ def warehouse_source_options(session, actor, balance_id, *, after_id, limit, tas
             MaterialMove.no.label("inbound_no"), line.quantity_delta.label("inbound_quantity"),
         )
     details = {entry.id: entry for entry in session.execute(receipts).mappings()}
-    return {"available_quantity": available, "data": [{"source_ledger_line_id": row.source_ledger_line_id, "quantity": row.remaining_quantity,
+    return {"available_quantity": balance.quantity, "data": [{"source_ledger_line_id": row.source_ledger_line_id, "quantity": row.remaining_quantity,
                       "received_at": details[row.source_ledger_line_id]["operated_at"],
                       "inbound_no": details[row.source_ledger_line_id].get("inbound_no"),
-                      "inbound_quantity": details[row.source_ledger_line_id].get("inbound_quantity"),
-                      "reserved_quantity": row.reserved_quantity,
-                      "available_quantity": row.remaining_quantity - row.reserved_quantity} for row in rows],
+                      "inbound_quantity": details[row.source_ledger_line_id].get("inbound_quantity")} for row in rows],
             "next_after_id": rows[-1].source_ledger_line_id if len(rows) == limit else None}
 
 
@@ -179,6 +227,11 @@ def list_request_tasks(session, actor, *, after_id, limit, keyword):
                    c.operation_node_code, c.due_date, c.occurrence, c.frozen).where(
         c.status == "published", c.id > after_id,
     )
+    if actor.department_code == "stamp":
+        query = query.where(~c.frozen, select(StockProgress.id).join(
+            StockInWarehouse, StockInWarehouse.progress_id == StockProgress.id,
+        ).where(StockProgress.freeze_task_id == c.id, StockInWarehouse.quality_status == "passed",
+                StockInWarehouse.quantity > 0).exists())
     if term := keyword.strip():
         query = query.where(or_(*(col.icontains(term, autoescape=True) for col in (
             c.plan_no, c.product_code, c.item_code, c.item_name,
@@ -198,6 +251,27 @@ def request_scope(session, actor):
     target = select(OperationTask.id).where(OperationTask.id == MaterialRequest.target_task_id,
                                              _task_scope(session, actor)).exists()
     return or_(source, target)
+
+
+def _cancelable_requests(session, actor, heads, targets):
+    required = {p.REQUEST_CREATE, p.LEDGER_VIEW, p.LEDGER_REVERSE}
+    if (actor.actor_role != "production" or actor.position not in {"supervisor", "clerk"}
+            or not required.issubset(actor.permissions)):
+        return set()
+    nodes = permitted_nodes(session, actor.scope)
+    candidates = {}
+    for row in heads:
+        task = targets[row.target_task_id]
+        if (task.department_code == actor.department_code and task.status == "published"
+                and (nodes is None or task.operation_node_code in nodes)
+                and (actor.position == "supervisor" or row.created_by == actor.actor_id)):
+            candidates[row.no] = task.order_no
+    if not candidates:
+        return set()
+    issued = set(session.scalars(select(MaterialMove.request_no).where(MaterialMove.request_no.in_(list(candidates)))))
+    statuses = order_statuses(session, {number for number in candidates.values() if number})
+    return {no for no, order in candidates.items() if no not in issued
+            and (not order or statuses.get(order) not in {None, "closed"})}
 
 
 def _request_rows(session, actor, heads):
@@ -229,13 +303,14 @@ def _request_rows(session, actor, heads):
             "id": item.id, "line_no": item.line_no, "stock_in_warehouse_id": item.stock_in_warehouse_id,
             "quantity": item.quantity,
         })
-    moves = select(MaterialMove.request_no, MaterialMove.no, MaterialMove.sent_at, MaterialMove.received_at).where(
+    moves = select(MaterialMove.request_no, MaterialMove.no, MaterialMove.received_at).where(
         MaterialMove.request_no.in_(numbers),
-        or_(MaterialMove.sent_at.is_not(None), MaterialMove.from_department_code == actor.department_code),
     )
     tickets = {move.request_no: move for move in session.execute(moves)}
+    cancelable = _cancelable_requests(session, actor, heads, targets)
     return [{"no": row.no, "warehouse_code": row.warehouse_code, "target_task_id": row.target_task_id,
              "department_code": targets[row.target_task_id].department_code, "warehouse_name": bins[row.warehouse_code].name,
+             "cancel_ledger_no": row.created_ledger_no if row.no in cancelable else None,
              "can_issue": (row.no not in tickets and p.REQUEST_TICKET in actor.permissions
                            and bins[row.warehouse_code].department_code == actor.department_code),
              "plan_no": targets[row.target_task_id].plan_no, "frozen": targets[row.target_task_id].frozen,
@@ -303,18 +378,22 @@ def handoff_scope(session, actor, *, side=None):
         ).exists()
     else:
         source_results = handoff_source_results()
+        shops = covered_workshop_codes(session, actor.scope)
         processes = staff_labels_projection("processes")
         source_operation = select(StockInOperation.id).join(
             OperationTask, OperationTask.id == StockInOperation.task_id,
         ).join(source_results, source_results.c.move_line_id == line.id).join(
             InspectionResult, InspectionResult.no == source_results.c.result_no,
-        ).join(ProcessingRecord, ProcessingRecord.no == InspectionResult.processing_record_no).join(
-            Assignment, Assignment.no == ProcessingRecord.assignment_no,
-        ).join(processes, processes.c.code == Assignment.process_code
+        ).outerjoin(Inspection, Inspection.no == InspectionResult.inspection_no).outerjoin(
+            ProcessingRecord, ProcessingRecord.no == InspectionResult.processing_record_no,
+        ).outerjoin(Assignment, Assignment.no == ProcessingRecord.assignment_no).outerjoin(
+            processes, processes.c.code == Assignment.process_code,
         ).where(StockInOperation.id == line.source_stock_in_operation_id,
                 StockInOperation.department_code == actor.department_code, _task_scope(session, actor),
-                Assignment.task_id == OperationTask.id,
-                staff_scope(processes.c, actor.department_code, covered_workshop_codes(session, actor.scope))).exists()
+                or_(and_(Inspection.inspection_type == "freeze", Inspection.task_id == OperationTask.id),
+                    and_(Assignment.task_id == OperationTask.id,
+                         shared_worker_scope(actor.department_code, shops, Assignment.process_code, Assignment.worker_code),
+                         staff_scope(processes.c, actor.department_code, shops)))).exists()
     sender = and_(MaterialMove.from_department_code == actor.department_code, or_(source_operation, source_bin))
     receiver = and_(MaterialMove.sent_at.is_not(None), MaterialMove.to_department_code == actor.department_code,
                     or_(target_task, target_bin))

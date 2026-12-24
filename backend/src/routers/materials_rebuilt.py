@@ -28,6 +28,7 @@ from schemas.rebuilt_materials import (
     PurchaseReceiptInput,
     QualityMaterialList,
     RequestTaskList,
+    RequestStockList,
     StockListEnvelope,
 )
 
@@ -71,7 +72,7 @@ def request_tasks(*, user: CurrentUser, keyword: str = Query("", max_length=200)
     return materials.request_tasks(_actor(user, p.REQUEST_CREATE), keyword=keyword, after_id=after_id, limit=limit)
 
 
-@rebuilt_router.get("/material-requests/stock-options", response_model=StockListEnvelope)
+@rebuilt_router.get("/material-requests/stock-options", response_model=RequestStockList)
 def stock_options(task_id: RowId, *, user: CurrentUser, warehouse_code: str | None = Query(None, min_length=1, max_length=100),
                   after_id: AfterId = 0, limit: Limit = 100):
     return materials.request_stock(task_id, actor=_actor(user, p.REQUEST_CREATE), warehouse_code=warehouse_code,
@@ -139,7 +140,7 @@ def internal(payload: InternalHandoffInput, *, user: CsrfUser, request_id: Opera
 @rebuilt_router.post("/material-documents/actions", response_model=MaterialOperationEnvelope)
 def material_document_action(document_no: DocumentNo, payload: MaterialDocumentActionInput, *, user: CsrfUser, request_id: OperationKey):
     grants = {
-        "send": (p.HANDOFF_SEND,), "cancel": (p.HANDOFF_CANCEL,), "confirm": tuple(p.ORDINARY_RECEIVE.values()),
+        "cancel": (p.HANDOFF_CANCEL,), "confirm": tuple(p.ORDINARY_RECEIVE.values()),
     }
     return materials.act_document(document_no, payload, actor=_actor(user, *grants[payload.action]), request_id=request_id)
 
@@ -160,8 +161,9 @@ def register_stock(payload: ManualStockInput, *, user: CsrfUser, request_id: Ope
 
 
 @rebuilt_router.get("/warehouse-stock/purchase-options", response_model=PurchaseOptions)
-def purchase_options(*, user: CurrentUser, after_id: AfterId = 0, limit: Limit = 100):
-    return materials.purchase_options(_actor(user, p.PURCHASE_RECEIVE), after_id, limit)
+def purchase_options(*, user: CurrentUser, after_id: AfterId = 0, limit: Limit = 100,
+                     keyword: str = Query("", max_length=100)):
+    return materials.purchase_options(_actor(user, p.PURCHASE_RECEIVE), after_id, limit, keyword.strip())
 
 
 @rebuilt_router.post("/warehouse-stock/purchases", response_model=MaterialOperationEnvelope, status_code=201)

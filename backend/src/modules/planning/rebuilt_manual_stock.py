@@ -53,6 +53,9 @@ def _choices(session, actor, payload, catalog):
     names = dict(session.execute(select(labels.item_code, labels.item_name).where(
         labels.product_code == payload.product_code, labels.version == payload.version,
     )).all())
+    def node_option(code):
+        return {"node_code": code, "operation_node_code": routes.nodes[code].operation_node_code}
+
     choices = []
     for item, kind in sorted(design.material_kinds.items()):
         if purpose == "scrap":
@@ -66,14 +69,18 @@ def _choices(session, actor, payload, catalog):
             continue
         for entry in candidates:
             routes.validate_manual_entry(entry, item, purpose)
-            operations = []
+            request_nodes = []
             if purpose == "material":
                 targets = routes.eligible_stock_tasks(entry, item)
-                operations = sorted({routes.nodes[node].operation_node_code for node, _ in targets}
-                                    - {"OP-BUY", None})
-                if not operations:
+                request_nodes = [node_option(node) for node, _ in sorted(targets)
+                                 if routes.nodes[node].operation_node_code not in {"OP-BUY", None}]
+                if not request_nodes:
                     continue
-            choices.append({"item_code": item, "item_name": names[item], "operations": operations,
+            processing = routes.manual_processing_nodes(entry, item)
+            choices.append({"item_code": item, "item_name": names[item],
+                            "operations": sorted({node["operation_node_code"] for node in request_nodes}),
+                            "request_nodes": request_nodes,
+                            "processing_nodes": [node_option(node) for node in processing],
                             "entry_point_code": entry.node_code if entry else None})
     return design, choices
 
@@ -85,13 +92,20 @@ def stock_entry_options(session, actor, payload, catalog):
 def register_stock(session, journal, actor, payload, catalog):
     design, choices = _choices(session, actor, payload, catalog)
     entry = payload.entry_point_code
-    if not any(row["item_code"] == payload.item_code and row["entry_point_code"] == entry for row in choices):
+    choice = next((row for row in choices if row["item_code"] == payload.item_code
+                   and row["entry_point_code"] == entry), None)
+    if choice is None:
         raise DomainError("manual_stock_invalid", "仓位、物料或入库位置不匹配，请重新选择", status_code=409)
+    selected = set(payload.completed_operations)
+    allowed = {node["node_code"] for node in choice["processing_nodes"]}
+    if len(selected) != len(payload.completed_operations) or not selected <= allowed:
+        raise DomainError("manual_stock_operations_invalid", "已加工工序与物料或入库位置不符，请重新选择")
+    if design.entry_points.get(entry) == "OP-BUY":
+        selected.add(entry)
     identity = StockIdentity(payload.product_code, payload.version, payload.edition, payload.item_code)
     stock = ensure_stock_identities(session, [identity])[identity]
-    completed = (entry,) if design.entry_points.get(entry) == "OP-BUY" else ()
     spec = ProgressSpec(stock, design.route_id, entry_point_code=entry, entry_node_code=entry,
-                        completed_operations=completed)
+                        completed_operations=tuple(sorted(selected)))
     progress = reuse_stock_progress(session, [spec])[spec]
     quality = "scrap" if warehouse_purpose(payload.warehouse_code) == "scrap" else "passed"
     balance = WarehouseKey(stock, payload.warehouse_code, progress, quality)

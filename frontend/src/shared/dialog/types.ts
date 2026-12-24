@@ -9,6 +9,7 @@ export interface DialogProps {
 }
 
 export interface FormProps extends DialogProps {
+  preview?: () => import('../printing/sheet').PrintSheet | false
   validate?: () => boolean | Promise<boolean>
   submit?: () => unknown
   submitText?: string

@@ -90,39 +90,9 @@ BEGIN
     PERFORM 1 FROM stock_progress WHERE id = NEW.progress_id FOR UPDATE;
     IF EXISTS (SELECT 1 FROM stock_in_operation WHERE progress_id = NEW.progress_id) OR
        EXISTS (SELECT 1 FROM stock_in_warehouse WHERE progress_id = NEW.progress_id) OR
-       EXISTS (SELECT 1 FROM stock_in_transit WHERE progress_id = NEW.progress_id) OR
        EXISTS (SELECT 1 FROM public.processing_record WHERE prior_progress_id = NEW.progress_id) OR
        EXISTS (SELECT 1 FROM public.material_move_line WHERE target_progress_id = NEW.progress_id) THEN
         RAISE EXCEPTION 'Referenced progress cannot acquire extra completed operations or processes' USING ERRCODE = '55000';
-    END IF;
-    RETURN NEW;
-END;
-$function$;
-
--- Preserve reservation identity and record release only once.
-CREATE FUNCTION protect_reservation_release() RETURNS TRIGGER
-LANGUAGE plpgsql AS $function$
-DECLARE
-    reversal_no TEXT;
-BEGIN
-    IF TG_OP = 'DELETE' THEN
-        RAISE EXCEPTION 'Reservation facts cannot be deleted' USING ERRCODE = '55000';
-    END IF;
-    IF OLD.released_at IS NOT NULL AND NEW.released_at IS NULL
-       AND (to_jsonb(NEW) - 'released_at') = (to_jsonb(OLD) - 'released_at') THEN
-        SELECT r.reversal_ledger_no INTO reversal_no FROM operation_ledger_line l
-        JOIN operation_reversal r ON r.original_ledger_no = l.ledger_no
-        JOIN operation_ledger_line inverse ON inverse.ledger_no = r.reversal_ledger_no
-            AND inverse.reservation_id = l.reservation_id
-        LEFT JOIN operation_ledger sealed ON sealed.no = r.reversal_ledger_no
-        WHERE l.reservation_id = OLD.id AND l.reserved_quantity_delta = -OLD.quantity
-          AND inverse.reserved_quantity_delta = OLD.quantity AND sealed.no IS NULL;
-        PERFORM assert_operation_open(reversal_no);
-        RETURN NEW;
-    END IF;
-    IF (to_jsonb(NEW) - 'released_at') IS DISTINCT FROM (to_jsonb(OLD) - 'released_at') OR
-       (OLD.released_at IS NOT NULL AND NEW.released_at IS DISTINCT FROM OLD.released_at) THEN
-        RAISE EXCEPTION 'Only the first reservation release can be recorded' USING ERRCODE = '55000';
     END IF;
     RETURN NEW;
 END;
@@ -150,6 +120,12 @@ DECLARE
 BEGIN
     IF to_jsonb(NEW)->>'reversed_by' IS NOT NULL THEN
         RAISE EXCEPTION 'New facts cannot start reversed' USING ERRCODE = '23514';
+    END IF;
+    IF TG_TABLE_NAME IN ('material_move', 'inspection') THEN
+        IF (NEW.sent_by, NEW.sent_at, NEW.sent_ledger_no) IS DISTINCT FROM
+           (NEW.created_by, NEW.created_at, NEW.created_ledger_no) THEN
+            RAISE EXCEPTION 'Document must be issued at creation' USING ERRCODE = '23514';
+        END IF;
     END IF;
     IF TG_TABLE_NAME = 'operation_reversal' THEN
         IF EXISTS (SELECT 1 FROM operation_reversal WHERE reversal_ledger_no = NEW.original_ledger_no) THEN
@@ -182,10 +158,6 @@ BEGIN
     IF NEW.reversed_by IS NOT NULL AND OLD.received_at IS NULL AND NEW.received_at IS NULL
        AND to_jsonb(NEW) - 'reversed_by' - 'qc_department_code' = to_jsonb(OLD) - 'reversed_by' - 'qc_department_code' THEN
         PERFORM assert_reversal_open(OLD.created_ledger_no, NEW.reversed_by);
-    ELSIF OLD.sent_at IS NULL AND NEW.sent_at IS NOT NULL AND NEW.received_at IS NULL
-       AND to_jsonb(NEW) - ARRAY['sent_by', 'sent_at', 'sent_ledger_no', 'qc_department_code']
-         = to_jsonb(OLD) - ARRAY['sent_by', 'sent_at', 'sent_ledger_no', 'qc_department_code'] THEN
-        PERFORM assert_operation_open(NEW.sent_ledger_no);
     ELSIF (to_jsonb(NEW) - fields) IS DISTINCT FROM (to_jsonb(OLD) - fields) THEN
         RAISE EXCEPTION 'Document identity is immutable' USING ERRCODE = '55000';
     ELSIF OLD.received_at IS NULL AND NEW.received_at IS NOT NULL THEN
@@ -256,8 +228,8 @@ BEGIN
     SELECT * INTO consumer FROM operation_ledger_line WHERE id = NEW.consumer_ledger_line_id;
     IF source.quantity_delta IS NULL OR consumer.quantity_delta IS NULL OR
        source.quantity_delta <= 0 OR consumer.quantity_delta >= 0 OR
-       ROW(source.stock_in_operation_id, source.stock_in_warehouse_id, source.stock_in_transit_id) IS DISTINCT FROM
-       ROW(consumer.stock_in_operation_id, consumer.stock_in_warehouse_id, consumer.stock_in_transit_id) OR
+       ROW(source.stock_in_operation_id, source.stock_in_warehouse_id, source.stock_in_document_id) IS DISTINCT FROM
+       ROW(consumer.stock_in_operation_id, consumer.stock_in_warehouse_id, consumer.stock_in_document_id) OR
        (source.ledger_no = consumer.ledger_no AND source.line_no >= consumer.line_no) THEN
         RAISE EXCEPTION 'Consumption must connect a real earlier receipt and same-position debit' USING ERRCODE = '23514';
     END IF;
@@ -273,23 +245,6 @@ BEGIN
             RAISE EXCEPTION 'Output must be a later physical credit of the consuming operation' USING ERRCODE = '23514';
         END IF;
     END IF;
-    RETURN NEW;
-END;
-$function$;
-
--- Allow reservation facts only as part of the original handoff creation.
-CREATE FUNCTION check_reservation_open_operation() RETURNS TRIGGER
-LANGUAGE plpgsql AS $function$
-DECLARE
-    operation_no TEXT;
-BEGIN
-    IF NEW.inspection_no IS NOT NULL THEN
-        SELECT created_ledger_no INTO operation_no FROM inspection WHERE no = NEW.inspection_no;
-    ELSE
-        SELECT h.created_ledger_no INTO operation_no FROM material_move_line l
-        JOIN material_move h ON h.no = l.move_no WHERE l.id = NEW.move_line_id;
-    END IF;
-    PERFORM assert_operation_open(operation_no);
     RETURN NEW;
 END;
 $function$;
@@ -408,19 +363,15 @@ FOR EACH ROW EXECUTE FUNCTION protect_quantity_dimensions('quantity');
 
 CREATE TRIGGER dimensions_stock_in_operation
 BEFORE UPDATE ON stock_in_operation
-FOR EACH ROW EXECUTE FUNCTION protect_quantity_dimensions('quantity', 'reserved_quantity');
+FOR EACH ROW EXECUTE FUNCTION protect_quantity_dimensions('quantity');
 
 CREATE TRIGGER dimensions_stock_in_warehouse
 BEFORE UPDATE ON stock_in_warehouse
-FOR EACH ROW EXECUTE FUNCTION protect_quantity_dimensions('quantity', 'reserved_quantity');
-
-CREATE TRIGGER dimensions_stock_in_transit
-BEFORE UPDATE ON stock_in_transit
 FOR EACH ROW EXECUTE FUNCTION protect_quantity_dimensions('quantity');
 
 CREATE TRIGGER dimensions_stock_source_balance
 BEFORE UPDATE ON stock_source_balance
-FOR EACH ROW EXECUTE FUNCTION protect_quantity_dimensions('remaining_quantity', 'reserved_quantity');
+FOR EACH ROW EXECUTE FUNCTION protect_quantity_dimensions('remaining_quantity');
 
 CREATE TRIGGER progress_operation_extension
 BEFORE INSERT ON stock_progress_operation
@@ -429,10 +380,6 @@ FOR EACH ROW EXECUTE FUNCTION protect_progress_extension();
 CREATE TRIGGER progress_process_extension
 BEFORE INSERT ON stock_progress_process
 FOR EACH ROW EXECUTE FUNCTION protect_progress_extension();
-
-CREATE TRIGGER reservation_release_immutable
-BEFORE UPDATE OR DELETE ON stock_reservation
-FOR EACH ROW EXECUTE FUNCTION protect_reservation_release();
 
 CREATE TRIGGER open_operation_header
 BEFORE INSERT ON operation_ledger
@@ -522,10 +469,6 @@ CREATE TRIGGER consumption_references
 BEFORE INSERT ON material_stock_consumption
 FOR EACH ROW EXECUTE FUNCTION check_consumption_references();
 
-CREATE TRIGGER reservation_open_operation
-BEFORE INSERT ON stock_reservation
-FOR EACH ROW EXECUTE FUNCTION check_reservation_open_operation();
-
 CREATE TRIGGER task_identity
 BEFORE UPDATE ON operation_task
 FOR EACH ROW EXECUTE FUNCTION protect_task_identity();
@@ -582,3 +525,52 @@ FOR EACH ROW EXECUTE FUNCTION reject_fact_change();
 CREATE TRIGGER open_operation_reversal
 BEFORE INSERT ON operation_reversal
 FOR EACH ROW EXECUTE FUNCTION require_open_operation('reversal_ledger_no');
+
+CREATE TRIGGER dimensions_document_stock
+BEFORE UPDATE ON stock_in_document
+FOR EACH ROW EXECUTE FUNCTION protect_quantity_dimensions('quantity');
+
+-- Require matching physical sources, consumption edges and document credits.
+CREATE FUNCTION check_document_item_reference() RETURNS TRIGGER
+LANGUAGE plpgsql AS $function$
+DECLARE
+    posting TEXT;
+    creation TEXT;
+BEGIN
+    -- Only historical documents without an original posting may be backfilled once.
+    IF TG_OP = 'DELETE' OR (TG_OP = 'UPDATE' AND (
+        OLD.credit_line_id IS NOT NULL OR
+        (to_jsonb(OLD) - ARRAY['credit_line_id','stock_in_document_id']) IS DISTINCT FROM
+        (to_jsonb(NEW) - ARRAY['credit_line_id','stock_in_document_id'])
+    )) THEN
+        RAISE EXCEPTION 'Document stock items are immutable' USING ERRCODE = '55000';
+    END IF;
+    SELECT credit.ledger_no, d.created_ledger_no INTO posting, creation
+    FROM operation_ledger_line credit
+    JOIN stock_in_document d ON d.id = credit.stock_in_document_id
+    JOIN material_stock_consumption edge ON edge.output_ledger_line_id = credit.id
+    JOIN operation_ledger_line source ON source.id = edge.source_ledger_line_id
+    LEFT JOIN material_move_line ml ON ml.id = NEW.move_line_id
+    LEFT JOIN material_move m ON m.no = ml.move_no
+    LEFT JOIN inspection i ON i.no = NEW.inspection_no
+    LEFT JOIN stock_in_operation b ON b.id = source.stock_in_operation_id
+    WHERE credit.id = NEW.credit_line_id AND edge.source_ledger_line_id = NEW.source_ledger_line_id
+      AND edge.quantity = NEW.quantity AND credit.quantity_delta = NEW.quantity
+      AND d.id = NEW.stock_in_document_id AND d.stock_id = COALESCE(ml.stock_id, i.stock_id)
+      AND d.created_ledger_no = COALESCE(m.created_ledger_no, i.created_ledger_no)
+      AND ((ml.id IS NOT NULL AND source.stock_in_operation_id IS NOT DISTINCT FROM ml.source_stock_in_operation_id
+            AND source.stock_in_warehouse_id IS NOT DISTINCT FROM ml.source_stock_in_warehouse_id)
+           OR (i.no IS NOT NULL AND i.created_ledger_no = source.ledger_no AND b.task_id = i.task_id
+               AND b.stock_id = i.stock_id AND b.work_status = 'pending_inspection'
+               AND source.quantity_delta = NEW.quantity));
+    IF posting IS NULL OR (TG_OP = 'INSERT' AND posting <> creation) THEN
+        RAISE EXCEPTION 'Invalid document stock credit' USING ERRCODE = '23514';
+    END IF;
+    PERFORM assert_operation_open(posting);
+    RETURN NEW;
+END;
+$function$;
+
+CREATE TRIGGER document_item_reference
+BEFORE INSERT OR UPDATE OR DELETE ON stock_in_document_item
+FOR EACH ROW EXECUTE FUNCTION check_document_item_reference();

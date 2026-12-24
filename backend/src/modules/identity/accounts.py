@@ -1,6 +1,7 @@
 """System directory changes keep historical actor IDs and invalidate sessions."""
 
 from domain.permissions import DEPARTMENT_NAMES, MANAGEMENT_ROLES
+from domain.production_scope import requires_production_scope
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -49,6 +50,7 @@ def account_directory():
                 'permissions': [dict(item, supervisor_only=key not in clerk_permissions)
                                 for key, item in catalogue.items()],
                 'supervisor': defaults(code, 'supervisor'),
+                'supervisor_scoped': requires_production_scope(code, 'supervisor'),
                 'clerk': defaults(code, 'clerk'),
                 'workshops': [shop for shop in workshops if shop['department_code'] == code],
                 'operation_nodes': [target for target in targets if target['department_code'] == code],
@@ -86,21 +88,23 @@ def save_account(session, user):
     except IntegrityError as exc:
         constraint = getattr(getattr(exc.orig, 'diag', None), 'constraint_name', None)
         if constraint == 'uq_users_coalesce_department_code_role_active':
-            raise DomainError('account_active_supervisor', '该部门已有启用的主管账户，请先停用原主管', status_code=409) from exc
+            raise DomainError('account_active_supervisor', '该管理范围已有主管，请先停用原主管', status_code=409) from exc
         if constraint == 'uq_users_username':
             raise DomainError('account_username_used', '该用户名已被使用', status_code=409) from exc
         raise
     return managed_account(user, account_workshop_codes(session, user), account_operation_codes(session, user))
 
 
-def assign_clerk_scope(session, user, node_code):
-    if user.position != 'clerk' or not user.department_code:
+def assign_production_scope(session, user, node_code):
+    if not requires_production_scope(user.department_code, user.position):
         if node_code is not None:
-            raise DomainError('account_scope_role', '只有生产文员需要选择管理范围')
+            raise DomainError('account_scope_role', '该岗位无需选择管理范围')
         return
     node = operation_nodes(session, lock=True).get(node_code)
     if not node or node['department_code'] != user.department_code:
         raise DomainError('account_scope_invalid', '请选择本部门的有效工序范围')
+    if user.position == 'supervisor' and not (node['group_code'] or node['workshop_code']):
+        raise DomainError('account_scope_invalid', '请选择车间组或车间')
     user.clerk_group_code = node['group_code']
     user.clerk_workshop_code = node['workshop_code']
     user.clerk_scope = 'group' if node['group_code'] else 'workshop' if node['workshop_code'] else 'department'
@@ -120,7 +124,7 @@ def create_account(payload):
             position=payload.position,
             enabled=True,
         )
-        assign_clerk_scope(session, user, payload.scope_node_code)
+        assign_production_scope(session, user, payload.scope_node_code)
         session.add(user)
         return save_account(session, user)
 
@@ -170,7 +174,7 @@ def update_account_permissions(account_id, payload):
                 raise DomainError('account_permission_scope', '权限超出该部门或岗位的操作范围')
             user.permissions = ','.join(dict.fromkeys(payload.permissions))
         if payload.scope_node_code is not None:
-            assign_clerk_scope(session, user, payload.scope_node_code)
+            assign_production_scope(session, user, payload.scope_node_code)
         return change_account(session, user)
 
 

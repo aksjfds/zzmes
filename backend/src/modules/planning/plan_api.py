@@ -25,6 +25,7 @@ from modules.planning.rebuilt_plan_queries import (
 from modules.planning.rebuilt_scheduling import (
     process_set_locked,
     read_schedule_context,
+    read_schedule_contexts,
     schedule_envelope,
     set_rebuilt_process_set,
     update_product_schedule,
@@ -46,6 +47,7 @@ __all__ = [
     "list_rebuilt_plans",
     "process_set_locked",
     "read_schedule_context",
+    "read_schedule_contexts",
     "require_task_plan_available",
     "schedule_envelope",
     "set_rebuilt_plan_freeze",

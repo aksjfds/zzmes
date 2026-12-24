@@ -64,12 +64,11 @@ function execution(outsource: boolean) {
   const process = outsource ? '电镀' : '精加工'
   return table(outsource ? '委外派工明细' : '派工明细', '单据|' + (outsource ? '加工商' : '工人') + '|工艺|数量|状态|操作', [
     [['派工 · A-TEST-011', time], worker, process, 100, '加工中', '录入 送检'],
-    [['派工 · A-TEST-012', time], worker, process, 50, '送检待发出', '查看送检单'],
-    [['返修 · F-TEST-001', time], worker, process, 12, '已送检', '查看送检单'],
+    [['派工 · A-TEST-012', time], worker, process, 50, '已送检', '查看送检单'],
   ])
 }
 
-const dispatch = '计划号|' + identity + '|数量|已加工|操作'
+const dispatch = '计划号|' + identity + '|数量|可派工|已加工|操作'
 export const workshop = [
   table('工序任务', task + '工艺路线|' + taskEnd, [
     [[plan, '生产'], product, body, '打磨', ['NC', '振机'], ['V2', '粗光 → 清光'], '150 / 800', due, '已发布', '配置工艺'],
@@ -82,11 +81,11 @@ export const workshop = [
     [[plan, '生产'], product, pin, '钻床', ['CNC', '装配'], '200 / 1600', due, '已发布'],
   ]),
   table('派工', dispatch, [
-    [plan, product, body, 350, '粗加工', '派工'], [plan, product, pin, 100, '粗加工 → 精加工', '送检'],
-    [plan, product, body, 12, '粗加工 → 精加工', '返修'],
+    [plan, product, body, 350, 200, '粗加工', '派工'], [plan, product, pin, 100, 0, '粗加工 → 精加工', '送检'],
+    [plan, product, body, 12, 0, '粗加工 → 精加工', '返修'],
   ], [execution(false)]),
-  table('委外派工', dispatch, [[plan, product, body, 200, '—', '派工']], [execution(true)]),
-  dialog('派工投料', '物料|可用量|投入数量', [[body, 350, 100], [pin, 480, 200]]),
+  table('委外派工', dispatch, [[plan, product, body, 200, 50, '—', '派工']], [execution(true)]),
+  dialog('派工投料', '物料|数量|投入数量', [[body, 350, 100], [pin, 480, 200]]),
 ]
 
 export const quality = [
@@ -94,7 +93,7 @@ export const quality = [
     [['I-TEST-004', '派工 A-TEST-004'], product, pin, ['IPQC', '过程'], '— / 120', '—', '—', '待接收', '物料交接'],
     [['I-TEST-003', '返修 F-TEST-001'], product, body, ['IPQC', '过程 · 复检'], '12 / 12', '—', '—', '待派检', '派检'],
     ['I-TEST-002', product, body, ['IQC', '主流程'], '500 / 500', ['刘静', 'Q-TEST-002'], '—', '待检验', '录入结果'],
-    [['I-TEST-001', '派工 A-TEST-001'], product, body, ['IPQC', '过程'], '200 / 200', ['林静', 'Q-TEST-001'], ['合格 180 · 返修 12', '报废 6 · 遗失 2'], '已检验', '合格回料 返修回料'],
+    [['I-TEST-001', '派工 A-TEST-001'], product, body, ['IPQC', '过程'], '200 / 200', ['林静', 'Q-TEST-001'], ['合格 180 · 返修 12', '报废 6 · 遗失 2'], '已检验', '回料'],
   ]),
   table('品质部物料', '计划号|' + identity + '|质量|数量（件）|操作', [
     [plan, product, body, '合格', 180, '合格入库'], [plan, product, body, '报废', 6, '报废入库'],

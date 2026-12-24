@@ -3,9 +3,8 @@
 from collections import defaultdict, deque
 from dataclasses import dataclass
 
-from domain.material_moves import require_totals
 from domain.material_posting import SourceRef, require_quantity
-from sqlalchemy import select, true, union_all
+from sqlalchemy import func, select, true, union_all
 from sqlalchemy.orm import aliased
 
 from modules.errors import DomainError
@@ -18,11 +17,12 @@ from modules.planning.persistence_rebuilt_inventory import (
     Stock,
     StockInOperation,
     StockInWarehouse,
-    StockReservation,
+    StockInDocumentItem,
+    StockProgress,
     StockSourceBalance,
     WarehouseBin,
 )
-from modules.planning.persistence_rebuilt_ledger import OperationLedgerLine
+from modules.planning.persistence_rebuilt_ledger import MaterialStockConsumption, OperationLedgerLine
 from modules.planning.rebuilt_execution_facts import found
 from modules.planning.rebuilt_operation_access import require_department_operation
 from modules.planning.rebuilt_operation_locks import DocumentKey
@@ -67,6 +67,18 @@ def require_warehouse_access(session, actor, code, permission):
     return row
 
 
+def require_warehouse_accesses(session, actor, codes, permission):
+    codes = set(codes)
+    if codes:
+        bins = session.execute(select(WarehouseBin.code, WarehouseBin.department_code).where(
+            WarehouseBin.code.in_(codes),
+        )).all()
+        if len(bins) != len(codes):
+            raise DomainError("warehouse_missing", "仓位不存在", status_code=404)
+        for _, department in bins:
+            require_department_operation(actor, department, permission)
+
+
 def warehouse_stocks(session, ids):
     ids = set(ids)
     rows = {balance.id: (balance, stock) for balance, stock in session.execute(
@@ -77,6 +89,35 @@ def warehouse_stocks(session, ids):
     if rows.keys() != ids:
         raise DomainError("warehouse_stock_missing", "所选在仓物料不存在", status_code=404)
     return rows
+
+
+def remaining_request_quantities(session, task, policy):
+    limits = policy.request_limits(task)
+    used = select(Stock.item_code, func.sum(MaterialRequestItem.quantity)).select_from(MaterialRequest).join(
+        MaterialRequestItem, MaterialRequestItem.request_no == MaterialRequest.no,
+    ).join(StockInWarehouse, StockInWarehouse.id == MaterialRequestItem.stock_in_warehouse_id).join(
+        Stock, Stock.id == StockInWarehouse.stock_id,
+    ).join(StockProgress, StockProgress.id == StockInWarehouse.progress_id).where(
+        MaterialRequest.target_task_id == task.id, MaterialRequest.reversed_by.is_(None),
+        StockProgress.freeze_task_id.is_(None),
+    ).group_by(Stock.item_code)
+    for code, quantity in session.execute(used):
+        limits[code] = max(0, limits.get(code, 0) - int(quantity))
+    return limits
+
+
+def pending_reclaims(session, balance_ids):
+    """An issued request already reduced the warehouse balance. Count only open requests."""
+    if not balance_ids:
+        return {}
+    item = MaterialRequestItem
+    issued = select(MaterialMove.no).where(
+        MaterialMove.request_no == MaterialRequest.no, MaterialMove.reversed_by.is_(None),
+    ).exists()
+    query = select(item.stock_in_warehouse_id, func.sum(item.quantity)).join_from(
+        item, MaterialRequest, MaterialRequest.no == item.request_no,
+    ).where(item.stock_in_warehouse_id.in_(balance_ids), MaterialRequest.reversed_by.is_(None), ~issued)
+    return {key: int(count) for key, count in session.execute(query.group_by(item.stock_in_warehouse_id))}
 
 
 def request_items(session, number):
@@ -91,34 +132,56 @@ def move_lines(session, number):
     ).order_by(MaterialMoveLine.line_no)))
 
 
+def reclaim_results():
+    """Follow each received pick share back to its own freeze inspection, even on mixed requests."""
+    pick, intake = aliased(StockInDocumentItem), aliased(StockInDocumentItem)
+    picked, stored = aliased(MaterialStockConsumption), aliased(MaterialStockConsumption)
+    line = aliased(MaterialMoveLine)
+    return select(
+        picked.output_ledger_line_id.label("source_id"), line.inspection_result_no.label("result_no"),
+    ).select_from(picked).join(pick, pick.credit_line_id == picked.source_ledger_line_id).join(
+        stored, stored.output_ledger_line_id == pick.source_ledger_line_id,
+    ).join(intake, intake.credit_line_id == stored.source_ledger_line_id).join(
+        line, line.id == intake.move_line_id,
+    ).join(StockProgress, StockProgress.id == line.target_progress_id).where(
+        picked.output_ledger_line_id.is_not(None), line.result_type == "passed", StockProgress.freeze_task_id.is_not(None),
+    ).subquery()
+
+
 def handoff_source_results():
     """A later NC→CNC movement follows the prior whole QC return's actual result."""
     current = MaterialMoveLine
     previous = aliased(MaterialMoveLine)
     receipt = aliased(MaterialMove)
     previous_results = select(previous.inspection_result_no.label("result_no")).where(
-        previous.move_no == receipt.no, previous.inspection_result_no.is_not(None),
+        previous.move_no == receipt.no, previous.result_type == "passed", previous.inspection_result_no.is_not(None),
     ).distinct().correlate(receipt).lateral()
     direct = select(current.id.label("move_line_id"), current.inspection_result_no.label("result_no")).where(
         current.inspection_result_no.is_not(None),
     )
     returned = select(current.id.label("move_line_id"), previous_results.c.result_no).select_from(
         current,
-    ).join(StockReservation, StockReservation.move_line_id == current.id).join(
-        OperationLedgerLine, OperationLedgerLine.id == StockReservation.source_ledger_line_id,
+    ).join(StockInDocumentItem, StockInDocumentItem.move_line_id == current.id).join(
+        OperationLedgerLine, OperationLedgerLine.id == StockInDocumentItem.source_ledger_line_id,
     ).join(receipt, receipt.received_ledger_no == OperationLedgerLine.ledger_no).join(previous_results, true()).where(
         current.inspection_result_no.is_(None), current.source_stock_in_operation_id.is_not(None),
-        receipt.move_type == "passed_transfer",
+        receipt.move_type == "return_transfer",
     )
     processed = select(current.id.label("move_line_id"), InspectionResult.no.label("result_no")).select_from(
         current,
-    ).join(StockReservation, StockReservation.move_line_id == current.id).join(
-        OperationLedgerLine, OperationLedgerLine.id == StockReservation.source_ledger_line_id,
+    ).join(StockInDocumentItem, StockInDocumentItem.move_line_id == current.id).join(
+        OperationLedgerLine, OperationLedgerLine.id == StockInDocumentItem.source_ledger_line_id,
     ).join(InspectionResult, InspectionResult.created_ledger_no == OperationLedgerLine.ledger_no).where(
         current.inspection_result_no.is_(None), current.source_stock_in_operation_id.is_not(None),
         InspectionResult.inspection_no.is_(None),
     )
-    return union_all(direct, returned, processed).subquery()
+    reclaimed = reclaim_results()
+    restored = select(current.id.label("move_line_id"), reclaimed.c.result_no).join_from(
+        current, StockInDocumentItem, StockInDocumentItem.move_line_id == current.id,
+    ).join(reclaimed, reclaimed.c.source_id == StockInDocumentItem.source_ledger_line_id).where(
+        current.inspection_result_no.is_(None), current.source_stock_in_operation_id.is_not(None),
+    )
+    return union_all(direct, returned, processed, restored).subquery()
 
 
 def discover_material(session, *, request_no=None, move_no=None):
@@ -128,11 +191,10 @@ def discover_material(session, *, request_no=None, move_no=None):
         row = found(session, MaterialRequest, request_no)
         return MaterialBinding((row.target_task_id,), (DocumentKey("material_request", row.no),))
     head = found(session, MaterialMove, move_no)
-    rows = move_lines(session, head.no)
-    task_ids = {row.target_task_id for row in rows if row.target_task_id is not None}
-    task_ids.update(session.scalars(select(StockInOperation.task_id).where(
-        StockInOperation.id.in_([row.source_stock_in_operation_id for row in rows]),
-    )))
+    links = select(MaterialMoveLine.target_task_id, StockInOperation.task_id).outerjoin_from(
+        MaterialMoveLine, StockInOperation, StockInOperation.id == MaterialMoveLine.source_stock_in_operation_id,
+    ).where(MaterialMoveLine.move_no == head.no).distinct()
+    task_ids = {task_id for pair in session.execute(links) for task_id in pair if task_id is not None}
     docs = [DocumentKey("material_move", head.no)]
     if head.request_no:
         docs.append(DocumentKey("material_request", head.request_no))
@@ -154,7 +216,7 @@ def fifo_groups(session, groups, location="warehouse", *, allowed_ids=None):
         require_quantity(quantity)
         needs[identity] += quantity
     query = select(source, model).join_from(source, model, model.id == balance_id).where(
-        balance_id.in_(tuple(needs)), source.remaining_quantity > source.reserved_quantity,
+        balance_id.in_(tuple(needs)), source.remaining_quantity > 0,
     ).order_by(source.source_ledger_line_id)
     if allowed_ids is not None:
         query = query.where(source.source_ledger_line_id.in_(allowed_ids))
@@ -166,7 +228,7 @@ def fifo_groups(session, groups, location="warehouse", *, allowed_ids=None):
                 continue
             number = credit.source_ledger_line_id
             queues[balance.id].append((number, balance))
-            remaining[number] = credit.remaining_quantity - credit.reserved_quantity
+            remaining[number] = credit.remaining_quantity
             needs[balance.id] -= remaining[number]
             if needs[balance.id] <= 0:
                 del needs[balance.id]
@@ -186,38 +248,9 @@ def fifo_groups(session, groups, location="warehouse", *, allowed_ids=None):
             if not remaining[number]:
                 queue.popleft()
         if quantity:
-            raise DomainError("material_quantity_insufficient", "可用数量不足，请刷新后重试", status_code=409)
+            raise DomainError("material_quantity_insufficient", "物料数量不足，请刷新后重试", status_code=409)
         result[key] = tuple(shares)
     return result
-
-
-def reserved_handoff_sources(session, lines):
-    by_id = {line.id: line for line in lines}
-    reservations = tuple(session.scalars(select(StockReservation).where(
-        StockReservation.move_line_id.in_(by_id), StockReservation.released_at.is_(None),
-    ).order_by(StockReservation.id)))
-    projections = {row.source_ledger_line_id: row for row in session.scalars(select(StockSourceBalance).where(
-        StockSourceBalance.source_ledger_line_id.in_([row.source_ledger_line_id for row in reservations]),
-    ))}
-    balances = {}
-    for kind in ("operation", "warehouse"):
-        model = BALANCE_MODELS[kind]
-        ids = {getattr(line, f"source_stock_in_{kind}_id") for line in lines}
-        balances[kind] = {row.id: row for row in session.scalars(select(model).where(model.id.in_(ids)))}
-    totals, result = dict.fromkeys(by_id, 0), []
-    for reservation in reservations:
-        line = by_id[reservation.move_line_id]
-        kind = "operation" if line.source_stock_in_operation_id is not None else "warehouse"
-        balance_id = getattr(line, f"source_stock_in_{kind}_id")
-        source = projections.get(reservation.source_ledger_line_id)
-        if (source is None or getattr(source, f"stock_in_{kind}_id") != balance_id
-                or source.remaining_quantity < reservation.quantity or source.reserved_quantity < reservation.quantity):
-            raise DomainError("handoff_source_changed", "交接预占来源不完整", status_code=409)
-        result.append((line, MaterialSource(reservation.source_ledger_line_id, reservation.quantity,
-                                             kind, balances[kind][balance_id])))
-        totals[line.id] += reservation.quantity
-    require_totals({line.id: line.quantity for line in lines}, totals)
-    return tuple(result), tuple(row.id for row in reservations)
 
 
 def material_outcome(kind, number, quantity, state):

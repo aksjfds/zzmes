@@ -8,15 +8,19 @@ from sqlalchemy import and_, func, literal, or_, select, tuple_
 from sqlalchemy.orm import aliased
 
 from modules.engineering.node_api import operation_nodes
-from modules.engineering.rebuilt_planning_api import material_labels_projection
+from modules.engineering.rebuilt_planning_api import (
+    material_labels_projection, process_set_members_projection, route_edge_references,
+)
 from modules.errors import DomainError
 from modules.organization.planning_catalog import staff_labels_projection
+from modules.planning.rebuilt_execution_facts import inspection_action
 from modules.planning.rebuilt_document_feed import document_headers, document_lines
 from modules.planning.persistence_rebuilt_execution import (
     Assignment, Inspection, InspectionResult, OperationTask, ProcessingRecord, Repair,
 )
 from modules.planning.persistence_rebuilt_inventory import (
     MaterialMove, MaterialMoveLine, SalesShipment, Stock, StockInOperation, StockInWarehouse, WarehouseBin,
+    StockProgressOperation, StockProgressProcess,
 )
 from modules.planning.persistence_rebuilt_ledger import OperationLedger
 from modules.planning.rebuilt_plan_queries import task_plan_statement
@@ -26,8 +30,8 @@ from modules.planning.rebuilt_shipment_queries import shipment_query, shipment_r
 from modules.planning.rebuilt_record_scope import direct_transfer_visibility, inspection_visibility
 
 ORDINARY_KINDS = tuple(p.ORDINARY_RECEIVE)
-QC_KINDS = ("passed_transfer", "repair_transfer")
-INSPECTION_READ = (p.QC_RECEIVE, p.QC_HISTORY, p.GRIND_ISSUE, p.MAIN_INSPECTION, p.REPAIR_RETURN, p.STAMP_REINSPECT)
+QC_KINDS = ("return_transfer",)
+INSPECTION_READ = (p.QC_RECEIVE, p.QC_HISTORY, p.GRIND_ISSUE, p.MAIN_INSPECTION, p.FREEZE_TRANSFER, p.REPAIR_RETURN, p.STAMP_REINSPECT)
 OPEN_KINDS = {
     p.REQUEST_TICKET: ("requisition",),
     p.HANDOFF_CREATE: ("operation_transfer",),
@@ -43,42 +47,20 @@ def _state(row):
     return handoff_state(row)
 
 
-def _qc_assignments(session, heads):
-    numbers = [row.no for row in heads if row.move_type in QC_KINDS]
-    if not numbers:
-        return {}
-    references = select(
-        MaterialMoveLine.move_no, ProcessingRecord.assignment_no,
-        MaterialMoveLine.inspection_result_no, MaterialMoveLine.result_type,
-    ).select_from(MaterialMoveLine).join(
-        InspectionResult, InspectionResult.no == MaterialMoveLine.inspection_result_no,
-    ).outerjoin(ProcessingRecord, ProcessingRecord.no == InspectionResult.processing_record_no).where(
-        MaterialMoveLine.move_no.in_(numbers),
-    ).distinct()
-    assignments = {}
-    for number, assignment, _, _ in session.execute(references):
-        if number in assignments:
-            raise DomainError("qc_transfer_result_ambiguous", "同张直接交接关联了不同结果类别")
-        assignments[number] = assignment
-    return assignments
-
-
 def document_actions(actor, row, *, receiver_scope):
     if row.reversed_by or row.received_at or actor.actor_role != "production" or actor.position not in {"clerk", "supervisor"}:
-        return False, False, False
+        return False, False
     permission = {
         **p.ORDINARY_RECEIVE,
-        "inspection": p.QC_RECEIVE, "passed_transfer": p.TRANSFER_CONFIRM, "repair_transfer": p.REPAIR_RECEIVE,
+        "inspection": p.QC_RECEIVE, "return_transfer": p.RETURN_RECEIVE,
     }[row.move_type]
-    receiver = (actor.department_code == row.to_department_code and permission in actor.permissions
+    receiver = (actor.department_code == row.to_department_code
                 and (row.move_type not in ORDINARY_KINDS or receiver_scope))
     sender = actor.department_code == row.from_department_code and (
         actor.position == "supervisor" or actor.actor_id == row.created_by
     )
     can_cancel = p.HANDOFF_CANCEL in actor.permissions
-    if row.sent_at is None:
-        return sender and p.HANDOFF_SEND in actor.permissions, False, sender and can_cancel
-    return False, receiver, (sender or receiver) and can_cancel
+    return receiver and permission in actor.permissions, (sender or receiver) and can_cancel
 
 
 def receiver_numbers(session, actor, heads):
@@ -130,7 +112,7 @@ def material_document_lines(session, numbers):
         number = details.pop("move_no")
         key = (number, details["source_stock_in_operation_id"], details["source_stock_in_warehouse_id"],
                details["target_stock_id"], details["target_task_id"], details["target_warehouse_code"],
-               details["target_progress_id"])
+               details["target_progress_id"], details["result_type"])
         if key not in grouped:
             grouped[key] = details
             lines[number].append(details)
@@ -145,6 +127,73 @@ def material_document_lines(session, numbers):
     return lines
 
 
+def _passed_return_steps(session, lines):
+    ids = [line["id"] for line in lines if line["result_type"] == "passed"]
+    if not ids:
+        return {}
+    line = MaterialMoveLine
+    return passed_return_steps(session, select(
+        line.id, line.target_task_id, line.target_progress_id,
+    ).where(line.id.in_(ids)).subquery())
+
+
+def passed_return_steps(session, line):
+    """Resolve the same next step from inspection outputs or issued return lines."""
+    members = process_set_members_projection()
+    completed = select(StockProgressProcess.process_code).where(
+        StockProgressProcess.progress_id == line.c.target_progress_id,
+        StockProgressProcess.task_id == OperationTask.id,
+    ).correlate(line, OperationTask)
+    processes = staff_labels_projection("processes")
+    next_process = select(processes.c.name).join_from(
+        processes, members, members.c.process_code == processes.c.code,
+    ).where(
+        members.c.process_set_id == OperationTask.process_set_id, ~members.c.process_code.in_(completed),
+    ).order_by(members.c.step_no).limit(1).correlate(line, OperationTask).scalar_subquery()
+    finished = select(StockProgressOperation.progress_id).where(
+        StockProgressOperation.progress_id == line.c.target_progress_id,
+        StockProgressOperation.node_code == OperationTask.node_code,
+    ).exists()
+    query = select(line.c.id, next_process, finished, OperationTask.node_code).select_from(line).join(
+        OperationTask, OperationTask.id == line.c.target_task_id,
+    )
+    steps = {}
+    transfers = []
+    for key, name, done, node in session.execute(query):
+        if not name and done:
+            transfers.append(key)
+        else:
+            steps[key] = name or ("送检" if node else None)
+    if transfers:
+        steps.update(_return_transfer_steps(session, line, transfers))
+    return steps
+
+
+def _return_transfer_steps(session, line, ids):
+    # 只显示同一计划明细、同部门直连且尚未完成的工序，不替开单人选择分支。
+    source, target = OperationTask, aliased(OperationTask)
+    edges = route_edge_references()
+    completed = select(StockProgressOperation.progress_id).where(
+        StockProgressOperation.progress_id == line.c.target_progress_id,
+        StockProgressOperation.node_code == target.node_code,
+    ).exists()
+    query = select(line.c.id, target.operation_node_code).select_from(line).join(
+        source, source.id == line.c.target_task_id,
+    ).join(edges, and_(
+        edges.c.route_id == source.route_id, edges.c.source_node_code == source.node_code,
+    )).join(target, and_(
+        target.route_id == source.route_id, target.node_code == edges.c.target_node_code,
+        target.plan_type == source.plan_type, target.plan_id == source.plan_id,
+        target.department_code == source.department_code,
+    )).where(line.c.id.in_(ids), ~completed)
+    nodes = operation_nodes(session)
+    names = defaultdict(set)
+    for key, code in session.execute(query):
+        if code in nodes:
+            names[key].add(nodes[code]["name"])
+    return {key: "转" + "或".join(sorted(options)) for key, options in names.items()}
+
+
 def _document_rows(session, actor, heads):
     if not heads:
         return []
@@ -152,12 +201,23 @@ def _document_rows(session, actor, heads):
     notes = dict(session.execute(select(OperationLedger.no, OperationLedger.receipt_note).where(
         OperationLedger.no.in_(receipts),
     )).all()) if receipts else {}
-    assignments = _qc_assignments(session, heads)
-    numbers = [row.no for row in heads if row.move_type == "inspection"]
+    lines = material_document_lines(session, [row.no for row in heads])
+    inspection_numbers = {}
+    for row in heads:
+        if row.move_type == "inspection":
+            inspection_numbers[row.no] = row.no
+        elif row.move_type in QC_KINDS:
+            links = {(line["inspection_result_no"], line["inspection_no"]) for line in lines[row.no]}
+            if len(links) > 1:
+                raise DomainError("qc_transfer_result_ambiguous", "回料单关联了多个质检结果")
+            if links:
+                inspection_numbers[row.no] = links.pop()[1]
+    numbers = set(inspection_numbers.values()) - {None}
     processes = staff_labels_projection("processes")
     workers = staff_labels_projection("workers")
     inspections = {item.no: item for item in session.execute(select(
         Inspection.no, Inspection.inspection_type, Inspection.qc_node_code,
+        inspection_action("stamp_output", "stamp_reinspect").label("direct_recheck"),
         ProcessingRecord.assignment_no, processes.c.name.label("process_name"), workers.c.name.label("worker_name"),
     ).outerjoin(ProcessingRecord, ProcessingRecord.no == Inspection.processing_record_no).outerjoin(
         Assignment, Assignment.no == ProcessingRecord.assignment_no,
@@ -168,22 +228,31 @@ def _document_rows(session, actor, heads):
     ).where(
         Inspection.no.in_(numbers),
     ))} if numbers else {}
-    lines = material_document_lines(session, [row.no for row in heads])
     fields = (
         "no", "request_no", "from_department_code", "to_department_code",
         "created_at", "sent_at", "received_at",
     )
+    steps = _passed_return_steps(session, [
+        line for row in heads if row.move_type in QC_KINDS for line in lines[row.no]
+    ])
     result = []
     receivers = receiver_numbers(session, actor, heads)
     for row in heads:
-        send, confirm, cancel = document_actions(actor, row, receiver_scope=row.no in receivers)
-        item = inspections.get(row.no)
+        confirm, cancel = document_actions(actor, row, receiver_scope=row.no in receivers)
+        processing = inspections.get(inspection_numbers.get(row.no))
+        item = processing if row.move_type == "inspection" else None
+        if row.move_type in QC_KINDS:
+            for line in lines[row.no]:
+                if line["result_type"] == "passed":
+                    line["next_step"] = steps.get(line["id"])
+                elif line["result_type"] == "repair" and processing:
+                    line["next_step"] = "复检" if processing.direct_recheck else processing.process_name
         result.append({
             **{field: getattr(row, field) for field in fields},
             "issuer_id": row.sent_by or row.created_by, "receiver_id": row.received_by,
             "document_type": row.move_type, "state": _state(row),
-            "can_send": send, "can_confirm": confirm, "can_cancel": cancel,
-            "assignment_no": item.assignment_no if item else assignments.get(row.no),
+            "can_confirm": confirm, "can_cancel": cancel,
+            "assignment_no": processing.assignment_no if processing else None,
             "qc_node_code": item.qc_node_code if item else None, "process_name": item.process_name if item else None,
             "inspection_type": item.inspection_type if item else None,
             "worker_name": item.worker_name if item else None,
@@ -201,7 +270,7 @@ def visible_document(session, actor, number):
 
 def _scan_destination(session, actor, number):
     grants = (p.HANDOFF_VIEW, p.HISTORY_VIEW, *p.ORDINARY_RECEIVE.values(), *OPEN_KINDS,
-              p.QC_RECEIVE, p.QC_HISTORY, p.TRANSFER_CONFIRM, p.REPAIR_RECEIVE)
+              p.QC_RECEIVE, p.QC_HISTORY, p.RETURN_RECEIVE)
     if (actor.actor_role != "production" or not actor.department_code
             or not actor.permissions.intersection(grants)):
         return None
@@ -251,15 +320,8 @@ def _document_scope(session, actor, head, *, full, qc, stamp=False):
         receipts = [kind for kind, grant in p.ORDINARY_RECEIVE.items() if grant in actor.permissions]
         if receipts:
             scopes.append(and_(MaterialMove.move_type.in_(receipts), handoff_scope(session, actor, side="receiver")))
-    if qc:
-        direct_types = {
-            "passed_transfer": (p.QC_GOOD, p.TRANSFER_CONFIRM),
-            "repair_transfer": (p.QC_REPAIR_ORIGINAL, p.REPAIR_RECEIVE),
-        }
-        kinds = [kind for kind, grants in direct_types.items()
-                 if full or actor.permissions.intersection((*grants, p.QC_HISTORY))]
-        if kinds:
-            scopes.append(and_(MaterialMove.move_type.in_(kinds), direct_transfer_visibility(session, actor)))
+    if qc and (full or actor.permissions.intersection(p.RESULT_TRANSFER_READ)):
+        scopes.append(and_(MaterialMove.move_type == "return_transfer", direct_transfer_visibility(session, actor)))
     visible = []
     if scopes:
         moves = select(MaterialMove.no).where(or_(*scopes))
@@ -339,7 +401,7 @@ def list_material_documents(session, actor, *, page_number=None, before_no, limi
     head = feed.c
     query = select(feed).where(document_visibility(
         session, actor, include_qc, head, allow_sales_only=include_sales,
-        pending_only=history is False or state in {"pending", "unsent"},
+        pending_only=history is False or state == "pending",
     ))
     if history is not None:
         closed = or_(head.reversed_by.is_not(None), head.received_at.is_not(None))
@@ -351,8 +413,6 @@ def list_material_documents(session, actor, *, page_number=None, before_no, limi
         query = query.where(False)
     elif state == "cancelled":
         query = query.where(head.reversed_by.is_not(None))
-    elif state == "unsent":
-        query = query.where(head.reversed_by.is_(None), head.sent_at.is_(None))
     elif state:
         query = query.where(head.reversed_by.is_(None), head.sent_at.is_not(None))
         query = query.where(head.received_at.is_(None) if state == "pending" else head.received_at.is_not(None))
@@ -361,12 +421,18 @@ def list_material_documents(session, actor, *, page_number=None, before_no, limi
         head = feed.c
         query = select(feed)
     keys = (head.created_at, head.no)
-    query, total = numbered_query(session, query, keys, page_number, limit,
-                                  descending=descending, has_cursor=before_no is not None)
+    first_page = page_number == 1 and before_no is None
+    if first_page:
+        query = query.add_columns(func.count().over().label("_page_total"))
+    else:
+        query, total = numbered_query(session, query, keys, page_number, limit,
+                                      descending=descending, has_cursor=before_no is not None)
     if before_no is not None:
         boundary = select(*keys).where(head.no == before_no).correlate(None).scalar_subquery()
         query = query.where(tuple_(*keys) < boundary if descending else tuple_(*keys) > boundary)
     order = [key.desc() if descending else key.asc() for key in keys]
     rows = list(session.execute(query.order_by(*order).limit(limit + 1)))
+    if first_page:
+        total = rows[0]._page_total if rows else 0
     return {"data": _handoff_rows(session, actor, rows[:limit]),
             "total": total, "next_before_no": rows[limit - 1].no if len(rows) > limit else None}

@@ -96,7 +96,7 @@ watch([selected, () => line.value.item_kind], async (_, __, invalidate) => {
   let active = true
   invalidate(() => { active = false })
   try {
-    const result = await queryProductEdition(design)
+    const result = await queryProductEdition(design, undefined, 'catalog')
     if (active) parts.value = result.bom_items
   } catch (cause) {
     if (active) optionError.value = getApiErrorDetail(cause)?.message || '配件读取失败'

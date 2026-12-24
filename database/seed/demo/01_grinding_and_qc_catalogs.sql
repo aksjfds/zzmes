@@ -23,8 +23,7 @@ INSERT INTO process (code, name, department_code, workshop_code) VALUES
     ('P-IQC-01', '示例IQC检验', 'qc', 'W-IQC'),
     ('P-FQC-01', '示例FQC检验', 'qc', 'W-FQC'),
     ('P-OQC-01', '示例OQC检验', 'qc', 'W-OQC'),
-    ('P-LINE-01', '示例LINE检验', 'qc', 'W-LINE'),
-    ('P-ASSEMBLY1-01', '组装', 'assembly', 'W-ASSEMBLY1');
+    ('P-LINE-01', '示例LINE检验', 'qc', 'W-LINE');
 
 -- 以下车间派工示例只建档案，不生成登录账户。
 INSERT INTO worker (code, name, department_code, workshop_code, pay_type)
@@ -89,9 +88,6 @@ INSERT INTO process (code, name, department_code, workshop_code) VALUES
     ('P-FINISHING-01', '表面清光', 'polishing', 'W-FINISHING'),
     ('P-VIBRATION-01', '振动研磨', 'polishing', 'W-VIBRATION'),
     ('P-WELD-01', '激光焊接', 'assembly', 'W-WELD'),
-    ('P-ASSEMBLY1-02', '配件预装', 'assembly', 'W-ASSEMBLY1'),
-    ('P-ASSEMBLY2-01', '部件组装', 'assembly', 'W-ASSEMBLY2'),
-    ('P-ASSEMBLY3-01', '成品总装', 'assembly', 'W-ASSEMBLY3'),
     ('P-IQC-02', '来料检验', 'qc', 'W-IQC'),
     ('P-IPQC-02', '制程检验', 'qc', 'W-IPQC'),
     ('P-FQC-02', '成品检验', 'qc', 'W-FQC'),

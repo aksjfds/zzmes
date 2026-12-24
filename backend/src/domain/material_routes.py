@@ -116,6 +116,26 @@ class MaterialRoutes:
             raise DomainViolation("finished_inbound_assembly_required", "成品入库须接收最终装配体", "item_code")
         return InboundAmount(finished[0], "finished", source_quantity)
 
+    def manual_processing_nodes(self, entry: MaterialEntry | None, item_code: str) -> list[str]:
+        """Follow the selected material back to its creation, never into consumed components."""
+        finished = self.design.material_kinds[item_code] == "finished"
+        if entry is None:
+            starts = [key for key in self.outgoing if key[1] == item_code or (
+                finished and self.nodes[key[0]].operation_node_code == "OP-FINISHED"
+            )]
+        else:
+            starts = [key for key in self.outgoing if key[0] == entry.node_code and (finished or key[1] == item_code)]
+        pending = deque(starts)
+        visited = set()
+        while pending:
+            key = pending.popleft()
+            if key in visited:
+                continue
+            visited.add(key)
+            pending.extend(source for source in self.incoming.get(key, ()) if source[1] == key[1])
+        return [key[0] for key in self.outgoing if key in visited and self._work(key)
+                and self.nodes[key[0]].operation_node_code != "OP-BUY"]
+
     def validate_manual_entry(self, entry: MaterialEntry | None, item_code: str, bin_kind: str) -> str:
         kind = self.design.material_kinds.get(item_code)
         valid = (

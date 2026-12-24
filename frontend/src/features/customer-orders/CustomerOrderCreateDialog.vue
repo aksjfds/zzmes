@@ -64,7 +64,7 @@ function changeCustomer() {
 async function loadCustomers() {
   const current = revision
   try {
-    const result = await queryCustomers()
+    const result = await queryCustomers(undefined, true)
     if (current === revision) customers.value = result
   } catch (cause) {
     if (current === revision) error.value = getApiErrorDetail(cause)?.message || '客户加载失败'
@@ -160,7 +160,7 @@ onBeforeUnmount(() => { revision++; productRequest?.abort() })
         </div>
         <ElAlert v-if="searchError" :title="searchError" type="error" :closable="false" />
         <DialogDetailList ref="detailList" :lines="lines" :invalid-key="invalidKey" removable @remove="lines.splice($event, 1); invalidKey = undefined; error = ''" v-slot="{ line }">
-          <DialogFieldGrid :columns="3">
+          <DialogFieldGrid>
             <ElFormItem label="客编" required><ElInput v-model="line.customer_product_code" maxlength="200" /></ElFormItem>
             <ElFormItem label="订单数" required><DialogQuantity label="订单数" v-model="line.quantity" :max="Number.MAX_SAFE_INTEGER" /></ElFormItem>
             <ElFormItem label="明细备注"><ElInput v-model="line.note" maxlength="1000" /></ElFormItem>

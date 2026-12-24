@@ -21,8 +21,8 @@ export const HANDOFF_LIST_PERMISSIONS = [
   'material-request:ticket', 'handoff:create', 'handoff:scrap-in', 'qc:good-in', 'qc:scrap-issue',
 ]
 export const QC_HANDOFF_ACTIONS = [
-  'qc:receive', 'grinding:assignment-issue', 'grinding:main-inspection', 'stamp:output', 'stamp:reinspect',
-  'repair:return', 'transfer:confirm', 'repair:receive', 'qc:history', 'qc:good-issue', 'qc:repair-original',
+  'qc:receive', 'material:freeze-transfer', 'grinding:assignment-issue', 'grinding:main-inspection', 'stamp:output', 'stamp:reinspect',
+  'repair:return', 'return:receive', 'qc:history', 'return:create',
 ]
 export const PROCESS_ROUTE = {
   view: 'process-route:view',
@@ -33,17 +33,17 @@ export const WORKSHOP_CATALOG_PERMISSIONS = [
   'grinding:workers:view', 'grinding:workers:add', 'grinding:processes:view', 'grinding:processes:add',
   PROCESS_ROUTE.view, PROCESS_ROUTE.create,
 ]
-export const SALES_WORKSPACE_PERMISSIONS = ['sales:view', 'sales:stock', 'sales:ledger']
+export const SALES_WORKSPACE_PERMISSIONS = ['order:view', 'sales:view', 'sales:stock', 'sales:ledger']
 export const PMC_MATERIAL_PERMISSIONS = ['material:view', 'material:document', 'stock:view', 'stock:summary', 'sales:records']
 export const DISPATCH_ACTIONS = [
   'repair:assign', 'repair:return', 'repair:result', 'stamp:reinspect',
   'grinding:assignment-issue', 'grinding:result', 'grinding:main-inspection',
 ]
 export const DEPARTMENT_WORKSPACE_PERMISSIONS = [
-  DEPARTMENT_WORK_ORDER_VIEW, ...HANDOFF_LIST_PERMISSIONS, 'material:view', 'material:document', 'material-request:view', 'material-request:create',
+  DEPARTMENT_WORK_ORDER_VIEW, ...HANDOFF_LIST_PERMISSIONS, 'material:view', 'material:freeze-transfer', 'material:document', 'material-request:view', 'material-request:create',
   'warehouse:manual-stock', 'warehouse:purchase-receive',
-  'stock:view', 'sales:records', 'ledger:view', 'qc:history', 'qc:good-issue', 'qc:repair-original',
-  'qc:inspect', 'qc:reinspect', 'qc:receive', 'qc:assign', 'grinding:assign', ...DISPATCH_ACTIONS, 'stamp:output', 'transfer:confirm', 'repair:receive',
+  'stock:view', 'sales:records', 'ledger:view', 'qc:history', 'return:create',
+  'qc:inspect', 'qc:reinspect', 'qc:receive', 'qc:assign', 'grinding:assign', ...DISPATCH_ACTIONS, 'stamp:output', 'return:receive',
 ]
 export const PROGRESS_VIEW_PERMISSIONS = ['plan:progress', 'preparation:progress', 'order:progress', 'plan:tasks', ...HANDOFF_READ_PERMISSIONS, ...PMC_MATERIAL_PERMISSIONS, 'ledger:view', 'plan:report-view', 'plan:report-export']
 export const DEPARTMENT_REPORT_PREFIXES = {

@@ -11,7 +11,7 @@ export type ProductionWorkshop = { code: string; name: string; department_code: 
 export async function queryTaskProducts(department: string, keyword: string) {
   const path = `/departments/${encodeURIComponent(department)}/work-orders`
   const { data } = await service.get<{ data: { product_code: string; product_name: string }[] }>(path, {
-    params: { keyword, limit: 50 },
+    dialogLookup: true, params: { keyword, limit: 50 },
   })
   return [...new Map(data.data.map(row => [row.product_code, row.product_name])).entries()]
     .map(([value, name]) => ({ value, name }))

@@ -28,7 +28,8 @@ const pages = computed(() => {
       <article>
         <header>
           <div>
-            <div>单号　<b>{{ sheet.no }}</b></div>
+            <div v-if="sheet.no">单号　<b>{{ sheet.no }}</b></div>
+            <b v-else>预览</b>
             <div>日期　{{ formatBusinessDateTime(sheet.createdAt).slice(0, 10) || '—' }}
               <span v-if="pages.length > 1">　{{ page + 1 }} / {{ pages.length }}</span></div>
           </div>

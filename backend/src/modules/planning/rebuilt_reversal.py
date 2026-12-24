@@ -1,6 +1,7 @@
 """One compensating transaction per original operation. Never cascade."""
 
-from sqlalchemy import and_, func, select
+from domain import permissions as p
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import defer
 
 from modules.engineering.rebuilt_planning_api import material_labels_projection
@@ -10,16 +11,17 @@ from modules.planning.rebuilt_manual_stock import manual_stock_lines
 from modules.planning.rebuilt_purchase_facts import purchase_lines
 from modules.planning.persistence_rebuilt_execution import Inspection, OperationTask
 from modules.planning.persistence_rebuilt_inventory import (
-    MaterialMoveLine, MaterialRequestItem, SalesShipmentLine, Stock, StockInWarehouse,
+    MaterialMove, MaterialMoveLine, MaterialRequestItem, SalesShipmentLine, Stock, StockInWarehouse,
 )
+from modules.planning.rebuilt_document_stock import restore_legacy_document
 from modules.planning.rebuilt_document_send import document_quantity, lock_pending_document
 from modules.planning.rebuilt_handoff_queries import document_actions, receiver_numbers
 from modules.planning.rebuilt_stamp_input import stamp_input_lines
 from modules.planning.persistence_rebuilt_ledger import OperationLedger, OperationReversal
 from modules.planning.rebuilt_ledger_feed import ledger_query
 from modules.planning.rebuilt_progress_facts import dispatch_facts
-from modules.planning.rebuilt_reversal_rules import mark_reversed, validate_reversal
-from modules.planning.rebuilt_reverse_posting import validate_reverse_posting
+from modules.planning.rebuilt_reversal_rules import mark_reversed, validate_page_reversals, validate_reversal
+from modules.planning.rebuilt_reverse_posting import reversible_postings, validate_reverse_posting
 
 
 def _original(session, actor, number, *, lock):
@@ -89,8 +91,8 @@ def _execution_summary(session, ledger):
         quantity = jobs.c.inspection_received_quantity
     query = select(
         labels.c.item_name, quantity.label("quantity"), workers.c.name.label("worker_name"), processes.c.name.label("process_name"),
-    ).select_from(task).join(jobs, jobs.c.task_id == task.id).join(labels, and_(
-        labels.c.product_code == task.product_code, labels.c.version == task.version, labels.c.item_code == task.item_code,
+    ).select_from(task).join(jobs, jobs.c.task_id == task.id).join(Stock, Stock.id == jobs.c.output_stock_id).join(labels, and_(
+        labels.c.product_code == task.product_code, labels.c.version == task.version, labels.c.item_code == Stock.item_code,
     )).outerjoin(workers, workers.c.code == jobs.c.worker_code).outerjoin(
         processes, processes.c.code == jobs.c.process_code,
     ).where(fields[ledger.record_kind] == ledger.record_no)
@@ -98,26 +100,29 @@ def _execution_summary(session, ledger):
 
 
 def reversible_operations(session, actor, rows):
-    if actor.actor_role not in {"business", "production"}:
+    if p.LEDGER_REVERSE not in actor.permissions or actor.actor_role not in {"business", "production"}:
         return set()
     candidates = {row["no"] for row in rows if not row.get("reversal_ledger_no")
                   and not row.get("reversal_blocked_reason")
+                  and row["action_kind"] not in {"document_send", "operation_reverse", "sales_shipment_dispatch"}
                   and not row["action_kind"].startswith("plan_")
                   and (actor.position == "supervisor" or row["actor_id"] == actor.actor_id)}
     if not candidates:
         return set()
-    allowed = set()
-    query = select(OperationLedger).options(defer(OperationLedger.result_payload)).where(
-        OperationLedger.no.in_(candidates),
+    # These downstream documents block reversal even when they have no stock consumption.
+    ledger = OperationLedger
+    issued = select(MaterialMove.no).where(MaterialMove.request_no == ledger.record_no).exists()
+    received = select(MaterialMove.no).where(
+        MaterialMove.no == ledger.record_no, MaterialMove.received_at.is_not(None),
+    ).exists()
+    query = select(ledger).options(defer(ledger.result_payload)).where(
+        ledger.no.in_(candidates),
+        or_(ledger.action_kind != "material_request_create", ~issued),
+        or_(ledger.record_kind != "material_move",
+            ledger.action_kind.in_(("material_move_receive", "qc_direct_transfer_receive")), ~received),
     )
-    for ledger in session.scalars(query):
-        try:
-            validate_reversal(session, actor, ledger)
-            validate_reverse_posting(session, ledger.no)
-        except DomainError:
-            continue
-        allowed.add(ledger.no)
-    return allowed
+    eligible = set(validate_page_reversals(session, actor, session.scalars(query)))
+    return reversible_postings(session, eligible)
 
 
 def preview_reversal(session, actor, original_no):
@@ -137,7 +142,7 @@ def reverse_operation(session, journal, actor, original_no, reason):
 def cancel_document(session, journal, actor, number, reason):
     head, document = lock_pending_document(session, actor, number)
     receivers = receiver_numbers(session, actor, [head])
-    _, _, allowed = document_actions(actor, head, receiver_scope=head.no in receivers)
+    _, allowed = document_actions(actor, head, receiver_scope=head.no in receivers)
     if not allowed:
         raise DomainError("document_cancel_denied", "无权取消该单据", status_code=403)
     ledger = session.get(OperationLedger, head.created_ledger_no)
@@ -158,4 +163,7 @@ def _compensate(session, journal, actor, ledger, reason):
     session.flush()
     journal.reverse(original_no)
     mark_reversed(session, ledger, journal.no)
+    if ledger.action_kind in {"inspection_receive", "qc_direct_transfer_receive", "material_move_receive"}:
+        model = Inspection if ledger.record_kind == "inspection" else MaterialMove
+        restore_legacy_document(session, session.get(model, ledger.record_no, populate_existing=True))
     return {"original_ledger_no": original_no, "reversal_ledger_no": journal.no}

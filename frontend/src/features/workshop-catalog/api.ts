@@ -5,6 +5,7 @@ export type WorkshopRecord = {
   code: string
   name: string
   enabled: boolean
+  group_code?: string | null
   workshop_code: string | null
   workshop_name: string | null
   department_code: string
@@ -14,6 +15,7 @@ export type WorkshopRecord = {
 export async function queryWorkshopRecords(kind: CatalogKind, page = 1, keyword = '', enabledOnly = false,
   workshopCode?: string, operationNodeCode?: string, code?: string) {
   return (await service.get<{ data: WorkshopRecord[]; total: number }>(`/workshop-catalog/${kind}`, {
+    catalogLookup: enabledOnly,
     params: { page, page_size: enabledOnly ? 100 : 20, keyword, enabled_only: enabledOnly,
       workshop_code: workshopCode, operation_node_code: operationNodeCode, code },
   })).data

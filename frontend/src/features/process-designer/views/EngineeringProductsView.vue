@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RefreshButton from '@/shared/layout/RefreshButton.vue'
+import { invalidateQueries } from '@/api/queryReuse'
 import { formatFactoryCode } from '@/shared/format/factoryCode'
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -80,7 +82,7 @@ watch(total, count => {
 let timer: ReturnType<typeof setTimeout>
 watch([page, keyword, customer, sortOrder, focusedProductCode], (_, previous) => {
   clearTimeout(timer)
-  if (keyword.value !== previous[1]) timer = setTimeout(load, 250)
+  if (keyword.value !== previous[1]) timer = setTimeout(load, 300)
   else void load()
 })
 onScopeDispose(() => clearTimeout(timer))
@@ -96,7 +98,7 @@ onMounted(() => {
     <DataTableCard class="content-card" v-model:search="keyword" search-placeholder="客户、客编、厂编或品名">
       <template #title>产品目录</template>
       <template #actions>
-        <ElButton :loading="loading" @click="load">刷新</ElButton>
+        <RefreshButton :loading="loading" @refresh="invalidateQueries(); load()" />
         <ElButton v-permission="PRODUCT_PERMISSIONS.add" type="primary" @click="router.push('/products/new')">＋ 新建产品</ElButton>
       </template>
       <template #filters>
@@ -114,7 +116,7 @@ onMounted(() => {
           <template #default="{ row }">
             <span v-if="!row.customer_codes.length">未关联客户</span>
             <div v-for="item in row.customer_codes" :key="JSON.stringify([item.customer_code, item.customer_product_code])"
-              class="mapping-line" :title="customerLabels.get(item.customer_code)">
+              :title="customerLabels.get(item.customer_code)">
               {{ customerLabels.get(item.customer_code) ?? '—' }}
             </div>
           </template>
@@ -123,7 +125,7 @@ onMounted(() => {
           <template #default="{ row }">
             <span v-if="!row.customer_codes.length">—</span>
             <div v-for="item in row.customer_codes" :key="JSON.stringify([item.customer_code, item.customer_product_code])"
-              class="mapping-line" :title="item.customer_product_code">
+              :title="item.customer_product_code">
               {{ item.customer_product_code }}
             </div>
           </template>
@@ -147,7 +149,7 @@ onMounted(() => {
           </template>
         </ElTableColumn>
         <ElTableColumn sortable="custom" prop="updated_at" label="更新时间" width="156" :formatter="formatTimeCell" />
-        <ElTableColumn label="操作" width="90" :fixed="compact ? false : 'right'">
+        <ElTableColumn label="操作" width="90" :fixed="compact ? false : 'right'" class-name="table-actions" :show-overflow-tooltip="false">
           <template #default="{ row }">
             <div class="row-actions">
               <ElButton
@@ -172,10 +174,6 @@ onMounted(() => {
 
 <style scoped>
 .page-shell { padding: 32px; }
-.mapping-line { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-
-.product-scope { max-width: 100%; }
-.product-scope :deep(span) { display: block; overflow: hidden; text-overflow: ellipsis; }
 .product-scope[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 4px; }
 .row-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px; }
 .row-actions :deep(.el-button) { margin: 0; }

@@ -8,6 +8,7 @@ from domain.material_posting import require_quantity
 
 FINISHED_WAREHOUSES = frozenset({"WH-04", "WH-05"})
 SCRAP_WAREHOUSE = "WH-06"
+FREEZE_WAREHOUSE = "WH-03"
 
 
 def warehouse_purpose(code):
@@ -36,8 +37,6 @@ def require_sent(row):
 
 
 def handoff_state(row):
-    if row.sent_at is None:
-        return "unsent"
     return "confirmed" if row.received_at is not None else "pending"
 
 

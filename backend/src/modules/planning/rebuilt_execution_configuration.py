@@ -16,10 +16,19 @@ class ExecutionConfiguration:
     main_qc_required: bool
     part_codes: frozenset[str]
 
+    outsource_process: str | None = None
+
+    def require_outsource_process(self, process_code):
+        if self.task.department_code == "outsource" and (
+            not self.outsource_process or self.outsource_process != process_code
+        ):
+            raise DomainError("outsource_process_mismatch", "外发工艺与工程路线不符，请刷新后重试", path="process_code")
+
     def require_dispatch_process(self, session, process_code):
         task = self.task
         if task.process_set_id is None and requires_process_set(session, task.operation_node_code, task.department_code):
             raise DomainError("process_set_required", "请先在工序任务中配置工艺路线，再派工", status_code=409)
+        self.require_outsource_process(process_code)
         require_member(self.members, process_code)
 
     def assembly_inputs(self, item_code):

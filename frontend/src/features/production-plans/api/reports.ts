@@ -30,7 +30,7 @@ export type ReportPage = {
 
 export async function queryReportPlanChoices(scope: ProductionScope, plan_no: string, cursor: string | null, signal: AbortSignal) {
   return (await service.get<{ data: ReportPlan[]; next_cursor: string | null }>('/production-plans/reports/plan-choices', {
-    params: { ...scope, plan_no, cursor }, signal,
+    params: { ...scope, plan_no, cursor }, signal, dialogLookup: true,
   })).data
 }
 
@@ -38,11 +38,11 @@ export type ReportRequest =
   | { department?: never; filters: ProductionReportFilters }
   | { department: string; filters: DepartmentReportFilters }
 
-export async function queryReport(request: ReportRequest, cursor: string | null, signal: AbortSignal) {
+export async function queryReport(request: ReportRequest, cursor: string | null, signal: AbortSignal, dialogLookup = false) {
   const path = request.department
     ? `/departments/${encodeURIComponent(request.department)}/reports/query`
     : '/production-plans/reports/query'
-  return (await service.post<ReportPage>(path, { ...request.filters, cursor, limit: 50, include_total: false }, { signal, readOnly: true })).data
+  return (await service.post<ReportPage>(path, { ...request.filters, cursor, limit: 50, include_total: false }, { signal, readOnly: true, dialogLookup })).data
 }
 
 export async function exportReport(request: ReportRequest, signal: AbortSignal) {

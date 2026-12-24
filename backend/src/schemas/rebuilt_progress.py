@@ -191,11 +191,11 @@ class CurrentMaterial(PlanContract):
     progress_id: int
     quality_status: str
     quantity: int
-    reserved_quantity: int
-    available_quantity: int
     entry_point_code: str | None
     process_task_id: int | None
     completed_operations: list[str]
+    completed_operation_names: list[str] = Field(default_factory=list)
+    can_freeze_transfer: bool = False
     completed_processes: list[MaterialProcess]
     operation_node_code: str | None
     document_type: str | None

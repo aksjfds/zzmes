@@ -11,13 +11,19 @@ from modules.organization.read_api import workshop_choices
 
 
 def operation_nodes(session, *, lock=False):
+    cache = None if lock else session.info.get("read_catalog")
+    if cache is not None and "nodes" in cache:
+        return {code: row.copy() for code, row in cache["nodes"].items()}
     statement = select(ProductOperationNode).order_by(ProductOperationNode.code)
     if lock:
         statement = statement.with_for_update(read=True)
-    return {row.code: {
+    rows = {row.code: {
         "code": row.code, "name": row.name, "department_code": row.department_code,
         "group_code": row.group_code, "workshop_code": row.workshop_code,
     } for row in session.scalars(statement)}
+    if cache is not None:
+        cache["nodes"] = {code: row.copy() for code, row in rows.items()}
+    return rows
 
 
 def operation_departments(session):

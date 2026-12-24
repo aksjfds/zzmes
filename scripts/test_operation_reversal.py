@@ -3,6 +3,8 @@
 docker exec -w /zzmes -e APP_ENV=development -e PYTHONPATH=backend/src app python -B scripts/test_operation_reversal.py
 """
 
+import argparse
+from dataclasses import replace
 import os
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -18,10 +20,11 @@ from schemas.rebuilt_records import WorkbenchTodoEnvelope
 
 from application.rebuilt_material_routing import MaterialPolicy
 from application import materials_rebuilt
-from schemas.rebuilt_materials import QualityMaterialList
+from schemas.rebuilt_materials import InternalHandoffInput, QualityMaterialList
 from application.rebuilt_workshop_routing import execution_configuration
 from database import SessionLocal
 from domain import permissions as p
+from domain.errors import DomainViolation
 from domain.operation_actor import OperationActor
 from domain.production_scope import ProductionScope
 from modules.identity.accounts import account_directory
@@ -50,13 +53,22 @@ from schemas.rebuilt_workshop import (
 )
 
 
-def actor(session, department, *grants):
+def actor(session, department, *grants, node=None):
     role = "business" if department is None else "production"
-    account = session.execute(text("""
-        SELECT id FROM users WHERE position='supervisor' AND role=:role
-        AND department_code IS NOT DISTINCT FROM :department
-    """), {"role": role, "department": department}).scalar_one()
-    return OperationActor(account, role, department, frozenset([p.LEDGER_VIEW, *grants]), "supervisor")
+    scope = department
+    if department == "polishing":
+        account = next(row for row in account_directory()["accounts"]
+                       if row["department_code"] == department and row["enabled"]
+                       and row["position"] == "supervisor" and node in row["operation_node_codes"])
+        scope = ProductionScope(department, account["operation_node_codes"], account["workshop_codes"])
+        account = account["id"]
+    else:
+        account = session.execute(text("""
+            SELECT id FROM users WHERE position='supervisor' AND role=:role AND enabled AND deleted_at IS NULL
+            AND department_code IS NOT DISTINCT FROM :department
+        """), {"role": role, "department": department}).scalar_one()
+    return OperationActor(account, role, scope, frozenset([p.LEDGER_VIEW, p.LEDGER_REVERSE, p.HISTORY_VIEW,
+                                                   p.HANDOFF_CANCEL, p.DOCUMENT_MATERIAL, *grants]), "supervisor")
 
 
 def operate(session, who, kind, perform, request_id=None):
@@ -123,7 +135,8 @@ def check_multiple_receipt_lines():
         return receipt_batch(payload, [1, 1, 2], sources, targets, [1, 2, 3])
 
     batch, total, _ = batch_for([(2, 0), (1, 5)])
-    assert total == 5 and batch.receipt_losses == ((2, 2), (3, 5))
+    losses = [(line.receipt_item_id, line.receipt_lost_quantity) for line in batch.materials if line.receipt_item_id]
+    assert total == 5 and losses == [(2, 2), (3, 5)]
     assert [line.quantity_delta for line in batch.materials] == [-4, 4, -3, 1, -5]
     for rows in [[(1, 7)], [(1, 7), (1, 5)], [(1, 8), (2, 4)]]:
         try:
@@ -145,7 +158,7 @@ def receive(session, receiver, handoff, quantity=1, note=None):
     })["ledger"]
 
 
-def check_ticket(session, who, number, state, sender_ledger=None):
+def check_ticket(session, who, number, state, *, sender=False):
     # Share the rollback transaction, but read historical documents like the handoff tab.
     with SessionLocal(bind=session.connection(), info={"ledger_history": True},
                       join_transaction_mode="create_savepoint") as history:
@@ -159,9 +172,8 @@ def check_ticket(session, who, number, state, sender_ledger=None):
             assert sum(line.quantity for line in row.lines) == history.scalar(
                 text("SELECT quantity FROM inspection WHERE no=:no"), {"no": number},
             )
-        assert row.can_cancel == (state in {"unsent", "pending"})
-        assert row.can_send == (state == "unsent")
-        assert row.can_confirm == (state == "pending" and sender_ledger is None)
+        assert row.can_cancel == (state == "pending")
+        assert row.can_confirm == (state == "pending" and not sender)
         documents = materials.list_material_documents(
             history, who, page_number=1, before_no=None, limit=50, state=state, kind=row.document_type,
         )
@@ -181,52 +193,279 @@ def expect_rejected(session, command, *codes):
 
 
 def check_send(session, sender, receiver, number):
-    row = check_ticket(session, sender, number, "unsent")
-    other = next(code for code in ("assembly", "machining", "polishing")
+    row = check_ticket(session, sender, number, "pending", sender=True)
+    other = next(code for code in ("assembly", "machining", "warehouse")
                  if code not in {row.from_department_code, row.to_department_code})
     scanner = actor(session, other, p.HANDOFF_VIEW)
 
     def scan_elsewhere():
         return materials.read_material_document(session, scanner, number, scan=True)
 
-    expect_rejected(session, scan_elsewhere, "document_missing")
-    assert bool(materials.send_task_ids(session, sender, number)) == (
-        row.document_type in {"requisition", "operation_transfer"}
-    )
     total = sum(line.quantity for line in row.lines)
-    assert row.sent_at is None and document_quantity(session, sender, number) == total
-    assert document_quantity(session, receiver, number) == 0
-    expect_rejected(session, lambda: materials.read_material_document(session, receiver, number), "document_missing")
-    cannot_cancel(session, receiver, number)
-
-    def send(who, key=None):
-        return operate(session, who, "document_send", lambda journal: materials.send_document(
-            session, journal, who, number,
-        ), key)
-
-    expect_rejected(session, lambda: send(receiver), "document_not_pending", "document_send_denied")
+    table = "inspection" if row.document_type == "inspection" else "material_move"
+    assert session.scalar(text(f"""
+        SELECT sent_at = created_at AND sent_by = created_by AND sent_ledger_no = created_ledger_no
+        FROM {table} WHERE no=:number
+    """), {"number": number})
     if row.document_type == "inspection":
         clerk_id = session.scalar(text("SELECT id FROM users WHERE department_code='stamp' AND position='clerk' LIMIT 1"))
         peer = OperationActor(clerk_id, "production", "stamp", frozenset([p.HANDOFF_VIEW]), "clerk")
-        expect_rejected(session, lambda: send(peer), "document_send_denied")
         cannot_cancel(session, peer, number)
     with session.begin_nested() as trial:
         cancel(session, sender, number)
         assert document_quantity(session, sender, number) == 0
         trial.rollback()
-    key = uuid4()
-    issued = send(sender, key)
-    assert issued["data"]["quantity"] == total and send(sender, key) == issued
-    expect_rejected(session, lambda: send(sender), "document_already_sent")
-    assert document_quantity(session, sender, number) == document_quantity(session, receiver, number) == total
+    assert document_quantity(session, sender, number, sent=True) == total
+    assert document_quantity(session, receiver, number, sent=True) == total
+    assert not session.scalar(text("""
+        SELECT EXISTS (SELECT FROM operation_ledger h
+                       WHERE h.action_kind='document_send' AND h.record_no=:number)
+    """), {"number": number})
     assert check_ticket(session, receiver, number, "pending").sent_at is not None
+    check_receipt_permissions(session, receiver, number)
     expect_rejected(session, lambda: materials.read_material_document(session, scanner, number), "document_missing")
     expect_rejected(session, scan_elsewhere, "scan_destination")
     assert materials.read_material_document(session, receiver, number, scan=True)["data"]["no"] == number
 
 
+def warehouse_quantity(session, balance):
+    return session.execute(text("""
+        SELECT quantity FROM stock_in_warehouse WHERE id=:id
+    """), {"id": balance}).scalar_one()
+
+
+def check_receipt_permissions(session, who, number):
+    row = materials.read_material_document(session, who, number)["data"]
+    kind = row["document_type"]
+    grants = {**p.ORDINARY_RECEIVE, "inspection": p.QC_RECEIVE, "return_transfer": p.RETURN_RECEIVE}
+    assert row["can_confirm"] and row["can_cancel"]
+    no_cancel = replace(who, permissions=who.permissions - {p.HANDOFF_CANCEL})
+    no_receive = replace(who, permissions=(who.permissions | frozenset(grants.values())) - {grants[kind]})
+    for account, expected in ((no_cancel, (True, False)), (no_receive, (False, True))):
+        data = materials.read_material_document(session, account, number)["data"]
+        assert (data["can_confirm"], data["can_cancel"]) == expected, kind
+    expect_rejected(session, lambda: cancel(session, no_cancel, number), "document_cancel_denied")
+    with session.begin_nested() as trial:
+        cancel(session, no_receive, number)
+        trial.rollback()
+    receipt = ReceiptInput(lines=[{"line_no": line["line_no"], "quantity": line["quantity"]} for line in row["lines"]])
+    action, receive_fn = {
+        "inspection": ("inspection_receive", execution.receive_inspection),
+        "return_transfer": ("qc_direct_transfer_receive", execution.receive_result_transfer),
+    }.get(kind, ("material_move_receive", materials.receive_handoff))
+
+    target = execution.discover_execution(session, move_no=number) if kind == "return_transfer" else number
+
+    def confirm(account):
+        return operate(session, account, action, lambda journal: {
+            **receive_fn(session, journal, account, target, receipt), "ledger": journal.no,
+        })["ledger"]
+
+    try:
+        with session.begin_nested():
+            confirm(no_receive)
+    except (DomainError, DomainViolation) as error:
+        assert error.status_code == 403, (kind, error.code)
+    else:
+        raise AssertionError(f"{kind} accepted a sibling receipt grant")
+    with session.begin_nested() as trial:
+        received = confirm(no_cancel)
+        no_history = replace(who, permissions=who.permissions - {p.HISTORY_VIEW})
+        expect_rejected(session, lambda: materials.read_material_document(session, no_history, number), "document_missing")
+        head = materials.read_material_document(session, who, number)["data"]
+        assert not head["can_cancel"] and not head["can_confirm"]
+        no_reverse = replace(who, permissions=who.permissions - {p.LEDGER_REVERSE})
+        expect_rejected(session, lambda: undo(session, no_reverse, received), "reversal_denied")
+        trial.rollback()
+    print("PASS receipt and cancellation isolation", kind)
+
+
+def check_internal(session, balance_id, target_id):
+    """Check issue, repeat, receipt rollback and cancellation between scoped workshops."""
+    origin = session.execute(text("""
+        SELECT b.department_code, b.quantity, t.operation_node_code FROM stock_in_operation b
+        JOIN operation_task t ON t.id=b.task_id WHERE b.id=:id
+    """), {"id": balance_id}).one()
+    target = session.scalar(text("SELECT operation_node_code FROM operation_task WHERE id=:id"), {"id": target_id})
+    sender = actor(session, origin.department_code, p.HANDOFF_VIEW, p.HANDOFF_CREATE, node=origin.operation_node_code)
+    receiver = actor(session, origin.department_code, p.HANDOFF_VIEW, p.MOVE_RECEIVE, node=target)
+    payload = InternalHandoffInput(balance_id=balance_id, quantity=1, target_task_id=target_id)
+    policy = MaterialPolicy(session)
+
+    def issue(who, key):
+        def post(journal):
+            selected = materials.internal_selection(session, who, payload)
+            bindings = execution.discover_results(session, sorted({number for _, number, _ in selected}))
+            return materials.create_internal_handoff(session, journal, who, bindings, payload, policy.transfer, selected)
+
+        return operate(session, who, "material_move_internal_create", post, key)["data"]
+
+    with session.begin_nested() as trial:
+        restricted = replace(sender, permissions=sender.permissions - {p.HANDOFF_CREATE})
+        try:
+            issue(restricted, uuid4())
+        except (DomainError, DomainViolation) as error:
+            assert error.status_code == 403
+        else:
+            raise AssertionError("Missing transfer permission did not block issue")
+        trial.rollback()
+    for _ in range(2):
+        key = uuid4()
+        opened = issue(sender, key)
+        assert opened["state"] == "pending" and issue(sender, key) == opened
+        number = opened["record_no"]
+        check_send(session, sender, receiver, number)
+        undo(session, receiver, receive(session, receiver, number))
+        cancel(session, receiver, number)
+        assert session.scalar(text("SELECT quantity FROM stock_in_operation WHERE id=:id"),
+                              {"id": balance_id}) == origin.quantity
+    print("PASS internal issue permissions, idempotency, receipt rollback, cancellation and reissue")
+
+
+def check_mixed_return(session, result_no):
+    """Rollback fixture: one unclaimed process inspection with good and repair shares."""
+    result = session.execute(text("""
+        SELECT r.passed_quantity, r.repair_quantity, t.department_code, t.operation_node_code
+        FROM inspection_result r JOIN inspection i ON i.no=r.inspection_no
+        JOIN operation_task t ON t.id=i.task_id
+        WHERE r.no=:no AND i.inspection_type='process' AND r.passed_quantity>0 AND r.repair_quantity>0
+    """), {"no": result_no}).one()
+    sender = actor(session, "qc", p.HANDOFF_VIEW, p.RETURN_CREATE)
+    receiver = actor(session, result.department_code, p.HANDOFF_VIEW, p.RETURN_RECEIVE,
+                     node=result.operation_node_code)
+    binding = execution.discover_execution(session, result_no=result_no)
+
+    def create():
+        return operate(session, sender, "qc_direct_transfer_create", lambda journal:
+            execution.create_result_transfer(session, journal, sender, binding))["record_no"]
+
+    number = create()
+    expect_rejected(session, create, "result_transfer_duplicate")
+    check_send(session, sender, receiver, number)
+    row = check_ticket(session, receiver, number, "pending")
+    assert row.document_type == "return_transfer"
+    assert {kind: sum(line.quantity for line in row.lines if line.result_type == kind)
+            for kind in ("passed", "repair")} == {"passed": result.passed_quantity, "repair": result.repair_quantity}
+    transfer = execution.discover_execution(session, move_no=number)
+
+    def accept(lines, note=None):
+        payload = ReceiptInput(lines=lines, note=note)
+        return operate(session, receiver, "qc_direct_transfer_receive", lambda journal: {
+            **execution.receive_result_transfer(session, journal, receiver, transfer, payload), "ledger": journal.no,
+        })["ledger"]
+
+    full = [{"line_no": line.line_no, "quantity": line.quantity} for line in row.lines]
+    expect_rejected(session, lambda: accept(full[:1]), "receipt_lines_invalid")
+    short = [dict(line, quantity=line["quantity"] - 1) if line["quantity"] > 1 else line for line in full]
+    if short != full:
+        expect_rejected(session, lambda: accept(short), "receipt_note_required")
+    for lines in (short, full):
+        receipt = accept(lines, "少收验证" if lines != full else None)
+        confirmed = check_ticket(session, receiver, number, "confirmed")
+        assert [line.received_quantity for line in confirmed.lines] == [line["quantity"] for line in lines]
+        balances = session.execute(text("""
+            SELECT b.quality_status, b.work_status, sum(l.quantity_delta)
+            FROM operation_ledger_line l JOIN stock_in_operation b ON b.id=l.stock_in_operation_id
+            WHERE l.ledger_no=:no GROUP BY 1,2
+        """), {"no": receipt}).all()
+        expected = {("passed", "idle"): 0, ("repair", "pending_repair"): 0}
+        for item, amount in zip(row.lines, lines, strict=True):
+            expected[(item.result_type, "idle" if item.result_type == "passed" else "pending_repair")] += amount["quantity"]
+        assert {(kind, status): amount for kind, status, amount in balances} == expected
+        cannot_cancel(session, receiver, number)
+        undo(session, receiver, receipt)
+        assert document_quantity(session, receiver, number) == result.passed_quantity + result.repair_quantity
+    cancel(session, receiver, number)
+    assert create() != number
+    print("PASS mixed return, separate receipts, cancellation and reversal")
+
+
+def check_pending_requisition(session, number):
+    """Exercise a migrated warehouse issue and a fresh ticket for the same request."""
+    row = session.execute(text("""
+        SELECT m.request_no, m.to_department_code, m.sent_at, l.source_stock_in_warehouse_id AS balance,
+               l.quantity, t.operation_node_code, w.warehouse_code
+        FROM material_move m JOIN material_move_line l ON l.move_no=m.no
+        JOIN operation_task t ON t.id=l.target_task_id
+        JOIN stock_in_warehouse w ON w.id=l.source_stock_in_warehouse_id
+        WHERE m.no=:number AND m.move_type='requisition' AND m.from_department_code='warehouse'
+          AND m.received_at IS NULL AND m.reversed_by IS NULL
+    """), {"number": number}).one()
+    warehouse = actor(session, "warehouse", p.REQUEST_TICKET, p.HANDOFF_VIEW)
+    receiver = actor(session, row.to_department_code, p.HANDOFF_VIEW, p.HANDOFF_RECEIVE,
+                     node=row.operation_node_code)
+    current = warehouse_quantity(session, row.balance)
+    total = row.quantity
+
+    def sources():
+        return dict(session.execute(text("""
+            SELECT source_ledger_line_id, remaining_quantity FROM stock_source_balance
+            WHERE stock_in_warehouse_id=:balance
+        """), {"balance": row.balance}).all())
+
+    def restored_sources(ticket):
+        cumulative = sources()
+        assert sum(cumulative.values()) == current
+        for source_id, part in session.execute(text("""
+            SELECT i.source_ledger_line_id, i.quantity
+            FROM stock_in_document_item i JOIN material_move_line l ON l.id=i.move_line_id
+            WHERE l.move_no=:ticket
+        """), {"ticket": ticket}):
+            cumulative[source_id] += part
+        assert sum(cumulative.values()) == current + total
+        return cumulative
+
+    expected = restored_sources(number)
+    assert document_quantity(session, warehouse, number, sent=row.sent_at is not None) == total
+    cancel(session, warehouse, number)
+    assert document_quantity(session, warehouse, number) == 0
+    assert warehouse_quantity(session, row.balance) == current + total
+    restored = sources()
+    assert restored == expected
+    policy = MaterialPolicy(session, bin_codes=(row.warehouse_code,))
+
+    def create():
+        return operate(session, warehouse, "material_move_requisition_create", lambda journal:
+            materials.create_outbound_handoff(session, journal, warehouse,
+                OutboundHandoffInput(request_no=row.request_no), policy.request))["data"]["record_no"]
+
+    with session.begin_nested() as trial:
+        draft = create()
+        assert document_quantity(session, warehouse, draft, sent=True) == total
+        assert warehouse_quantity(session, row.balance) == current
+        cancel(session, warehouse, draft)
+        assert sources() == restored
+        assert warehouse_quantity(session, row.balance) == current + total
+        trial.rollback()
+    ticket = create()
+    debited = sources()
+    assert restored_sources(ticket) == restored
+    assert warehouse_quantity(session, row.balance) == current
+    expect_rejected(session, create, "request_already_ticketed")
+    check_send(session, warehouse, receiver, ticket)
+    assert sources() == debited and warehouse_quantity(session, row.balance) == current
+    for actual in sorted({total, max(1, total - 1)}):
+        receipt = receive(session, receiver, ticket, actual, "少收验证" if actual != total else None)
+        assert warehouse_quantity(session, row.balance) == current and sources() == debited
+        assert document_quantity(session, receiver, ticket) == 0
+        assert session.execute(text("""
+            SELECT COALESCE(sum(quantity_delta) FILTER (WHERE stock_in_operation_id IS NOT NULL), 0),
+                   sum(receipt_lost_quantity)
+            FROM operation_ledger_line WHERE ledger_no=:receipt
+        """), {"receipt": receipt}).one() == (actual, total - actual)
+        cannot_cancel(session, receiver, ticket)
+        undo(session, receiver, receipt)
+        assert document_quantity(session, receiver, ticket, sent=True) == total
+        assert warehouse_quantity(session, row.balance) == current and sources() == debited
+    cancel(session, receiver, ticket)
+    assert warehouse_quantity(session, row.balance) == current + total and sources() == restored
+    assert document_quantity(session, warehouse, ticket) == 0
+    print("PASS migrated and new warehouse issues, send, receive, undo and cancellation", number, total)
+
+
 def check_requisition(session, warehouse, policy, intake, target):
     credit = source(session, intake)
+    original = warehouse_quantity(session, credit.stock_in_warehouse_id)
     receiver = actor(session, "machining", p.HANDOFF_VIEW, p.REQUEST_CREATE, p.HANDOFF_RECEIVE)
     viewer = actor(session, "warehouse")
     blocked(session, viewer, intake)
@@ -234,7 +473,7 @@ def check_requisition(session, warehouse, policy, intake, target):
         "stock_in_warehouse_id": credit.stock_in_warehouse_id, "quantity": 1,
     }])
     opened = operate(session, receiver, "material_request_create", lambda journal: {
-        **materials.create_material_request(session, journal, receiver, request, policy.request), "ledger": journal.no,
+        **materials.create_material_request(session, journal, receiver, request, policy), "ledger": journal.no,
     })
     assert preview_reversal(session, receiver, opened["ledger"])["quantity"] == 1
     request_no = opened["data"]["record_no"]
@@ -246,32 +485,34 @@ def check_requisition(session, warehouse, policy, intake, target):
         })
         assert preview_reversal(session, warehouse, ticket["ledger"])["quantity"] == 1
         handoff = ticket["data"]["record_no"]
-        expect_rejected(session, lambda: receive(session, receiver, handoff), "document_not_sent")
+        assert warehouse_quantity(session, credit.stock_in_warehouse_id) == original - 1
         check_send(session, warehouse, receiver, handoff)
-        check_ticket(session, warehouse, handoff, "pending", ticket["ledger"])
+        check_ticket(session, warehouse, handoff, "pending", sender=True)
         check_ticket(session, receiver, handoff, "pending")
         blocked(session, viewer, ticket["ledger"])
         blocked(session, receiver, opened["ledger"])
         blocked(session, warehouse, intake)
         for _ in range(2):
-            assert source(session, intake).reserved_quantity == 1
+            assert warehouse_quantity(session, credit.stock_in_warehouse_id) == original - 1
+            assert document_quantity(session, receiver, handoff, sent=True) == 1
             received = receive(session, receiver, handoff)
-            assert source(session, intake).reserved_quantity == 0
-            assert source(session, intake).remaining_quantity == credit.remaining_quantity - 1
+            assert document_quantity(session, receiver, handoff) == 0
+            assert warehouse_quantity(session, credit.stock_in_warehouse_id) == original - 1
             cannot_cancel(session, receiver, handoff)
             blocked(session, warehouse, ticket["ledger"])
             undo(session, receiver, received)
-            assert source(session, intake).remaining_quantity == credit.remaining_quantity
-            assert source(session, intake).reserved_quantity == 1
+            assert warehouse_quantity(session, credit.stock_in_warehouse_id) == original - 1
+            assert document_quantity(session, receiver, handoff, sent=True) == 1
         cancel(session, receiver, handoff)
         check_ticket(session, warehouse, handoff, "cancelled")
-        assert source(session, intake).reserved_quantity == 0
+        assert warehouse_quantity(session, credit.stock_in_warehouse_id) == original
+        assert source(session, intake).remaining_quantity == credit.remaining_quantity
     undo(session, receiver, opened["ledger"])
-    print("PASS requisition, repeated creation, confirmation, cancellation, authorization and reservation restoration")
+    print("PASS requisition, repeated creation, confirmation, cancellation, authorization and physical stock restoration")
 
 
 def check_inbound(session, qc, binding, config):
-    warehouse = actor(session, "warehouse", p.HANDOFF_RECEIVE, p.REQUEST_TICKET, p.HANDOFF_CONFIRM, p.HANDOFF_VIEW)
+    warehouse = actor(session, "warehouse", p.STOCK_RECEIVE, p.REQUEST_TICKET, p.HANDOFF_VIEW)
     policy = MaterialPolicy(session, bin_codes=("WH-01",))
     destination, = materials.result_destination_options(session, qc, binding, "passed", policy.destinations)["data"]
     payload = InboundHandoffInput(result_no=binding.result_no, result_type="passed", warehouse_code="WH-01",
@@ -282,7 +523,7 @@ def check_inbound(session, qc, binding, config):
     })
     handoff = inbound["data"]["record_no"]
     check_send(session, qc, warehouse, handoff)
-    pending = check_ticket(session, qc, handoff, "pending", inbound["ledger"])
+    pending = check_ticket(session, qc, handoff, "pending", sender=True)
     actual = pending.lines[0].quantity - 1
     received = receive(session, warehouse, handoff, actual, "入库少一件")
     confirmed = check_ticket(session, actor(session, "warehouse", p.HANDOFF_VIEW), handoff, "confirmed")
@@ -349,20 +590,11 @@ def check_qc(session, stamp, qc, binding, config, receipt):
     inspected = execution.discover_execution(session, result_no=result["record_no"])
     check_inbound(session, qc, inspected, config)
     transfer = operate(session, operator, "qc_direct_transfer_create", lambda journal: {
-        **execution.create_result_transfer(session, journal, operator, inspected, "repair"), "ledger": journal.no,
+        **execution.create_result_transfer(session, journal, operator, inspected), "ledger": journal.no,
     })
     blocked(session, operator, result["ledger"])
-    unsent = execution.discover_execution(session, move_no=transfer["record_no"])
-    expect_rejected(session, lambda: operate(session, stamp, "qc_direct_transfer_receive", lambda journal:
-        execution.receive_result_transfer(session, journal, stamp, unsent, receipt_input(2))), "document_not_sent")
-    with session.begin_nested() as trial:
-        operate(session, operator, "document_send", lambda journal: materials.send_document(
-            session, journal, operator, transfer["record_no"],
-        ))
-        check_ticket(session, stamp, transfer["record_no"], "pending")
-        trial.rollback()
     check_send(session, qc, stamp, transfer["record_no"])
-    check_ticket(session, qc, transfer["record_no"], "pending", transfer["ledger"])
+    check_ticket(session, qc, transfer["record_no"], "pending", sender=True)
     check_ticket(session, stamp, transfer["record_no"], "pending")
     returned = execution.discover_execution(session, move_no=transfer["record_no"])
     received = operate(session, stamp, "qc_direct_transfer_receive", lambda journal: {
@@ -387,11 +619,14 @@ def check_qc(session, stamp, qc, binding, config, receipt):
     print("PASS QC assignment, scoped result entry and piecework, repair transfer, receipt and repair")
 
 
-def document_quantity(session, who, number):
+def document_quantity(session, who, number, *, sent=None):
     page = CurrentMaterialEnvelope.model_validate(list_current_materials(
         session, who, location_type="document", limit=200,
     ))
-    return sum(row.quantity for row in page.data if row.document_no == number)
+    rows = [row for row in page.data if row.document_no == number]
+    if sent is not None:
+        assert rows and all(row.document_sent == sent for row in rows)
+    return sum(row.quantity for row in rows)
 
 
 def inspection_issued(session, stamp, number):
@@ -402,7 +637,6 @@ def inspection_issued(session, stamp, number):
 def inspect_batch(session, stamp, qc, config, payload):
     ticket = operate(session, stamp, "inspection_send", lambda journal:
         execution.send_main_inspection(session, journal, stamp, config, payload))["record_no"]
-    operate(session, stamp, "document_send", lambda journal: materials.send_document(session, journal, stamp, ticket))
     operate(session, qc, "inspection_receive", lambda journal:
         execution.receive_inspection(session, journal, qc, ticket, receipt_input(payload.quantity)))
     binding = execution.discover_execution(session, inspection_no=ticket)
@@ -450,7 +684,7 @@ def check_grouped_inbound(session, stamp, qc, config, task_id, balance_id):
             SELECT inspection_result_no, quantity FROM material_move_line WHERE move_no=:no
         """), {"no": number}).all()
         assert set(dict(lines)) == set(numbers) and sum(line.quantity for line in lines) == expected[kind]
-        receiver = actor(session, "warehouse", p.HANDOFF_VIEW, p.HANDOFF_RECEIVE, p.HANDOFF_CONFIRM)
+        receiver = actor(session, "warehouse", p.HANDOFF_VIEW, p.STOCK_RECEIVE, p.SCRAP_RECEIVE)
         with session.begin_nested() as trial:
             check_send(session, qc, receiver, number)
             row = check_ticket(session, receiver, number, "pending")
@@ -489,14 +723,14 @@ def check_existing_chain(session, stamp, qc, task_id):
         undo(session, qc, inspection.received_ledger_no)
     binding = execution.discover_execution(session, inspection_no=inspection.no)
     config = execution_configuration(session, task_id)
-    credit = source(session, inspection.created_ledger_no)
-    assert credit.remaining_quantity == credit.reserved_quantity > 0
-    row = check_ticket(session, stamp, binding.inspection_no, "pending", inspection.created_ledger_no)
+    expected_stock = document_quantity(session, stamp, inspection.no, sent=True)
+    assert expected_stock > 0
+    row = check_ticket(session, stamp, binding.inspection_no, "pending", sender=True)
     assert row.no == inspection.no and row.inspection_type == "main"
     assert binding.move_no is None
     assert inspection_issued(session, stamp, inspection.no) == 0
     check_ticket(session, qc, binding.inspection_no, "pending")
-    assert document_quantity(session, stamp, row.no) == document_quantity(session, qc, row.no) == credit.remaining_quantity
+    assert document_quantity(session, stamp, row.no) == document_quantity(session, qc, row.no) == expected_stock
     clerk_id = session.scalar(text("SELECT id FROM users WHERE department_code='stamp' AND position='clerk' LIMIT 1"))
     clerk = OperationActor(clerk_id, "production", "stamp", frozenset([p.HANDOFF_VIEW]), "clerk")
     cannot_cancel(session, clerk, row.no)
@@ -545,7 +779,7 @@ def check_existing_chain(session, stamp, qc, task_id):
     assert sum(line.quantity_delta for line in detail.lines) == -3
     assert session.scalar(text("SELECT sum(receipt_lost_quantity) FROM operation_ledger_line WHERE ledger_no=:no"),
                           {"no": receipt["ledger"]}) == 3
-    assert source(session, inspection.created_ledger_no).remaining_quantity == 0
+    assert document_quantity(session, stamp, inspection.no) == 0
     blocked(session, stamp, inspection.created_ledger_no)
     confirmed = check_ticket(session, qc, binding.inspection_no, "confirmed")
     assert confirmed.receipt_note == "少收三件" and confirmed.lines[0].received_quantity == expected - 3
@@ -561,10 +795,9 @@ def check_existing_chain(session, stamp, qc, task_id):
     assert inspection_issued(session, stamp, inspection.no) == 0
     pending = check_ticket(session, qc, inspection.no, "pending")
     assert pending.receipt_note is None and pending.lines[0].received_quantity is None
-    restored = source(session, inspection.created_ledger_no)
-    assert restored.reserved_quantity == restored.remaining_quantity == credit.remaining_quantity
+    assert document_quantity(session, stamp, inspection.no, sent=True) == expected_stock
     assert source(session, receipt["ledger"]).remaining_quantity == 0
-    print("PASS QC receipt, reservation release and reinstatement")
+    print("PASS QC receipt, document stock restoration")
     number = inspection.created_ledger_no
     for kind in ("inspection_send", "direct_result_record", "execution_complete", "assignment_create"):
         prior = session.execute(text("""
@@ -572,11 +805,15 @@ def check_existing_chain(session, stamp, qc, task_id):
             JOIN material_stock_consumption c ON c.consumer_ledger_line_id=debit.id
             JOIN operation_ledger_line original ON original.id=c.source_ledger_line_id
             JOIN operation_ledger l ON l.no=debit.ledger_no WHERE debit.ledger_no=:number AND l.action_kind=:kind
+            AND original.ledger_no <> debit.ledger_no
         """), {"number": number, "kind": kind}).scalar_one()
         blocked(session, stamp, prior)
         undo(session, stamp, number)
-        assert source(session, number).remaining_quantity == 0
-        assert source(session, prior).remaining_quantity == credit.remaining_quantity
+        assert not session.scalar(text("""
+            SELECT EXISTS(SELECT FROM stock_source_balance b JOIN operation_ledger_line l
+                          ON l.id=b.source_ledger_line_id WHERE l.ledger_no=:number AND b.remaining_quantity>0)
+        """), {"number": number})
+        assert source(session, prior).remaining_quantity == expected_stock
         if kind == "inspection_send":
             with session.begin_nested() as trial:
                 check_grouped_inbound(session, stamp, qc, config, task_id, source(session, prior).stock_in_operation_id)
@@ -606,7 +843,8 @@ def check_stamp_output(session, stamp, task_id):
     with session.begin_nested() as trial:
         feed(1)
         ticket = output(limit - 1)
-        check_ticket(session, stamp, ticket["record_no"], "unsent")
+        check_ticket(session, stamp, ticket["record_no"], "pending", sender=True)
+        assert document_quantity(session, stamp, ticket["record_no"], sent=True) == limit - 1
         expect_rejected(session, lambda: feed(1), "stamp_input_exceeded")
         expect_rejected(session, lambda: output(1), "stamp_input_exceeded")
         cancel(session, stamp, ticket["record_no"])
@@ -616,9 +854,10 @@ def check_stamp_output(session, stamp, task_id):
 
 
 def check_production(session, task_id):
-    stamp = actor(session, "stamp", p.HANDOFF_VIEW, p.STAMP_INPUT, p.STAMP_OUTPUT, p.GRIND_ASSIGN, p.GRIND_ISSUE, p.MATERIAL_VIEW, p.REPAIR_RECEIVE)
+    stamp = actor(session, "stamp", p.HANDOFF_VIEW, p.STAMP_INPUT, p.STAMP_OUTPUT, p.GRIND_ASSIGN, p.GRIND_ISSUE,
+                  p.GRIND_RESULT, p.MAIN_INSPECTION, p.MATERIAL_VIEW, p.RETURN_RECEIVE, p.REPAIR_ASSIGN)
     qc = actor(session, "qc", p.HANDOFF_VIEW, p.QC_RECEIVE, p.QC_HISTORY, p.QC_ASSIGN,
-               p.QC_INSPECT, p.QC_REINSPECT, p.QC_REPAIR_ORIGINAL, p.QC_GOOD, p.QC_SCRAP, p.HANDOFF_CONFIRM)
+               p.QC_INSPECT, p.QC_REINSPECT, p.RETURN_CREATE, p.QC_SCRAP, p.QC_IN, p.TODO_VIEW)
     if stamp_input_totals(session, {task_id})[task_id]:
         check_existing_chain(session, stamp, qc, task_id)
     elif not stamp_output_totals(session, {task_id}):
@@ -672,10 +911,8 @@ def check_production(session, task_id):
             blocked(session, stamp, ledger)
             ticket = execution.discover_execution(session, inspection_no=sent["record_no"]).inspection_no
             assert ticket == sent["record_no"]
-            expect_rejected(session, lambda: operate(session, qc, "inspection_receive", lambda journal:
-                execution.receive_inspection(session, journal, qc, ticket, receipt_input(3))), "document_not_sent")
             check_send(session, stamp, qc, ticket)
-            row = check_ticket(session, stamp, ticket, "pending", sent["ledger"])
+            row = check_ticket(session, stamp, ticket, "pending", sender=True)
             assert row.inspection_type == "process" and row.assignment_no == job["record_no"]
             cancel(session, stamp, ticket)
             check_ticket(session, qc, ticket, "cancelled")
@@ -699,7 +936,7 @@ def check_production(session, task_id):
 
 def check_shipment(session, task_id):
     warehouse = actor(session, "warehouse", p.WAREHOUSE_SALE_CONFIRM, p.WAREHOUSE_SALE_CANCEL)
-    business = actor(session, None, "sales:add")
+    business = actor(session, None, "sales:add", p.SALES_LEDGER)
     task = execution_configuration(session, task_id).task
     order = lock_open_order(session, "order01", purpose="shipment")
     item_id = session.execute(text("SELECT id FROM customer_order_item WHERE order_no='order01'")).scalar_one()
@@ -767,6 +1004,12 @@ def check_shipment(session, task_id):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--requisition", help="Only check an existing single-line, open warehouse issue document")
+    parser.add_argument("--mixed-return", help="Check an unclaimed process inspection result with both categories")
+    parser.add_argument("--internal", type=int, nargs=2, metavar=("BALANCE", "TARGET"),
+                        help="Check a transfer between adjacent workshop tasks with available stock")
+    options = parser.parse_args()
     if os.getenv("APP_ENV") != "development" or not __debug__:
         raise SystemExit("Requires development configuration and enabled assertions")
     registered_schema()
@@ -774,13 +1017,20 @@ if __name__ == "__main__":
         try:
             if session.get_bind().url.host != "db" or session.scalar(text("SELECT current_database()")) != "zzmes":
                 raise SystemExit("Requires the local Docker development database")
-            task_id = session.execute(text("""
-                SELECT id FROM operation_task WHERE department_code='stamp' AND product_code='Z8739'
-                AND process_set_id IS NOT NULL
-            """)).scalar_one()
             check_multiple_receipt_lines()
-            check_production(session, task_id)
-            check_shipment(session, task_id)
+            if options.internal:
+                check_internal(session, *options.internal)
+            elif options.mixed_return:
+                check_mixed_return(session, options.mixed_return)
+            elif options.requisition:
+                check_pending_requisition(session, options.requisition)
+            else:
+                task_id = session.execute(text("""
+                    SELECT id FROM operation_task WHERE department_code='stamp' AND product_code='Z8739'
+                    AND process_set_id IS NOT NULL
+                """)).scalar_one()
+                check_production(session, task_id)
+                check_shipment(session, task_id)
         finally:
             session.rollback()
             print("Rolled back development test transaction")

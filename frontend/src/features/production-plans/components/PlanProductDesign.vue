@@ -16,7 +16,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const result = await queryProductEdition(props.item, signal)
+    const result = await queryProductEdition(props.item, signal, 'dialog')
     if (!signal.aborted) design.value = result
   } catch (cause) {
     if (!signal.aborted) error.value = getApiErrorDetail(cause)?.message || '计划产品设计加载失败'

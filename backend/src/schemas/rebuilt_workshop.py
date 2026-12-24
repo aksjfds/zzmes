@@ -23,27 +23,65 @@ class DispatchWorkerList(PlanContract):
 
 class InspectionTargetRow(PlanContract):
     qc_task_id: int
-    inspection_type: Literal["process", "main"]
+    inspection_type: Literal["process", "main", "freeze"]
     qc_node_code: str
     workshop_code: str
 
 
-class StampReturn(PlanContract):
+class RepairReceipt(PlanContract):
     result_no: str
     quantity: Quantity
 
 
+class StampReceipt(RepairReceipt):
+    qc_node_code: str
+
+
+class ProcessRepair(RepairReceipt):
+    process_name: str
+    process_workshop: str | None
+
+
+class ActiveRepair(PlanContract):
+    no: str
+    kind: Literal["repair"]
+    repair_mode: Literal["main", "process", "direct"]
+    quantity: Quantity
+    pay_type: Literal["piece", "time"]
+    process_name: str
+    worker_name: str
+    processing_record_no: str | None
+    inspection_no: str | None
+    inspection_sent: bool
+    inspection_targets: list[InspectionTargetRow] | None = None
+
+
+class DispatchComponent(PlanContract):
+    item_code: str
+    item_name: str
+    unit_usage: int
+    quantity: int
+    available: int
+
+
 class DispatchMaterial(PlanContract):
+    components: list[DispatchComponent] = Field(default_factory=list)
+    dispatchable_quantity: int
+    inspectable_quantity: int
+    has_executions: bool
+    active_repair: ActiveRepair | None = None
+    process_repairs: list[ProcessRepair]
     product_name: str
     version: str
     edition: str
-    stamp_returns: list[StampReturn]
+    stamp_returns: list[StampReceipt]
     row_key: str
     completed_processes: list[str]
     remaining_processes: list[str]
     process_names: dict[str, str]
     main_targets: list[InspectionTargetRow]
     main_repair_results: list[str]
+    main_repair_quantities: dict[str, Quantity]
     worker_name: str | None
     id: int
     task_id: int
@@ -55,7 +93,6 @@ class DispatchMaterial(PlanContract):
     work_status: str
     quality_status: str
     quantity: int
-    available_quantity: int
     status: Literal["published", "completed"]
     frozen: bool
     dispatch_ready: bool
@@ -69,6 +106,9 @@ class DispatchMaterialList(PlanContract):
 
 
 class DispatchExecution(PlanContract):
+    process_workshop: str | None
+    inspection_targets: list[InspectionTargetRow] | None = None
+    repair_quantity: Quantity | None = None
     inspection_sent: bool
     can_repair: bool
     repair_mode: Literal["main", "process", "direct"] | None
@@ -133,6 +173,13 @@ class CreateRepairInput(PlanContract):
     extra_items: list[ExtraRepairItem] = Field(default_factory=list, max_length=1000)
 
 
+class FreezeTransferInput(PlanContract):
+    task_id: RowId
+    balance_id: RowId
+    quantity: Quantity
+    qc_node_code: CatalogCode
+
+
 class MainInspectionInput(PlanContract):
     task_id: RowId
     qc_task_id: RowId
@@ -162,7 +209,7 @@ class DirectResultInput(QualityResultInput):
 
 
 class ResultTransferInput(PlanContract):
-    result_type: Literal["passed", "repair"]
+    """The server includes all remaining eligible results on one ticket."""
 
 
 class WorkshopMutationData(PlanContract):
@@ -211,6 +258,10 @@ class RepairList(PlanContract):
 
 
 class InspectionRow(PlanContract):
+    passed_next_step: str | None = None
+    repair_next_step: str | None = None
+    source_operation: str
+    plan_no: str
     frozen: bool
     product_name: str
     product_code: str
@@ -227,7 +278,7 @@ class InspectionRow(PlanContract):
     assignment_no: str | None
     repair_no: str | None
     qc_task_id: int
-    inspection_type: Literal["process", "main"]
+    inspection_type: Literal["process", "main", "freeze"]
     qc_node_code: str
     inspection_workshop_code: str
     quantity: int
@@ -270,14 +321,24 @@ class SourceRow(PlanContract):
     item_code: str
     progress_id: int
     quantity: int
-    reserved_quantity: int
-    available_quantity: int
+
+
+class OutsourceProcessOption(PlanContract):
+    code: str
+    name: str
 
 
 class SourceList(PlanContract):
+    outsource_process: OutsourceProcessOption | None = None
     data: list[SourceRow]
     next_cursor: int | None = None
     converts_components: bool = False
+
+
+class RepairSourceList(SourceList):
+    original_worker_code: str | None
+    original_worker_name: str | None
+    original_process_name: str | None
 
 
 class InspectionDestinationEnvelope(PlanContract):
@@ -293,6 +354,16 @@ class ResultOutputRow(PlanContract):
 
 
 class ResultDetail(PlanContract):
+    created_at: str
+    worker_name: str | None
+    process_name: str | None
+    inspector_name: str | None
+    inspection_no: str | None
+    inspection_type: Literal["main", "process", "freeze"] | None
+    qc_node_code: str | None
+    is_reinspection: bool
+    submitted_quantity: int | None
+    received_quantity: int | None
     no: str
     assignment_no: str | None
     repair_no: str | None

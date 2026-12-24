@@ -52,6 +52,7 @@ class RebuiltWorkerRecord(RebuiltWorkerCreate):
 
 
 class RebuiltProcessRecord(RebuiltProcessCreate):
+    group_code: str | None = None
     workshop_name: str | None
     department_code: str
 

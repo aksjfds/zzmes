@@ -11,7 +11,7 @@ defineProps<{ primary: string; secondary?: string | null }>()
 
 <style scoped>
 .identity { display: grid; grid-template-columns: minmax(0, 1fr); line-height: 1.5; text-align: inherit; }
-.identity > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.identity > * { min-width: 0; overflow-wrap: anywhere; }
 .identity strong { font-weight: 600; color: var(--erp-text); }
 .identity .erp-muted { font-size: 13px; }
 </style>

@@ -1,7 +1,6 @@
 """One worker, one process, immediate delivery; repairs are separate execution facts."""
 
 from collections import defaultdict
-from dataclasses import replace
 
 from domain import permissions as p
 from domain.execution_rules import (
@@ -163,7 +162,7 @@ def repair_receipt_sources(session, result):
     handoffs = tuple(session.scalars(select(MaterialMove).join(
         MaterialMoveLine, MaterialMoveLine.move_no == MaterialMove.no,
     ).where(MaterialMoveLine.inspection_result_no == result.no,
-            MaterialMoveLine.result_type == "repair", MaterialMove.move_type == "repair_transfer").distinct()))
+            MaterialMoveLine.result_type == "repair", MaterialMove.move_type == "return_transfer").distinct()))
     if len(handoffs) != 1 or handoffs[0].received_at is None:
         raise DomainError("repair_receipt_required", "返修料须先由生产方确认接收", status_code=409)
     return live_sources(session, handoffs[0].received_ledger_no, task_id=result.task_id,
@@ -180,27 +179,19 @@ def create_repair(session, journal, actor, binding, config, payload):
         process_code = assignment.process_code
     elif payload.process_code:
         process_code = payload.process_code
+        config.require_outsource_process(process_code)
     else:
         raise DomainError("repair_process_required", "主流程返修请选择实际返修工艺")
     _require_staff(session, actor, task, process_code, payload.worker_code, p.REPAIR_ASSIGN)
-    available = repair_receipt_sources(session, result)
+    sources = repair_receipt_sources(session, result)
     quantity = payload.quantity
-    if (assignment and quantity != sum(row.quantity for row in available)) or quantity > result.repair_quantity:
-        raise DomainError("repair_sources_incomplete", "过程返修须整单办理，主流程返修不能超量")
-    sources = []
-    remaining = quantity
-    for row in available:
+    if quantity != sum(row.quantity for row in sources) or quantity > result.repair_quantity:
+        raise DomainError("repair_sources_incomplete", "请按当前待返修数量一次派完，刷新物料后重试")
+    for row in sources:
         balance = row.balance
         if (balance.department_code != task.department_code or balance.work_status != "pending_repair"
                 or balance.processing_worker_code is not None or balance.inspection_worker_code is not None):
             raise DomainError("repair_source_not_ready", "返修料尚未接收或已被使用")
-        take = min(remaining, row.quantity)
-        sources.append(replace(row, quantity=take))
-        remaining -= take
-        if not remaining:
-            break
-    if remaining:
-        raise DomainError("repair_quantity_exceeded", "可返修数量不足", status_code=409)
     extra_stocks = stock_rows(session, [item.stock_id for item in payload.extra_items])
     for item in payload.extra_items:
         stock = extra_stocks.get(item.stock_id)

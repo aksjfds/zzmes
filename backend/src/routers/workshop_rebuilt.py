@@ -16,10 +16,12 @@ from schemas.rebuilt_workshop import (
     InspectionDestinationEnvelope,
     InspectionList,
     InspectionSendInput,
+    FreezeTransferInput,
     MainInspectionInput,
     QualityAssignmentInput,
     QualityAssignmentList,
     QualityResultInput,
+    RepairSourceList,
     ResultEnvelope,
     ResultTransferInput,
     SourceList,
@@ -79,7 +81,7 @@ def assignment_stock_options(task_id: TaskId, *, user: CurrentUser,
                                              after_id=after_id, limit=limit, balance_id=balance_id)
 
 
-@rebuilt_router.get("/workshop/repairs/stock-options", response_model=SourceList)
+@rebuilt_router.get("/workshop/repairs/stock-options", response_model=RepairSourceList)
 def repair_stock_options(result_no: DocumentNo, *, user: CurrentUser):
     return workshop.repair_source_options(result_no.strip(), actor=_actor(user, p.REPAIR_ASSIGN))
 
@@ -105,6 +107,11 @@ def inspection_options(execution_type: ExecutionType, execution_no: DocumentNo, 
         _reference(execution_type), execution_no.strip(),
         actor=_actor(user, p.REPAIR_RETURN if execution_type == "repair" else p.GRIND_ISSUE),
     )
+
+
+@rebuilt_router.post("/quality/inspections/send-freeze", response_model=WorkshopMutationEnvelope)
+def send_freeze_transfer(payload: FreezeTransferInput, *, user: CsrfUser, request_id: OperationKey):
+    return workshop.send_freeze_transfer(payload, actor=_actor(user, p.FREEZE_TRANSFER), request_id=request_id)
 
 
 @rebuilt_router.post("/quality/inspections/send-main", response_model=WorkshopMutationEnvelope)
@@ -166,8 +173,7 @@ def record_inspection(quality_assignment_no: DocumentNo, payload: QualityResultI
 
 @rebuilt_router.post("/quality/result-transfers", response_model=WorkshopMutationEnvelope)
 def open_result_transfer(result_no: DocumentNo, payload: ResultTransferInput, *, user: CsrfUser, request_id: OperationKey):
-    permission = p.QC_GOOD if payload.result_type == "passed" else p.QC_REPAIR_ORIGINAL
-    return workshop.open_transfer(result_no.strip(), payload, actor=_actor(user, permission), request_id=request_id)
+    return workshop.open_transfer(result_no.strip(), payload, actor=_actor(user, p.RETURN_CREATE), request_id=request_id)
 
 
 @rebuilt_router.get("/quality/results/detail", response_model=ResultEnvelope)
@@ -181,7 +187,7 @@ def result_detail(result_no: DocumentNo, *, user: CurrentUser):
 @rebuilt_router.post("/quality/result-transfers/receive", response_model=WorkshopMutationEnvelope)
 def receive_result_transfer(move_no: DocumentNo, payload: ReceiptInput, *, user: CsrfUser, request_id: OperationKey):
     return workshop.receive_transfer(
-        move_no.strip(), payload, actor=_actor(user, p.TRANSFER_CONFIRM, p.REPAIR_RECEIVE), request_id=request_id,
+        move_no.strip(), payload, actor=_actor(user, p.RETURN_RECEIVE), request_id=request_id,
     )
 
 

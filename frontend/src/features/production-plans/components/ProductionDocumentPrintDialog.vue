@@ -44,6 +44,7 @@ function scan() {
 
 const start = useDialogRequest()
 async function load(purpose: 'read' | 'print' | 'scan') {
+  const dialogLookup = purpose === 'read'
   const signal = start()
   error.value = ''
   busy.value = true
@@ -51,13 +52,13 @@ async function load(purpose: 'read' | 'print' | 'scan') {
     const no = number.value.trim()
     if (kind.value === 'inspection' || kind.value === 'material_move') {
       const response = await service.get<{ data: MaterialDocument }>('/material-documents/detail', {
-        signal, params: { document_no: no, purpose },
+        signal, dialogLookup, params: { document_no: no, purpose },
       })
       if (signal.aborted) return
       material.value = response.data.data
     } else {
       const response = await service.get<{ data: DocumentData }>('/documents/detail', {
-        signal, params: { kind: kind.value, number: no, purpose },
+        signal, dialogLookup, params: { kind: kind.value, number: no, purpose },
       })
       if (signal.aborted) return
       const data = response.data.data
@@ -72,7 +73,7 @@ async function load(purpose: 'read' | 'print' | 'scan') {
     if (purpose === 'print') {
       await nextTick()
       if (signal.aborted) return
-      if (!sheet.value) throw new Error('单据尚未加载完成，请重新查询')
+      if (!sheet.value) throw new Error('单据尚未加载完成，请稍后重试')
       await printElement(sheet.value, no, 'stylesheet')
     }
   } catch (cause) {
@@ -100,16 +101,15 @@ watch(() => [props.kind, props.number], () => {
 <template>
   <DocumentDialog :title="title">
     <template #leading>
-      <ElSpace wrap>
-        <template v-if="!props.number">
-          <ElSelect v-model="kind" :disabled="busy" style="width:160px">
+      <div class="document-tools">
+        <div v-if="!props.number" class="document-lookup">
+          <ElSelect v-model="kind" :disabled="busy">
             <ElOption v-for="(label,key) in documentKinds" :key="key" :label="label" :value="key" />
           </ElSelect>
-          <ElInput v-model="number" style="width:280px" :disabled="busy" placeholder="输入或扫码后回车" @keyup.enter="scan" />
-        </template>
-        <ElButton :loading="busy" :disabled="!number.trim()" @click="load('read')">查询</ElButton>
+          <ElInput v-model="number" :disabled="busy" placeholder="输入或扫码后回车" @keyup.enter="scan" />
+        </div>
         <ElButton type="primary" v-if="auth.hasPermission('document:print')" :disabled="busy || !number.trim()" @click="load('print')">打印单据</ElButton>
-      </ElSpace>
+      </div>
     </template>
     <ElAlert v-if="error" type="error" :title="error" :closable="false" />
     <div v-if="material" ref="sheet">
@@ -123,3 +123,8 @@ watch(() => [props.kind, props.number], () => {
     </div>
   </DocumentDialog>
 </template>
+
+<style scoped>
+.document-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 100%; }
+.document-lookup { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); width: min(448px, 100%); gap: 8px; }
+</style>

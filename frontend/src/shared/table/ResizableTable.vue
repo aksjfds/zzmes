@@ -45,9 +45,6 @@ defineExpose({ clearSelection: () => table.value?.clearSelection() })
     ref="table"
     :border="true"
     stripe
-    show-overflow-tooltip
-    tooltip-effect="light"
-    :tooltip-options="{ popperClass: 'erp-table-overflow' }"
     @header-dragend="saveWidth"
   >
     <template v-for="(_, name) in $slots" #[name]="slotProps">

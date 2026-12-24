@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from domain.errors import DomainViolation
-from domain.material_moves import warehouse_purpose
+from domain.material_moves import FREEZE_WAREHOUSE, warehouse_purpose
 from domain.material_routes import MaterialEntry, compile_material_routes
 from modules.engineering.node_api import planning_nodes
 from modules.engineering.rebuilt_planning_api import (
@@ -56,12 +56,27 @@ class MaterialPolicy:
 
     def eligible(self, stock, progress, task):
         if ((stock.product_code, stock.version, stock.edition) != (task.product_code, task.version, task.edition)
-                or task.department_code in {"qc", "warehouse", "purchase"} or task.node_code in progress.completed_operations
-                or progress.entry_point_code is None):
+                or task.department_code in {"qc", "warehouse", "purchase"}):
+            return False
+        if progress.freeze_task_id is not None:
+            return progress.freeze_task_id == task.id and progress.route_id == task.route_id
+        if task.department_code == "stamp" or task.node_code in progress.completed_operations or progress.entry_point_code is None:
             return False
         route = self.route(task)
         return (task.node_code, task.item_code) in route.eligible_stock_tasks(self.entry(task, progress, stock.item_code),
                                                                            stock.item_code)
+
+    def request_limits(self, task):
+        route = self.route(task)
+        limits = {task.item_code: task.task_quantity}
+        node = route.nodes.get(task.node_code)
+        if node and node.assembly_code == task.item_code:
+            components = route.design.assemblies.get(task.item_code)
+            if not components:
+                raise DomainError("execution_assembly_bom_missing", "组装节点缺少实际装配体BOM")
+            for part in components:
+                limits[part.item_code] = task.task_quantity * part.usage_quantity
+        return limits
 
     def request(self, stock, progress, task):
         if not self.eligible(stock, progress, task):
@@ -78,6 +93,10 @@ class MaterialPolicy:
             raise DomainError("material_transfer_qc_required", "移料前须先完成主流程质检")
 
     def inbound(self, task, inspection, stock, progress, quantity, entry_point_code):
+        if inspection.inspection_type == "freeze":
+            if entry_point_code is not None or task.id != inspection.task_id or task.route_id != progress.route_id:
+                raise DomainError("freeze_inbound_invalid", "冻结转仓须保留原任务和加工进度")
+            return stock.item_code, replace(progress, freeze_task_id=task.id), "material"
         route = self.route(task)
         context = self.context(task)
         quality = next((row for row in context.tasks if row.id == inspection.qc_task_id), None)
@@ -114,6 +133,9 @@ class MaterialPolicy:
         if kind == "scrap":
             return [{"entry_point_code": None, "target_item_code": stock.item_code,
                      "warehouse_codes": [code for code in self.bin_codes if warehouse_purpose(code) == "scrap"]}]
+        if inspection and inspection.inspection_type == "freeze":
+            return [{"entry_point_code": None, "target_item_code": stock.item_code,
+                     "warehouse_codes": [FREEZE_WAREHOUSE]}] if FREEZE_WAREHOUSE in self.bin_codes else []
         route, context = self.route(task), self.context(task)
         if kind == "internal":
             options = []

@@ -4,7 +4,7 @@ CREATE TABLE inspection (
     sent_by BIGINT,
     sent_at TIMESTAMPTZ,
     sent_ledger_no TEXT,
-    CONSTRAINT ck_inspection_send CHECK ((sent_by IS NULL) = (sent_at IS NULL) AND (sent_at IS NULL) = (sent_ledger_no IS NULL) AND sent_at >= created_at AND (received_at IS NULL OR (sent_at IS NOT NULL AND received_at >= sent_at))),
+    CONSTRAINT ck_inspection_send CHECK ((sent_by IS NULL) = (sent_at IS NULL) AND (sent_at IS NULL) = (sent_ledger_no IS NULL) AND (sent_at IS NOT NULL OR reversed_by IS NOT NULL) AND sent_at >= created_at AND (received_at IS NULL OR (sent_at IS NOT NULL AND received_at >= sent_at))),
     received_quantity BIGINT,
     CONSTRAINT ck_inspection_received_quantity CHECK ((received_at IS NULL) = (received_quantity IS NULL) AND received_quantity BETWEEN 1 AND quantity),
     received_by BIGINT,
@@ -29,7 +29,7 @@ CREATE TABLE inspection (
     CONSTRAINT ck_inspection_btrim_1 CHECK (btrim(no) <> ''),
     CONSTRAINT uq_inspection_no_processing_record_no UNIQUE (no, processing_record_no),
     CONSTRAINT ck_inspection_quantity CHECK (quantity BETWEEN 1 AND 9007199254740991),
-    CONSTRAINT ck_inspection_type CHECK ((inspection_type = 'process' AND processing_record_no IS NOT NULL AND task_id = qc_task_id) OR (inspection_type = 'main' AND task_id <> qc_task_id))
+    CONSTRAINT ck_inspection_type CHECK ((inspection_type = 'process' AND processing_record_no IS NOT NULL AND task_id = qc_task_id) OR (inspection_type = 'main' AND task_id <> qc_task_id) OR (inspection_type = 'freeze' AND task_id = qc_task_id))
 );
 CREATE INDEX idx_inspection_sent_ledger ON inspection (sent_ledger_no) WHERE sent_ledger_no IS NOT NULL;
 CREATE INDEX idx_inspection_received_by ON inspection (received_by) WHERE received_by IS NOT NULL;

@@ -8,7 +8,7 @@ type DetailEnvelope = { data: ProductEditionDetail }
 
 export async function queryCustomerCodes(customer_code: string, keyword: string, signal: AbortSignal) {
   const response = await service.get<{ data: ProductChoice[] }>('/products/customer-codes', {
-    params: { customer_code, keyword, limit: 100 }, signal,
+    params: { customer_code, keyword, limit: 100 }, signal, catalogLookup: true,
   })
   return response.data.data
 }
@@ -23,7 +23,7 @@ export async function queryProducts(
   published_only = false, options?: ProductDirectoryOptions,
 ) {
   const response = await service.get<{ data: ProductSummary[]; total: number }>('/products', {
-    params: { page, page_size: pageSize, keyword, customer_code, published_only, ...options },
+    catalogLookup: published_only, params: { page, page_size: pageSize, keyword, customer_code, published_only, ...options },
   })
   return { items: response.data.data, total: response.data.total }
 }
@@ -32,8 +32,8 @@ function editionParams({ product_code, version, edition }: ProductEditionKey) {
   return { product_code, version, edition }
 }
 
-export async function queryProductEdition(key: ProductEditionKey, signal?: AbortSignal) {
-  const response = await service.get<DetailEnvelope>('/products/detail', { params: editionParams(key), signal })
+export async function queryProductEdition(key: ProductEditionKey, signal?: AbortSignal, lookup?: 'catalog' | 'dialog') {
+  const response = await service.get<DetailEnvelope>('/products/detail', { params: editionParams(key), signal, catalogLookup: lookup === 'catalog', dialogLookup: lookup === 'dialog' })
   return response.data.data
 }
 

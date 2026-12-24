@@ -6,12 +6,12 @@ export const documentKinds = {
   material_request: '领料申请单', material_move: '物料单据', sales_shipment: '销售出库单',
 }
 export type DocumentKind = keyof typeof documentKinds
-export const ledgerKinds = { ...documentKinds, manual_stock: '登记入库', purchase_receipt: '外购入库', stamp_input: '冲压投料', test_opening: '测试期初' } as const
+export const ledgerKinds = { ...documentKinds, stock_adjustment: '库存调整', manual_stock: '登记入库', purchase_receipt: '外购入库', stamp_input: '冲压投料', test_opening: '测试期初' } as const
 const actions: Record<string, string> = {
-  operation_reverse: '撤回操作', document_send: '发出单据', document_cancel: '取消单据',
+  operation_reverse: '撤回操作', document_send: '发出单据', document_stock_opening: '在单物料转入', document_cancel: '取消单据',
   manual_stock: '登记入库', purchase_receipt: '外购入库',
   stamp_input: '生产投料', stamp_output: '冲压出料', stamp_reinspect: '冲压复检',
-  execution_complete: '加工结算',
+  execution_complete: '加工结算', freeze_transfer: '冻结转仓',
   assignment_create: '派工', direct_result_record: '录入', inspection_receive: '送检接收',
   inspection_result_record: '录入结果', inspection_send: '送检开单', quality_assignment_create: '派检',
   material_move_inbound_create: '入库开单', material_move_internal_create: '移料开单',
@@ -44,8 +44,8 @@ export type Operation = {
 }
 export type Line = {
   id: number; line_no: number; stock_in_operation_id: number | null; stock_in_warehouse_id: number | null
-  stock_in_transit_id: number | null; order_item_id: number | null; reservation_id: number | null
-  receipt_lost_quantity: number; quantity_delta: number; reserved_quantity_delta: number; delivered_quantity_delta: number
+  stock_in_document_id: number | null; order_item_id: number | null; receipt_item_id: number | null
+  receipt_lost_quantity: number; quantity_delta: number; delivered_quantity_delta: number
 }
 export type MaterialEdge = {
   id: number; source_ledger_line_id: number; consumer_ledger_line_id: number; output_ledger_line_id: number | null; quantity: number
@@ -90,33 +90,44 @@ const stages: Record<string, string> = {
 function movementTypes(action: string) {
   switch (action) {
     case 'material_move_inbound_create': return ['warehouse_in', 'scrap_in']
-    case 'qc_direct_transfer_create': return ['passed_transfer', 'repair_transfer']
+    case 'qc_direct_transfer_create': return ['return_transfer']
     case 'document_cancel': return Object.keys(moveLabels)
     default: return []
   }
 }
 
-export function actionLabel(row: Pick<LedgerRow, 'action_kind' | 'record_kind' | 'move_type'>) {
+function moveLabel(kind: string, department: string | null) {
+  if (kind === 'requisition' && department === 'warehouse') return '发料'
+  return moveLabels[kind as keyof typeof moveLabels]
+}
+
+export function actionLabel(row: Pick<LedgerRow, 'action_kind' | 'record_kind' | 'move_type' | 'department_code'>) {
+  if (row.action_kind === 'material_move_requisition_create' && row.department_code === 'warehouse') return '发料开单'
   const kind = row.record_kind === 'inspection' ? 'inspection' : row.move_type
-  const label = kind && moveLabels[kind as keyof typeof moveLabels]
+  const label = kind && moveLabel(kind, row.department_code)
   if (label && handoffActions.has(row.action_kind)) return label
   const stage = stages[row.action_kind]
   return label && stage ? label + stage : operationLabel(row.action_kind)
 }
 
 type ActionOption = { label: string; filters: { action_kind: string; move_type?: string } | { handoff_only: true; move_type: string } }
-export const actionOptions = new Map<string, ActionOption>()
-for (const [move_type, label] of Object.entries(moveLabels)) {
-  actionOptions.set('handoff/' + move_type, { label, filters: { handoff_only: true, move_type } })
-}
-for (const [action_kind, label] of Object.entries(actions)) {
-  if (handoffActions.has(action_kind)) continue
-  const types = movementTypes(action_kind)
-  if (!types.length) actionOptions.set(action_kind, { label, filters: { action_kind } })
-  for (const move_type of types) {
-    actionOptions.set(action_kind + '/' + move_type, {
-      label: actionLabel({ action_kind, move_type, record_kind: move_type === 'inspection' ? 'inspection' : 'material_move' }),
-      filters: { action_kind, move_type },
+export function ledgerActionOptions(department: string | null) {
+  const options = new Map<string, ActionOption>()
+  for (const move_type of Object.keys(moveLabels)) {
+    options.set('handoff/' + move_type, {
+      label: moveLabel(move_type, department), filters: { handoff_only: true, move_type },
     })
   }
+  for (const action_kind of Object.keys(actions)) {
+    if (handoffActions.has(action_kind)) continue
+    const types = movementTypes(action_kind)
+    for (const move_type of types.length ? types : [null]) {
+      const record_kind = move_type === 'inspection' ? 'inspection' : 'material_move'
+      options.set(move_type ? action_kind + '/' + move_type : action_kind, {
+        label: actionLabel({ action_kind, move_type, record_kind, department_code: department }),
+        filters: move_type ? { action_kind, move_type } : { action_kind },
+      })
+    }
+  }
+  return options
 }

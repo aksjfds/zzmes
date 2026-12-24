@@ -1,5 +1,9 @@
+def requires_production_scope(department, position):
+    return bool(department) and (position == 'clerk' or (position == 'supervisor' and department == 'polishing'))
+
+
 class ProductionScope(str):
-    """Department scope carrying a clerk's operation-node and workshop grants."""
+    """Department scope carrying an account's operation-node and workshop grants."""
 
     def __new__(cls, department, operation_node_codes, workshop_codes):
         scope = super().__new__(cls, department)

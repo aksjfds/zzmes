@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RefreshButton from '@/shared/layout/RefreshButton.vue'
+import { useRefreshCooldown } from '@/shared/layout/useRefreshCooldown'
 import ProductCell from './ProductCell.vue'
 import { DialogSection, DialogSummary, ComplexFormDialog } from '@/shared/dialog'
 import { showActionError } from '@/shared/feedback/actionMessage'
@@ -77,6 +79,8 @@ async function confirm() {
 
 onMounted(load)
 onBeforeUnmount(() => { active = false })
+
+const refreshCooldown = useRefreshCooldown()
 </script>
 
 <template>
@@ -106,11 +110,10 @@ onBeforeUnmount(() => { active = false })
     <ElAlert v-if="error" :title="error" type="error" :closable="false" />
     <template #leading>
       <strong>合计 {{ total }} 件</strong>
-      <ElButton v-if="canViewStock && !loading && !readError && (shortage || error)" link type="primary" :disabled="saving" @click="load">
-        刷新库存
-      </ElButton>
+      <RefreshButton v-if="canViewStock && !loading && !readError && (shortage || error)" link type="primary" :disabled="saving" :cooldown="refreshCooldown" @refresh="load">刷新库存</RefreshButton>
     </template>
     <template #footer>
+      <slot name="document" :saving="saving" />
       <ElButton :loading="saving" :disabled="!ready" type="primary" @click="confirm">确认出库</ElButton>
     </template>
   </ComplexFormDialog>

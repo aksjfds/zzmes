@@ -3,7 +3,7 @@ import { outsourceNodeLabel, outsourceProcessOf } from '@/shared/outsourcing/pro
 import { PROCESS_FLOW_SCHEMA_VERSION, type FlowNode, type InspectionType } from '@/shared/process-flow/types'
 import type { ProcessFlow, ProductEditionDetail, ProductRoute, RouteNode } from './types'
 
-const inspectionCodes: Record<InspectionType, string> = {
+export const inspectionCodes: Record<InspectionType, string> = {
   IQC: 'OP-QC-IQC', IPQC: 'OP-QC-IPQC', FQC: 'OP-QC-FQC', OQC: 'OP-QC-OQC', 线检: 'OP-QC-LINE',
 }
 const inspectionTypes = new Map(Object.entries(inspectionCodes).map(([type, code]) => [code, type as InspectionType]))

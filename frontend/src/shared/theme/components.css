@@ -82,11 +82,12 @@
 :root .el-table td.el-table__cell { padding: 9px 0; border-color: transparent !important; }
 :root .el-table :is(th, td).el-table__cell > .cell {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-overflow: clip;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: anywhere;
 }
-/* Keep the lifted input border inside the cell's ellipsis clip. */
+/* Give focused controls room for their lifted border. */
 :root .el-table :is(th, td).el-table__cell > .cell:has(:where(.el-input__wrapper, .el-select__wrapper, .el-textarea__inner, .el-input-number)) {
   padding-block: var(--erp-control-lift);
 }
@@ -108,7 +109,56 @@
 :root .el-table td.data-secondary .cell { color: var(--erp-text-secondary); font-size: 13px; }
 :root .el-table--small td.el-table__cell { padding: 6px 0; }
 :root .el-table .el-button.is-link { max-width: 100%; margin-left: 0; margin-right: 8px; }
-:root .el-table .el-button.is-link > span { overflow: hidden; text-overflow: ellipsis; }
+/* Keep tags together and allow access to both ends of a narrowed column. */
+:root .el-table .cell :is(.el-tag, .el-tag__content) {
+  flex: none;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  justify-content: center;
+  text-align: center;
+}
+:root .el-table .cell:has(> .el-tag),
+:root .el-table .cell .table-tags {
+  text-align: center;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+:root .el-table .cell:has(> .el-tag + .el-tag),
+:root .el-table .cell .table-tags {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: safe center;
+  gap: 4px;
+}
+:root .el-table .cell :is(.el-button.is-link, .el-button.is-text) {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+:root .el-table .cell :is(.el-button.is-link, .el-button.is-text) > span {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* Keep each action together when possible, including in resized or nested tables. */
+:root .el-table td.el-table__cell.table-actions > .cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 10px;
+}
+:root .el-table :is(th, td).el-table__cell.table-actions > .cell {
+  padding-inline: min(8px, 10%);
+}
+:root .el-table td.table-actions .cell :is(.plan-action, .el-dropdown, .el-button.is-link) {
+  min-width: 0;
+  max-width: 100%;
+  margin-inline: 0;
+}
 :root .el-table__empty-block { min-height: 120px; }
 :root .el-table__empty-text { width: auto; padding: 24px; line-height: 1.6; color: var(--erp-text-muted); }
 
@@ -159,11 +209,6 @@
 :root .el-drawer__footer { padding: 16px 24px; border-top: 1px solid var(--erp-border); background: var(--erp-surface); }
 
 :root .el-popper { max-width: calc(100vw - 24px); }
-:root .el-popper.erp-table-overflow {
-  max-width: min(480px, calc(100vw - 24px));
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 :root .el-popper.is-light,
 :root .el-dropdown-menu,
 :root .el-select-dropdown,

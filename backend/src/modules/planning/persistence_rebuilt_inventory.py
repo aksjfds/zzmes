@@ -97,6 +97,8 @@ class StockProgress(Base):
         ),
         UniqueConstraint("id", "stock_id", name="uq_stock_progress_id_stock_id"),
         UniqueConstraint("id", "route_id", name="uq_stock_progress_id_route_id"),
+        ForeignKeyConstraint(["freeze_task_id"], ["operation_task.id"], name="fk_stock_progress_freeze_task_id"),
+        Index("idx_stock_progress_freeze_task_id", "freeze_task_id", postgresql_where=text("freeze_task_id IS NOT NULL")),
         UniqueConstraint("id", "process_task_id", name="uq_stock_progress_id_process_task_id"),
         CheckConstraint("octet_length(content_digest) = 32", name="ck_stock_progress_octet_length_9"),
         CheckConstraint(
@@ -133,6 +135,7 @@ class StockProgress(Base):
     stock_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     route_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     process_task_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    freeze_task_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     entry_point_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     entry_node_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     preparation_first_node_code: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -229,10 +232,6 @@ class StockInOperation(Base):
         ),
         CheckConstraint("quantity BETWEEN 0 AND 9007199254740991", name="ck_stock_in_operation_quantity_9"),
         CheckConstraint(
-            "reserved_quantity BETWEEN 0 AND quantity",
-            name="ck_stock_in_operation_reserved_quantity_10",
-        ),
-        CheckConstraint(
             "num_nonnulls(processing_worker_code, inspection_worker_code) <= 1",
             name="ck_stock_in_operation_num_nonnulls_11",
         ),
@@ -290,7 +289,6 @@ class StockInOperation(Base):
     work_status: Mapped[str] = mapped_column(Text, nullable=False)
     quality_status: Mapped[str] = mapped_column(Text, nullable=False)
     quantity: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
-    reserved_quantity: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
 
 
 class StockInWarehouse(Base):
@@ -317,10 +315,6 @@ class StockInWarehouse(Base):
         ),
         CheckConstraint("quantity BETWEEN 0 AND 9007199254740991", name="ck_stock_in_warehouse_quantity_6"),
         CheckConstraint(
-            "reserved_quantity BETWEEN 0 AND quantity",
-            name="ck_stock_in_warehouse_reserved_quantity_7",
-        ),
-        CheckConstraint(
             "quality_status IN ('unclassified', 'passed', 'repair', 'scrap')",
             name="ck_stock_in_warehouse_quality_status_8",
         ),
@@ -338,110 +332,6 @@ class StockInWarehouse(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, nullable=False)
     stock_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     warehouse_code: Mapped[str] = mapped_column(Text, nullable=False)
-    progress_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    quality_status: Mapped[str] = mapped_column(Text, nullable=False)
-    quantity: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
-    reserved_quantity: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
-
-
-class StockInTransit(Base):
-    __tablename__ = "stock_in_transit"
-    __table_args__ = (
-        ForeignKeyConstraint(
-            ["move_line_id"],
-            ["material_move_line.id"],
-            name="fk_stock_in_transit_move_line_id",
-        ),
-        ForeignKeyConstraint(["stock_id"], ["stock.id"], name="fk_stock_in_transit_stock_id"),
-        ForeignKeyConstraint(
-            ["source_task_id"],
-            ["operation_task.id"],
-            name="fk_stock_in_transit_source_task_id",
-        ),
-        ForeignKeyConstraint(
-            ["target_task_id"],
-            ["operation_task.id"],
-            name="fk_stock_in_transit_target_task_id",
-        ),
-        ForeignKeyConstraint(
-            ["source_warehouse_code"],
-            ["warehouse_bin.code"],
-            name="fk_stock_in_transit_source_warehouse_code",
-        ),
-        ForeignKeyConstraint(
-            ["target_warehouse_code"],
-            ["warehouse_bin.code"],
-            name="fk_stock_in_transit_target_warehouse_code",
-        ),
-        ForeignKeyConstraint(
-            ["progress_id","stock_id"],
-            ["stock_progress.id","stock_progress.stock_id"],
-            name="fk_stock_in_transit_progress_id_stock_id",
-        ),
-        UniqueConstraint("move_line_id", name="uq_stock_in_transit_move_line_id"),
-        UniqueConstraint("id", "stock_id", name="uq_stock_in_transit_id_stock_id"),
-        CheckConstraint("quantity BETWEEN 0 AND 9007199254740991", name="ck_stock_in_transit_quantity_10"),
-        CheckConstraint(
-            "(source_location_type = 'operation' AND source_task_id IS NOT NULL AND "
-            "source_warehouse_code IS NULL) OR (source_location_type = 'warehouse' AND "
-            "source_warehouse_code IS NOT NULL AND source_task_id IS NULL)",
-            name="ck_stock_in_transit_source_location_type_11",
-        ),
-        CheckConstraint(
-            "(target_location_type = 'operation' AND target_task_id IS NOT NULL AND "
-            "target_warehouse_code IS NULL) OR (target_location_type = 'warehouse' AND "
-            "target_warehouse_code IS NOT NULL AND target_task_id IS NULL)",
-            name="ck_stock_in_transit_target_location_type_12",
-        ),
-        CheckConstraint(
-            "quality_status IN ('unclassified', 'passed', 'repair', 'scrap')",
-            name="ck_stock_in_transit_quality_status_15",
-        ),
-        Index(
-            "idx_stock_in_transit_target_task_id_id_active",
-            "target_task_id",
-            "id",
-            postgresql_where=text("quantity > 0 AND target_task_id IS NOT NULL"),
-        ),
-        Index(
-            "idx_stock_in_transit_target_warehouse_code_id_active",
-            "target_warehouse_code",
-            "id",
-            postgresql_where=text("quantity > 0 AND target_warehouse_code IS NOT NULL"),
-        ),
-        Index(
-            "idx_stock_in_transit_source_task_id_active",
-            "source_task_id",
-            postgresql_where=text("source_task_id IS NOT NULL"),
-        ),
-        Index(
-            "idx_stock_in_transit_source_warehouse_code_active",
-            "source_warehouse_code",
-            postgresql_where=text("source_warehouse_code IS NOT NULL"),
-        ),
-        Index("idx_stock_in_transit_progress_id_stock_id", "progress_id", "stock_id"),
-        Index("idx_stock_in_transit_stock_id_id", "stock_id", "id"),
-        Index(
-            "idx_stock_in_transit_target_task_id_reference",
-            "target_task_id",
-            postgresql_where=text("target_task_id IS NOT NULL"),
-        ),
-        Index(
-            "idx_stock_in_transit_target_warehouse_code_reference",
-            "target_warehouse_code",
-            postgresql_where=text("target_warehouse_code IS NOT NULL"),
-        ),
-    )
-
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, nullable=False)
-    move_line_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    stock_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    source_location_type: Mapped[str] = mapped_column(Text, nullable=False)
-    source_task_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    source_warehouse_code: Mapped[str | None] = mapped_column(Text, nullable=True)
-    target_location_type: Mapped[str] = mapped_column(Text, nullable=False)
-    target_task_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    target_warehouse_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     progress_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     quality_status: Mapped[str] = mapped_column(Text, nullable=False)
     quantity: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
@@ -537,6 +427,7 @@ class MaterialMove(Base):
         ),
         CheckConstraint(
             "(sent_by IS NULL) = (sent_at IS NULL) AND (sent_at IS NULL) = (sent_ledger_no IS NULL) "
+            "AND (sent_at IS NOT NULL OR reversed_by IS NOT NULL) "
             "AND sent_at >= created_at AND (received_at IS NULL OR (sent_at IS NOT NULL AND received_at >= sent_at))",
             name="ck_material_move_send",
         ),
@@ -545,7 +436,7 @@ class MaterialMove(Base):
         Index("uq_material_move_request_no", "request_no", unique=True, postgresql_where=text("reversed_by IS NULL")),
         Index("idx_material_move_request_no_history", "request_no"),
         CheckConstraint(
-            "move_type IN ('requisition', 'passed_transfer', 'repair_transfer', "
+            "move_type IN ('requisition', 'return_transfer', "
             "'operation_transfer', 'warehouse_in', 'scrap_in')",
             name="ck_material_move_move_type_8",
         ),
@@ -743,47 +634,6 @@ class MaterialMoveLine(Base):
     result_type: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
-class StockReservation(Base):
-    __tablename__ = "stock_reservation"
-    __table_args__ = (
-        ForeignKeyConstraint(["inspection_no"], ["inspection.no"], name="fk_stock_reservation_inspection"),
-        UniqueConstraint("inspection_no", "source_ledger_line_id", name="uq_stock_reservation_inspection_source"),
-        CheckConstraint("num_nonnulls(move_line_id, inspection_no) = 1", name="ck_stock_reservation_owner"),
-        ForeignKeyConstraint(
-            ["move_line_id"],
-            ["material_move_line.id"],
-            name="fk_stock_reservation_move_line_id",
-        ),
-        ForeignKeyConstraint(
-            ["source_ledger_line_id"],
-            ["operation_ledger_line.id"],
-            name="fk_stock_reservation_source_ledger_line_id",
-        ),
-        UniqueConstraint(
-            "move_line_id",
-            "source_ledger_line_id",
-            name="uq_stock_reservation_move_line_id_source_ledger_line_id",
-        ),
-        CheckConstraint("quantity BETWEEN 1 AND 9007199254740991", name="ck_stock_reservation_quantity_4"),
-        CheckConstraint("released_at >= reserved_at", name="ck_stock_reservation_released_at_5"),
-        Index(
-            "idx_stock_reservation_source_ledger_line_id_id_active",
-            "source_ledger_line_id",
-            "id",
-            postgresql_where=text("released_at IS NULL"),
-        ),
-        Index("idx_stock_reservation_source_ledger_line_id_reference", "source_ledger_line_id"),
-    )
-
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, nullable=False)
-    move_line_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    inspection_no: Mapped[str | None] = mapped_column(Text, nullable=True)
-    source_ledger_line_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    reserved_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
-    released_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
-
-
 class SalesShipment(Base):
     __tablename__ = "sales_shipment"
     __table_args__ = (
@@ -893,19 +743,8 @@ class SalesShipmentItem(Base):
             ["customer_order_item.id","customer_order_item.order_no"],
             name="fk_sales_shipment_item_order_item_id_order_no",
         ),
-        ForeignKeyConstraint(
-            ["product_code","version","edition"],
-            ["product_edition.product_code","product_edition.version","product_edition.edition"],
-            name="fk_sales_shipment_item_product_code_version_edition",
-        ),
-        UniqueConstraint(
-            "shipment_no",
-            "order_item_id",
-            "product_code",
-            "version",
-            "edition",
-            name="uq_sales_shipment_item_shipment_no_order_item_id_produ_154b5485",
-        ),
+        ForeignKeyConstraint(["product_code"], ["product.code"], name="fk_sales_shipment_item_product"),
+        UniqueConstraint("shipment_no", "order_item_id", "product_code", name="uq_sales_shipment_item_product"),
         Index("idx_sales_shipment_item_order_item_id_shipment_no", "order_item_id", "shipment_no"),
         Index("idx_sales_shipment_item_product_code_reference", "product_code"),
     )
@@ -914,23 +753,20 @@ class SalesShipmentItem(Base):
     order_item_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, nullable=False)
     order_no: Mapped[str] = mapped_column(Text, nullable=False)
     product_code: Mapped[str] = mapped_column(Text, nullable=False)
-    version: Mapped[str] = mapped_column(Text, nullable=False)
-    edition: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 class SalesShipmentLine(Base):
     __tablename__ = "sales_shipment_line"
     __table_args__ = (
         ForeignKeyConstraint(
-            ["shipment_no","order_item_id","product_code","version","edition"],
-            [
-                "sales_shipment_item.shipment_no",
-                "sales_shipment_item.order_item_id",
-                "sales_shipment_item.product_code",
-                "sales_shipment_item.version",
-                "sales_shipment_item.edition",
-            ],
-            name="fk_sales_shipment_line_shipment_no_order_item_id_produ_1d4f5e61",
+            ["shipment_no", "order_item_id", "product_code"],
+            ["sales_shipment_item.shipment_no", "sales_shipment_item.order_item_id", "sales_shipment_item.product_code"],
+            name="fk_sales_shipment_line_product",
+        ),
+        ForeignKeyConstraint(
+            ["product_code", "version", "edition"],
+            ["product_edition.product_code", "product_edition.version", "product_edition.edition"],
+            name="fk_sales_shipment_line_edition",
         ),
         ForeignKeyConstraint(
             ["stock_in_warehouse_id"],
@@ -964,6 +800,8 @@ class SalesShipmentLine(Base):
 class StockSourceBalance(Base):
     __tablename__ = "stock_source_balance"
     __table_args__ = (
+        ForeignKeyConstraint(["stock_in_document_id"], ["stock_in_document.id"], name="fk_source_document"),
+        Index("idx_document_source", "stock_in_document_id"),
         ForeignKeyConstraint(
             ["source_ledger_line_id"],
             ["operation_ledger_line.id"],
@@ -979,22 +817,13 @@ class StockSourceBalance(Base):
             ["stock_in_warehouse.id"],
             name="fk_stock_source_balance_stock_in_warehouse_id",
         ),
-        ForeignKeyConstraint(
-            ["stock_in_transit_id"],
-            ["stock_in_transit.id"],
-            name="fk_stock_source_balance_stock_in_transit_id",
-        ),
         CheckConstraint(
-            "num_nonnulls(stock_in_operation_id, stock_in_warehouse_id, stock_in_transit_id) = 1",
+            "num_nonnulls(stock_in_operation_id, stock_in_warehouse_id, stock_in_document_id) = 1",
             name="ck_stock_source_balance_num_nonnulls_5",
         ),
         CheckConstraint(
             "remaining_quantity BETWEEN 0 AND 9007199254740991",
             name="ck_stock_source_balance_remaining_quantity_6",
-        ),
-        CheckConstraint(
-            "reserved_quantity BETWEEN 0 AND remaining_quantity",
-            name="ck_stock_source_balance_reserved_quantity_7",
         ),
         Index(
             "idx_stock_source_balance_stock_in_operation_id_source__5af2a1b3",
@@ -1009,12 +838,6 @@ class StockSourceBalance(Base):
             postgresql_where=text("stock_in_warehouse_id IS NOT NULL AND remaining_quantity > 0"),
         ),
         Index(
-            "idx_stock_source_balance_stock_in_transit_id_source_le_7bdb0101",
-            "stock_in_transit_id",
-            "source_ledger_line_id",
-            postgresql_where=text("stock_in_transit_id IS NOT NULL AND remaining_quantity > 0"),
-        ),
-        Index(
             "idx_stock_source_balance_stock_in_operation_id_reference",
             "stock_in_operation_id",
             postgresql_where=text("stock_in_operation_id IS NOT NULL"),
@@ -1024,19 +847,13 @@ class StockSourceBalance(Base):
             "stock_in_warehouse_id",
             postgresql_where=text("stock_in_warehouse_id IS NOT NULL"),
         ),
-        Index(
-            "idx_stock_source_balance_stock_in_transit_id_reference",
-            "stock_in_transit_id",
-            postgresql_where=text("stock_in_transit_id IS NOT NULL"),
-        ),
     )
 
     source_ledger_line_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, nullable=False)
     stock_in_operation_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    stock_in_document_id: Mapped[int | None] = mapped_column(BigInteger)
     stock_in_warehouse_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    stock_in_transit_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     remaining_quantity: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
-    reserved_quantity: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
 
 
 class PurchaseOrder(Base):
@@ -1071,3 +888,47 @@ class PurchaseReceipt(Base):
     accepted: Mapped[int] = mapped_column(BigInteger)
     returned: Mapped[int] = mapped_column(BigInteger)
     note: Mapped[str | None] = mapped_column(Text)
+
+
+class StockInDocument(Base):
+    __tablename__ = "stock_in_document"
+    __table_args__ = (
+        ForeignKeyConstraint(["created_ledger_no"], ["operation_ledger.no"], name="fk_document_creation",
+                             deferrable=True, initially="DEFERRED"),
+        ForeignKeyConstraint(["stock_id"], ["stock.id"], name="fk_document_stock"),
+        UniqueConstraint("created_ledger_no", "stock_id", name="uq_document_stock"),
+        CheckConstraint("quantity BETWEEN 0 AND 9007199254740991", name="ck_document_stock_quantity"),
+        Index("idx_document_stock_id", "stock_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    created_ledger_no: Mapped[str] = mapped_column(Text)
+    stock_id: Mapped[int] = mapped_column(BigInteger)
+    quantity: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+
+
+class StockInDocumentItem(Base):
+    __tablename__ = "stock_in_document_item"
+    __table_args__ = (
+        ForeignKeyConstraint(["inspection_no"], ["inspection.no"], name="fk_document_item_inspection"),
+        ForeignKeyConstraint(["move_line_id"], ["material_move_line.id"], name="fk_document_item_move"),
+        ForeignKeyConstraint(["source_ledger_line_id"], ["operation_ledger_line.id"], name="fk_document_item_source"),
+        CheckConstraint("num_nonnulls(move_line_id, inspection_no) = 1", name="ck_document_item_owner"),
+        CheckConstraint("(stock_in_document_id IS NULL) = (credit_line_id IS NULL)", name="ck_document_item_posting"),
+        UniqueConstraint("inspection_no", "source_ledger_line_id", name="uq_document_item_inspection_source"),
+        UniqueConstraint("move_line_id", "source_ledger_line_id", name="uq_document_item_move_source"),
+        Index("idx_document_item_source", "source_ledger_line_id"),
+        ForeignKeyConstraint(["stock_in_document_id"], ["stock_in_document.id"], name="fk_document_item_balance"),
+        ForeignKeyConstraint(["credit_line_id"], ["operation_ledger_line.id"], name="fk_document_item_credit"),
+        UniqueConstraint("credit_line_id", name="uq_document_item_credit"),
+        CheckConstraint("quantity BETWEEN 1 AND 9007199254740991", name="ck_document_item_quantity"),
+        Index("idx_document_item_balance", "stock_in_document_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    move_line_id: Mapped[int | None] = mapped_column(BigInteger)
+    inspection_no: Mapped[str | None] = mapped_column(Text)
+    source_ledger_line_id: Mapped[int] = mapped_column(BigInteger)
+    stock_in_document_id: Mapped[int | None] = mapped_column(BigInteger)
+    credit_line_id: Mapped[int | None] = mapped_column(BigInteger)
+    quantity: Mapped[int] = mapped_column(BigInteger)

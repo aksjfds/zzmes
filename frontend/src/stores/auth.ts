@@ -1,4 +1,5 @@
-import { computed, ref } from 'vue'
+import { invalidateQueries } from '@/api/queryReuse'
+import { computed, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { defineStore } from 'pinia'
 import { login as loginApi, logout as logoutApi, queryCurrentUser } from '@/api/auth'
@@ -6,6 +7,7 @@ import type { LoginPayload, UserProfile } from '@/types/auth'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<UserProfile | null>(null)
+  watch(user, invalidateQueries, { flush: 'sync', deep: true })
   const loading = ref(false)
   const initialized = ref(false)
   const endingSession = ref(false)

@@ -63,10 +63,15 @@ def shipment_rows(session, heads):
     )}, "order_status": statuses[head.order_no], "state": shipment_state(head), "lines": lines[head.no]} for head in heads]
 
 
-def get_sales_shipment(session, actor, number):
+def require_visible_shipment(session, actor, number):
     row = session.scalar(select(SalesShipment).where(SalesShipment.no == number, _scope(actor)))
     if row is None:
         raise DomainError("sales_shipment_missing", "销售出库单不存在或无权查看", status_code=404)
+    return row
+
+
+def get_sales_shipment(session, actor, number):
+    row = require_visible_shipment(session, actor, number)
     return {"data": shipment_rows(session, [row])[0]}
 
 

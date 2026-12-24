@@ -7,7 +7,7 @@ from schemas.rebuilt_workshop import WorkshopMutationEnvelope
 
 from application.material_operation_locks import lock_material_subjects
 from application.rebuilt_operations import execute_operation
-from application.rebuilt_workshop_routing import execution_configuration
+from application.rebuilt_workshop_routing import execution_configuration, execution_configurations
 from database import SessionLocal
 
 
@@ -57,6 +57,15 @@ def create_repair(result_no, payload, *, request_id, actor):
     return _command("result_no", result_no, payload, request_id, actor, "repair_create", api.create_repair)
 
 
+def send_freeze_transfer(payload, *, request_id, actor):
+    def perform(session, journal):
+        references = discover_task_references(session, {payload.task_id})
+        lock_material_subjects(session, references, allows_cleanup=True, write_task_ids={payload.task_id})
+        return {"data": api.send_freeze_transfer(session, journal, actor, payload)}
+
+    return execute_operation(request_id, actor, "freeze_transfer", payload, WorkshopMutationEnvelope, perform)
+
+
 def send_main_inspection(payload, *, request_id, actor):
     def perform(session, journal):
         config = _lock_configuration(session, payload.task_id, dispatch=True)
@@ -91,7 +100,7 @@ def record_result(quality_assignment_no, payload, *, request_id, actor):
 
 def open_transfer(result_no, payload, *, request_id, actor):
     def command(session, journal, actor, binding, config, payload):
-        return api.create_result_transfer(session, journal, actor, binding, payload.result_type)
+        return api.create_result_transfer(session, journal, actor, binding)
     return _command("result_no", result_no, payload, request_id, actor, "qc_direct_transfer_create", command)
 
 
@@ -117,22 +126,21 @@ def inspection_destinations(kind, number, *, actor):
 
 
 def dispatch_executions(actor, **filters):
-    return _read(lambda session: api.list_dispatch_executions(session, actor, **filters))
+    return _read(lambda session: api.list_dispatch_executions(
+        session, actor, configuration=execution_configuration, **filters,
+    ))
 
 
 def dispatch_materials(actor, **filters):
     def read(session):
         page = api.list_dispatch_materials(session, actor, **filters)
-        destinations = {}
+        ids = {row["task_id"] for row in page["data"] if row["ready_for_main"]}
+        destinations = {
+            task_id: [asdict(target) for target in config.inspection_targets if target.inspection_type == "main"]
+            for task_id, config in execution_configurations(session, ids).items()
+        }
         for row in page["data"]:
-            row["main_targets"] = []
-            if row.pop("ready_for_main"):
-                task_id = row["task_id"]
-                if task_id not in destinations:
-                    config = execution_configuration(session, task_id)
-                    destinations[task_id] = [asdict(target) for target in config.inspection_targets
-                                             if target.inspection_type == "main"]
-                row["main_targets"] = destinations[task_id]
+            row["main_targets"] = destinations[row["task_id"]] if row.pop("ready_for_main") else []
         return page
     return _read(read)
 
