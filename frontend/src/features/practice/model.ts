@@ -1,4 +1,4 @@
-import type { UserProfile } from '@/types/auth'
+import type { UserProfile } from '@/shared/types/auth'
 
 export type Kind = 'inspection' | 'return_transfer' | 'operation_transfer' | 'requisition' | 'warehouse_in' | 'scrap_in' | 'sale'
 export type Paper = { kind: Kind; from: string; to: string; count: number; repair?: number }

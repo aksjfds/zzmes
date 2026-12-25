@@ -7,3 +7,8 @@ INSERT INTO warehouse_bin (code, name, department_code) VALUES
     ('WH-06', '报废仓', 'warehouse'),
     ('WH-08', '辅料仓', 'warehouse'),
     ('WH-09', '外购件仓', 'warehouse');
+
+INSERT INTO user_scope (user_id, scope_type, scope_code)
+SELECT u.id, 'warehouse', b.code
+FROM users u JOIN warehouse_bin b ON b.department_code = u.department_code
+WHERE u.department_code = 'warehouse';

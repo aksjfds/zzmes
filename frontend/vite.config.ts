@@ -1,6 +1,6 @@
 import { fileURLToPath, URL } from 'node:url'
 
-import { defineConfig, searchForWorkspaceRoot } from 'vite'
+import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 
@@ -10,13 +10,12 @@ import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
+  envDir: fileURLToPath(new URL('..', import.meta.url)),
+  envPrefix: mode === 'development' ? ['VITE_API_BASE_URL', 'VITE_DEV_SEED_PASSWORD'] : 'VITE_API_BASE_URL',
   server: {
     host: '0.0.0.0',
     fs: {
-      allow: [
-        searchForWorkspaceRoot(fileURLToPath(new URL('.', import.meta.url))),
-        fileURLToPath(new URL('../ZZMES 上线实施计划.md', import.meta.url)),
-      ],
+      allow: [fileURLToPath(new URL('.', import.meta.url))],
     },
   },
   preview: { host: '0.0.0.0' },

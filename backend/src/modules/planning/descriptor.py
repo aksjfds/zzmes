@@ -50,9 +50,9 @@ MODULE = ModuleDescriptor(
         "modules.planning.execution_api",
         "modules.planning.material_api",
         "modules.planning.shipment_api",
-        "modules.planning.rebuilt_version_usage",
+        "modules.planning.version_usage",
         "modules.planning.plan_api",
         "modules.planning.task_state_api",
-        "modules.planning.rebuilt_operation_access",
+        "modules.planning.operation_access",
     ),
 )

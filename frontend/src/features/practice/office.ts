@@ -1,4 +1,4 @@
-import { PRODUCT_PERMISSIONS as engineering } from '@/permission/constants'
+import { PRODUCT_PERMISSIONS as engineering } from '@/app/permission/constants'
 import { count, input, pick, product, stock, task, type Context, type Field } from './model'
 
 const date = (label: string, offset: number): Field => {

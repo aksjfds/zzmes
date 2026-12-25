@@ -1,13 +1,13 @@
 """Declared warehouse/request/document boundary; direct QC handoffs use execution_api."""
 
-from modules.planning.rebuilt_warehouse_transfer import transfer_stock
-from modules.planning.rebuilt_warehouse_scope import warehouse_choices
-from modules.planning.rebuilt_manual_stock import register_stock, stock_editions, stock_entry_options
-from modules.planning.rebuilt_purchase import purchase_options, receive_purchase
-from modules.planning.rebuilt_quality_materials import list_quality_materials
-from modules.planning.rebuilt_reversal import cancel_document
-from modules.planning.rebuilt_handoff_queries import list_material_documents, read_material_document
-from modules.planning.rebuilt_inbound import (
+from modules.planning.warehouse.transfer import transfer_stock
+from modules.planning.warehouse.scope import warehouse_choices
+from modules.planning.warehouse.manual_stock import register_stock, stock_editions, stock_entry_options
+from modules.planning.purchasing.orders import purchase_options, receive_purchase
+from modules.planning.quality.materials import list_quality_materials
+from modules.planning.ledger.reversal import cancel_document
+from modules.planning.handoffs.queries import list_material_documents, read_material_document
+from modules.planning.handoffs.inbound import (
     create_inbound_handoff,
     create_internal_handoff,
     create_repair_scrap_handoff,
@@ -16,11 +16,11 @@ from modules.planning.rebuilt_inbound import (
     internal_selection,
     result_destination_options,
 )
-from modules.planning.rebuilt_material_facts import (
+from modules.planning.materials.facts import (
     discover_material,
     stock_edition_keys,
 )
-from modules.planning.rebuilt_material_queries import (
+from modules.planning.materials.queries import (
     list_bins,
     list_request_tasks,
     list_requests,
@@ -28,7 +28,7 @@ from modules.planning.rebuilt_material_queries import (
     read_request,
     warehouse_source_options,
 )
-from modules.planning.rebuilt_outbound import (
+from modules.planning.handoffs.outbound import (
     create_material_request,
     create_outbound_handoff,
     receive_handoff,

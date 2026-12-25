@@ -14,7 +14,6 @@
     "build-only": "vite build",
     "build-only:dev": "vite build --mode development",
     "build-only:prod": "vite build --mode production",
-    "build:netlify": "pnpm run build-only:prod && node scripts/write-netlify-redirects.mjs",
     "type-check": "vue-tsc --build"
   },
   "dependencies": {

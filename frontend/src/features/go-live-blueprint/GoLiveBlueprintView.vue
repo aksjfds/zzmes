@@ -2,10 +2,10 @@
 import { ref } from 'vue'
 import { ElTabPane, ElTabs } from 'element-plus'
 import AppIcon from '@/shared/icons/AppIcon.vue'
-import source from '../../../../ZZMES 上线实施计划.md?raw'
 import { readBlueprint } from './blueprint'
 
-const blueprint = readBlueprint(source)
+const sources = import.meta.glob<string>('./blueprint.md', { eager: true, query: '?raw', import: 'default' })
+const blueprint = readBlueprint(sources['./blueprint.md'] ?? '')
 const selectedSection = ref(blueprint.sections[0]?.kind)
 const yuan = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY', maximumFractionDigits: 2 })
 

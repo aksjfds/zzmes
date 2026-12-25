@@ -1,7 +1,7 @@
 import logging
 from uuid import uuid4
 
-from config import get_settings
+from core.config import get_settings
 from domain.errors import DomainViolation
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError, ResponseValidationError
@@ -12,12 +12,12 @@ from routers import (
     admin_accounts,
     auth,
     production_departments,
-    rebuilt,
+    business,
 )
-from schema_readiness import schema_ready
+from core.schema_readiness import schema_ready
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-from database import engine
+from core.database import engine
 
 app = FastAPI(title="ZZMES")
 settings = get_settings()
@@ -190,7 +190,7 @@ async def validate_request_origin(request: Request, call_next):
 app.include_router(auth.router)
 app.include_router(admin_accounts.router)
 app.include_router(production_departments.router)
-app.include_router(rebuilt.router)
+app.include_router(business.router)
 
 
 @app.get("/")

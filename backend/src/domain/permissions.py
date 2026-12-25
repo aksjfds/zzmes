@@ -136,13 +136,30 @@ REVOKE_PERMISSIONS = {
     'rework': 'revoke:repair', 'warehouse': 'revoke:warehouse-issue', 'manual_stock': 'revoke:manual-stock',
 }
 
-REPORT_PERMISSIONS = {
-    'assignments': ('assignment-report:view', 'assignment-report:export'),
-    'quality': ('quality-report:view', 'quality-report:export'),
-    'issues': (REPORT_VIEW, REPORT_EXPORT),
-    'grinding_workers': ('grinding:report:view', 'grinding:report:export'),
-    'qc_workers': ('qc:report:view', 'qc:report:export'),
+REPORT_CATALOG = {
+    'orders': ('客户订单表', {'business'}, 'report:orders'),
+    'shipments': ('销售出库表', {'business', 'warehouse'}, 'report:shipments'),
+    'issues': ('出料表', {'stamp'}, 'department-report'),
+    'assignments': ('派工表', {'stamp', 'machining', 'polishing', 'assembly'}, 'assignment-report'),
+    'piecework': ('计件表', {'stamp', 'machining', 'polishing', 'assembly', 'qc'}, 'report:piecework'),
+    'hourly': ('计时表', {'stamp', 'machining', 'polishing', 'assembly', 'qc'}, 'report:hourly'),
+    'repairs': ('返修表', {'machining', 'polishing', 'assembly', 'outsource'}, 'report:repairs'),
+    'components': ('配件消耗表', {'assembly'}, 'report:components'),
+    'outsourcing': ('委外表', {'outsource'}, 'report:outsourcing'),
+    'settlement': ('委外结算表', {'outsource'}, 'report:settlement'),
+    'quality': ('质检表', {'qc'}, 'quality-report'),
+    'qc_workers': ('派检表', {'qc'}, 'qc:report'),
+    'inventory': ('库存收发表', {'warehouse'}, 'report:inventory'),
+    'inbound': ('入库表', {'warehouse'}, 'report:inbound'),
+    'warehouse_issues': ('发料表', {'warehouse'}, 'report:warehouse-issues'),
+    'purchases': ('外购入库表', {'warehouse'}, 'report:purchases'),
 }
+REPORT_PERMISSIONS = {
+    kind: (prefix + ':view', prefix + ':export')
+    for kind, (_, _, prefix) in REPORT_CATALOG.items()
+}
+PMC_REPORTS = {'orders_progress', 'production', 'stocking', 'department'}
+PAY_REPORTS = {'piecework', 'hourly', 'settlement'}
 
 DEPARTMENT_NAMES = {
     'engineering': '工程部', 'business': '业务部', 'pmc': 'PMC', **PRODUCTION_DEPARTMENT_NAMES,
@@ -155,3 +172,19 @@ RESULT_TRANSFER_READ = (HANDOFF_VIEW, RETURN_RECEIVE, QC_HISTORY, RETURN_CREATE)
 def require_grant(grants, *required: str) -> None:
     if not any(permission in grants for permission in required):
         raise DomainViolation('permission_denied', '无权办理此操作', status_code=403)
+
+
+def require_report(actor, department, kind, export):
+    if department == "pmc":
+        allowed = kind in PMC_REPORTS
+    else:
+        allowed = kind in REPORT_CATALOG and department in REPORT_CATALOG[kind][1]
+    if not allowed:
+        raise DomainViolation("report_kind_invalid", "该部门不提供此报表", status_code=422)
+    if actor.actor_role == "planner" and department != "business" and kind not in PAY_REPORTS:
+        require_grant(actor.permissions, PLAN_REPORT if export else PLAN_REPORT_VIEW)
+    elif ((actor.actor_role == "business" and department == "business")
+          or (actor.actor_role == "production" and actor.department_code == department and department in PRODUCTION_DEPARTMENT_NAMES)):
+        require_grant(actor.permissions, REPORT_PERMISSIONS[kind][int(export)])
+    else:
+        raise DomainViolation("report_scope_denied", "无权访问该部门报表", status_code=403)

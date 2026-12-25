@@ -1,7 +1,7 @@
 from domain.production_scope import workshop_scope
 from sqlalchemy import select
 
-from database import SessionLocal
+from core.database import SessionLocal
 from modules.organization.persistence import Department
 from modules.organization.read_api import workshop_choices
 from modules.organization.staff_catalog import list_rebuilt_staff, save_rebuilt_staff

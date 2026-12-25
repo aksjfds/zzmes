@@ -25,9 +25,7 @@ def verify_password(password: str, encoded: str) -> bool:
 
 def serialize_user(user: User, workshop_codes, operation_node_codes, grants, scopes) -> dict:
     scopes = scopes or []
-    scoped = user.role == 'production' and not any(
-        row['scope_type'] == 'department' and row['scope_code'] == user.department_code for row in scopes
-    )
+    scoped = user.role == 'production'
     bins = sorted(row['scope_code'] for row in scopes if row['scope_type'] == 'warehouse')
     return {
         "id": user.id,
@@ -39,7 +37,6 @@ def serialize_user(user: User, workshop_codes, operation_node_codes, grants, sco
         "workshop_codes": sorted(workshop_codes or ()) if scoped else None,
         "operation_node_codes": sorted(operation_node_codes or ()) if scoped else None,
         "account_department": account_department(user),
-        "position": user.position,
         "warehouse_codes": bins if scoped and user.department_code == "warehouse" else None,
         "permissions": account_permissions(user, grants) if not scoped or operation_node_codes else [],
     }

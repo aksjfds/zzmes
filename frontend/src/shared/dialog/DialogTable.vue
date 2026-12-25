@@ -6,7 +6,10 @@ defineOptions({ inheritAttrs: false })
 <template>
   <div class="dialog-table">
     <header v-if="title || $slots.actions"><strong>{{ title }}</strong><slot name="actions" /></header>
-    <ElTable max-height="45vh" v-bind="$attrs" :data="rows"><slot /></ElTable>
+    <ElTable max-height="45vh" v-bind="$attrs" :data="rows">
+      <slot />
+      <template v-if="$slots.append" #append><slot name="append" /></template>
+    </ElTable>
   </div>
 </template>
 

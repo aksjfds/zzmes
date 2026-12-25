@@ -1,10 +1,10 @@
 """System directory changes keep historical actor IDs and invalidate sessions."""
 
 from domain.permissions import DEPARTMENT_NAMES, MANAGEMENT_ROLES
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from database import SessionLocal
+from core.database import SessionLocal
 from modules.engineering.node_api import operation_nodes
 from modules.errors import DomainError
 from modules.identity.authentication import hash_password, serialize_user
@@ -12,9 +12,8 @@ from modules.identity.permissions import (
     account_department,
     department_permissions,
 )
-from modules.identity.persistence import DepartmentPermission, PermissionLog, User, UserPermission, UserScope
-from modules.identity.repository import access_columns, account_access, delete_user_sessions, nodes
-from modules.organization.read_api import workshop_choices
+from modules.identity.persistence import DepartmentPermission, User, UserPermission, UserScope
+from modules.identity.repository import access_columns, account_access, delete_user_sessions
 
 # 外购入库由仓库部办理，外购部仅保留在生产组织中。
 ACCOUNT_DEPARTMENTS = {code: name for code, name in DEPARTMENT_NAMES.items() if code != 'purchase'}
@@ -43,7 +42,6 @@ def account_directory(warehouse_choices=None):
         session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         users = session.execute(select(User, *access_columns())
             .where(User.deleted_at.is_(None)).order_by(User.id)).all()
-        workshops = workshop_choices(session, enabled_only=True)
         targets = list(operation_nodes(session).values())
         catalogues = _catalogues(session)
         departments = []
@@ -55,17 +53,13 @@ def account_directory(warehouse_choices=None):
                 'name': name,
                 'permissions': [dict(code=row.permission_code, label=row.label, group=row.group_name)
                                 for row in ordered],
-                'supervisor': [row.permission_code for row in ordered if row.supervisor_default],
-                'clerk': [row.permission_code for row in ordered if row.clerk_default],
+                'default_permissions': [row.permission_code for row in ordered if row.default_enabled],
                 'warehouses': warehouse_choices(session) if code == 'warehouse' and warehouse_choices else [],
-                'workshops': [shop for shop in workshops if shop['department_code'] == code],
                 'operation_nodes': [target for target in targets if target['department_code'] == code],
             })
-        logs = session.execute(select(*PermissionLog.__table__.c).order_by(PermissionLog.id.desc()).limit(100))
         return {
             'accounts': [managed_account(*row) for row in users],
             'departments': departments,
-            'permission_logs': [dict(row) for row in logs.mappings()],
         }
 
 
@@ -80,7 +74,7 @@ def department_login_options():
                 User.is_system.is_(False),
                 User.password_hash.is_not(None),
             )
-            .order_by((User.position == 'supervisor').desc(), User.id)
+            .order_by(User.id)
         )
         for account in accounts:
             department = account_department(account)
@@ -95,8 +89,6 @@ def _flush_user(session):
         session.flush()
     except IntegrityError as exc:
         constraint = getattr(getattr(exc.orig, 'diag', None), 'constraint_name', None)
-        if constraint == 'uq_users_coalesce_department_code_role_active':
-            raise DomainError('account_active_supervisor', '该管理范围已有主管，请先停用原主管', status_code=409) from exc
         if constraint == 'uq_users_username':
             raise DomainError('account_username_used', '该用户名已被使用', status_code=409) from exc
         raise
@@ -116,43 +108,22 @@ def _scope_rows(session, user, scopes, warehouse_choices):
         return []
     if not selected:
         raise DomainError('account_scope_required', '请至少选择一个数据范围')
-    if ('department', department) in selected:
-        if len(selected) > 1:
-            raise DomainError('account_scope_conflict', '选择全部门时无需勾选其他范围')
+    if department == 'warehouse':
+        valid = {('warehouse', row['code']) for row in warehouse_choices(session)}
     else:
-        if department == 'warehouse':
-            valid = {('warehouse', row['code']) for row in warehouse_choices(session)}
-        else:
-            valid = {('operation', code) for code, row in operation_nodes(session, lock=True).items()
-                     if row['department_code'] == department}
-            valid.update(('workshop', shop['code']) for shop in workshop_choices(
-                session, department_code=department, enabled_only=True))
-        if not selected <= valid:
-            raise DomainError('account_scope_invalid', '请选择本部门的有效范围')
+        valid = {('operation', code) for code, row in operation_nodes(session, lock=True).items()
+                 if row['department_code'] == department}
+    if not selected <= valid:
+        raise DomainError('account_scope_invalid', '请选择本部门的有效仓位' if department == 'warehouse' else '请选择本部门的有效工序')
     return [UserScope(user_id=user.id, scope_type=kind, scope_code=code) for kind, code in sorted(selected)]
 
 
-def _check_supervisor(session, user):
-    if user.department_code != 'polishing' or user.position != 'supervisor' or not user.enabled:
-        return
-    # Serialize changes across both surface-treatment supervisors, including activation.
-    session.execute(select(func.pg_advisory_xact_lock(732061, 1)))
-    mine = select(nodes.c.operation_node_code).where(nodes.c.user_id == user.id)
-    overlap = session.scalar(select(User.id).join(nodes, nodes.c.user_id == User.id).where(
-        User.id != user.id, User.enabled.is_(True), User.position == 'supervisor',
-        User.department_code == user.department_code, nodes.c.operation_node_code.in_(mine),
-    ).limit(1))
-    if overlap is not None:
-        raise DomainError('account_active_supervisor', '所选工序已有主管，请调整管理范围', status_code=409)
-
-
-def _apply_grants(session, user, requested, scopes, operator_id, warehouse_choices, before=None):
+def _apply_grants(session, user, requested, scopes, warehouse_choices, *, updating=False):
     department = account_department(user)
     catalogue = _catalogues(session, department).get(department, {})
     allowed = set(catalogue).intersection(department_permissions(department))
     if requested is None:
-        codes = {code for code in allowed if (catalogue[code].supervisor_default
-                 if user.position == 'supervisor' else catalogue[code].clerk_default)}
+        codes = {code for code in allowed if catalogue[code].default_enabled}
     else:
         codes = set(requested)
         if not codes <= allowed:
@@ -164,22 +135,18 @@ def _apply_grants(session, user, requested, scopes, operator_id, warehouse_choic
         session.add_all(rows)
     session.execute(delete(UserPermission).where(UserPermission.user_id == user.id))
     session.add_all(UserPermission(user_id=user.id, permission_code=code) for code in sorted(codes))
-    if before is not None:
+    if updating:
         user.revision += 1
         delete_user_sessions(session, user.id)
     saved = save_account(session, user)
     if user.department_code and saved['operation_node_codes'] == []:
         raise DomainError('account_scope_missing', '所选范围没有可用工序，请重新选择')
-    _check_supervisor(session, user)
-    session.add(PermissionLog(user_id=user.id, operator_id=operator_id,
-        before_state={key: before[key] if before else [] for key in ('permissions', 'scopes')},
-        after_state={key: saved[key] for key in ('permissions', 'scopes')}))
     return saved
 
 
-def create_account(payload, operator_id, warehouse_choices):
-    if payload.department not in ACCOUNT_DEPARTMENTS or payload.position not in {'supervisor', 'clerk'}:
-        raise DomainError('account_department', '请选择有效的部门和岗位')
+def create_account(payload, warehouse_choices):
+    if payload.department not in ACCOUNT_DEPARTMENTS:
+        raise DomainError('account_department', '请选择有效的部门')
     role = MANAGEMENT_ROLES.get(payload.department, 'production')
     with SessionLocal.begin() as session:
         user = User(
@@ -188,12 +155,11 @@ def create_account(payload, operator_id, warehouse_choices):
             password_hash=hash_password(payload.password),
             role=role,
             department_code=payload.department if role == 'production' else None,
-            position=payload.position,
             enabled=True,
         )
         session.add(user)
         _flush_user(session)
-        return _apply_grants(session, user, None, payload.scopes, operator_id, warehouse_choices)
+        return _apply_grants(session, user, None, payload.scopes, warehouse_choices)
 
 
 def locked_account(session, account_id, revision):
@@ -224,19 +190,16 @@ def update_account_state(account_id, revision, enabled):
         if user.is_system:
             raise DomainError('account_system_required', '系统管理员账户不能停用')
         user.enabled = enabled
-        saved = change_account(session, user)
-        _check_supervisor(session, user)
-        return saved
+        return change_account(session, user)
 
 
-def update_account_permissions(account_id, payload, operator_id, warehouse_choices):
+def update_account_permissions(account_id, payload, warehouse_choices):
     with SessionLocal.begin() as session:
         user = locked_account(session, account_id, payload.revision)
         department = account_department(user)
         if user.is_system or department is None:
             raise DomainError('account_permission_scope', '系统管理员不参与部门业务授权')
-        before = managed_account(user, *account_access(session, user))
-        return _apply_grants(session, user, payload.permissions, payload.scopes, operator_id, warehouse_choices, before)
+        return _apply_grants(session, user, payload.permissions, payload.scopes, warehouse_choices, updating=True)
 
 
 def change_account_details(session, user, payload):

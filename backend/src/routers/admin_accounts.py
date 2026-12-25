@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from authorization import require_any_permission
+from core.authorization import require_any_permission
 from domain.permissions import ADMIN_ACCOUNTS
 from fastapi import APIRouter, Depends
 from modules.identity.api import (
@@ -31,8 +31,8 @@ def directory(_: Administrator):
 
 
 @router.post('', status_code=201, response_model=ManagedAccount)
-def create(payload: DepartmentAccountCreate, operator: AdministratorWrite):
-    return create_account(payload, operator['id'], warehouse_choices)
+def create(payload: DepartmentAccountCreate, _: AdministratorWrite):
+    return create_account(payload, warehouse_choices)
 
 
 @router.put('/{account_id}', response_model=ManagedAccount)
@@ -46,5 +46,5 @@ def state(account_id: int, payload: AccountStateUpdate, _: AdministratorWrite):
 
 
 @router.put('/{account_id}/permissions', response_model=ManagedAccount)
-def permissions(account_id: int, payload: AccountPermissionsUpdate, operator: AdministratorWrite):
-    return update_account_permissions(account_id, payload, operator['id'], warehouse_choices)
+def permissions(account_id: int, payload: AccountPermissionsUpdate, _: AdministratorWrite):
+    return update_account_permissions(account_id, payload, warehouse_choices)

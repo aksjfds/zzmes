@@ -7,22 +7,22 @@ from domain.material_posting import (
     SourceTake,
 )
 
-from modules.planning.rebuilt_consumption import read_source_availability
-from modules.planning.rebuilt_operation_locks import (
+from modules.planning.materials.consumption import read_source_availability
+from modules.planning.ledger.operation_locks import (
     DocumentKey,
     lock_material_documents,
 )
-from modules.planning.rebuilt_operations import (
+from modules.planning.ledger.operations import (
     OperationJournal,
     OperationRequest,
     run_operation,
 )
-from modules.planning.rebuilt_stock_keys import (
+from modules.planning.materials.stock_keys import (
     BalanceRef,
     OperationKey,
     WarehouseKey,
 )
-from modules.planning.rebuilt_stock_progress import (
+from modules.planning.materials.stock_progress import (
     ProgressSpec,
     StockIdentity,
     ensure_stock_identities,

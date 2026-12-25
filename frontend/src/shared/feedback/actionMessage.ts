@@ -1,6 +1,6 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
-import { getApiErrorDetail } from '@/api/request'
+import { getApiErrorDetail } from '@/shared/api/request'
 
 // 只收起输入校验提醒，保留网络异常等需要用户核对的消息。
 let inputWarning: ReturnType<typeof ElMessage.warning> | undefined

@@ -1,4 +1,3 @@
-from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -35,7 +34,6 @@ class UserResponse(UserModel):
     operation_node_codes: list[str] | None
     warehouse_codes: list[str] | None = None
     account_department: str | None
-    position: Literal['administrator', 'supervisor', 'clerk']
     permissions: list[str]
 
 
@@ -54,7 +52,7 @@ class MessageResponse(UserModel):
 
 
 class ScopeSelection(UserModel):
-    scope_type: Literal['department', 'operation', 'workshop', 'warehouse']
+    scope_type: Literal['operation', 'warehouse']
     scope_code: str = Field(min_length=1, max_length=100)
 
 
@@ -63,7 +61,6 @@ class DepartmentAccountCreate(UserModel):
     username: str = Field(min_length=1, max_length=50, pattern=r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
     name: str = Field(min_length=1, max_length=100)
     department: str = Field(min_length=1, max_length=50)
-    position: Literal['supervisor', 'clerk']
     password: str = Field(min_length=8, max_length=100)
 
 
@@ -98,13 +95,6 @@ class OperationPermission(UserModel):
     group: str
 
 
-class AccountWorkshop(UserModel):
-    code: str
-    name: str
-    department_code: str
-    group_code: str | None
-
-
 class AccountOperationNode(UserModel):
     code: str
     name: str
@@ -118,32 +108,15 @@ class AccountWarehouse(UserModel):
     name: str
 
 
-class GrantState(UserModel):
-    scopes: list[ScopeSelection]
-    permissions: list[str]
-
-
-class PermissionChange(UserModel):
-    id: int
-    user_id: int
-    operator_id: int
-    created_at: datetime
-    before_state: GrantState
-    after_state: GrantState
-
-
 class AccountDepartment(UserModel):
     code: str
     name: str
     permissions: list[OperationPermission]
-    supervisor: list[str]
-    clerk: list[str]
+    default_permissions: list[str]
     warehouses: list[AccountWarehouse]
-    workshops: list[AccountWorkshop]
     operation_nodes: list[AccountOperationNode]
 
 
 class AccountDirectory(UserModel):
-    permission_logs: list[PermissionChange]
     accounts: list[ManagedAccount]
     departments: list[AccountDepartment]

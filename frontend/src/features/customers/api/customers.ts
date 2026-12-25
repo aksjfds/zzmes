@@ -1,4 +1,4 @@
-import { service } from '@/api/request'
+import { service } from '@/shared/api/request'
 import type { Customer } from '../domain/types'
 
 export async function queryCustomers(keyword?: string, catalogLookup = false) {

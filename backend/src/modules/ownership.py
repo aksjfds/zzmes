@@ -11,7 +11,6 @@ TABLE_OWNERS = {
     "department_permission": "identity",
     "user_permission": "identity",
     "user_scope": "identity",
-    "permission_log": "identity",
     "user_sessions": "identity",
     "customer": "sales",
     "product": "engineering",

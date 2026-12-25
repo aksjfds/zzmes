@@ -2,7 +2,7 @@
 import { ref, shallowRef, watch } from 'vue'
 import BaseDialog from './BaseDialog.vue'
 import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
-import { getApiErrorDetail } from '@/api/request'
+import { getApiErrorDetail } from '@/shared/api/request'
 import { useDialogRequest } from './useDialog'
 import type { DialogProps } from './types'
 

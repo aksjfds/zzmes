@@ -9,10 +9,10 @@
     "f:build:prod": "pnpm --dir frontend build:prod",
     "f:preview:prod": "pnpm --dir frontend preview:prod",
     "b": "pnpm run b:dev",
-    "b:check": "APP_ENV=development python3 scripts/check_backend.py",
-    "b:dev": "APP_ENV=development uvicorn main:app --host 0.0.0.0 --port 8000 --reload",
-    "b:prod": "APP_ENV=production uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}",
-    "b:reset-db": "ALLOW_DATABASE_RESET=yes APP_ENV=development python3 scripts/reset_database.py",
+    "b:check": "APP_ENV=development python3 scripts/checks/check_backend.py",
+    "b:dev": "APP_ENV=development uvicorn main:app --app-dir backend/src --host 0.0.0.0 --port 8000 --reload",
+    "b:prod": "APP_ENV=production uvicorn main:app --app-dir backend/src --host 0.0.0.0 --port ${PORT:-8000}",
+    "b:reset-db": "ALLOW_DATABASE_RESET=yes APP_ENV=development python3 scripts/database/reset_database.py",
     "check": "pnpm run b:check && pnpm --dir frontend type-check && pnpm --dir frontend build-only:prod"
   }
 }

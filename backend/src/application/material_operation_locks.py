@@ -2,9 +2,9 @@
 
 from dataclasses import dataclass
 
-from modules.customer_orders.rebuilt_order_api import lock_delivery_items
+from modules.customer_orders.order_api import lock_delivery_items
 from modules.engineering.api import lock_rebuilt_product
-from modules.engineering.rebuilt_planning_api import lock_process_sets
+from modules.engineering.planning_api import lock_process_sets
 from modules.planning.accounting_api import lock_material_documents
 from modules.planning.task_state_api import lock_task_states
 

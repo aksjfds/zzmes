@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from sqlalchemy import select
 
 from modules.errors import DomainError
-from modules.planning.persistence_rebuilt_execution import OperationTask
-from modules.planning.rebuilt_plan_commands import (
+from modules.planning.execution.persistence import OperationTask
+from modules.planning.plans.commands import (
     PLAN_MODELS,
     require_task_plan_available,
 )

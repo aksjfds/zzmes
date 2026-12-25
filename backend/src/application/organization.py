@@ -2,7 +2,7 @@ from modules.engineering.node_api import covered_workshop_codes, operation_nodes
 from modules.errors import DomainError
 from modules.organization import api
 
-from database import SessionLocal
+from core.database import SessionLocal
 
 
 def list_process_nodes():

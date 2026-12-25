@@ -4,5 +4,5 @@ MODULE = ModuleDescriptor(
     name="sales",
     public_api="modules.sales.api",
     owns=("customer",),
-    collaboration_apis=("modules.sales.rebuilt_customer_api",),
+    collaboration_apis=("modules.sales.customer_api",),
 )

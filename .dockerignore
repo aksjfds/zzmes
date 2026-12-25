@@ -5,6 +5,9 @@
 **/*.py[cod]
 **/node_modules
 frontend/dist
-backend/.env.*
-frontend/.env.*
-outputs/database-backups
+.venv
+.env
+.env.*
+docker-create.txt
+output
+outputs

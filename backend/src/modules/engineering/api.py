@@ -1,6 +1,6 @@
 """Public in-process API for engineering product use cases."""
 
-from modules.engineering.rebuilt_commands import (
+from modules.engineering.commands import (
     create_rebuilt_edition,
     create_rebuilt_product,
     create_rebuilt_version,
@@ -9,13 +9,13 @@ from modules.engineering.rebuilt_commands import (
     replace_rebuilt_customer_codes,
     update_rebuilt_product,
 )
-from modules.engineering.rebuilt_queries import (
+from modules.engineering.queries import (
     get_rebuilt_product,
     list_rebuilt_editions,
     list_rebuilt_products,
     search_rebuilt_customer_codes,
 )
-from modules.engineering.rebuilt_routes import (
+from modules.engineering.routes import (
     publish_rebuilt_edition,
     save_rebuilt_route,
     update_rebuilt_assembly_labels,

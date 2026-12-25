@@ -2,7 +2,7 @@
   "version": 1,
   "functions": {
     "check_production_plan_source": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "A supplement always refers to a released, non-supplement production plan.",
       "signature": "",
       "returns": "TRIGGER",
@@ -13,7 +13,7 @@
       ]
     },
     "check_production_item_source": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Preserve exact order item and product identity across supplemental plan lines.",
       "signature": "",
       "returns": "TRIGGER",
@@ -25,7 +25,7 @@
       ]
     },
     "check_task_plan_reference": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Protect the polymorphic plan-item reference and manual-QC identity.",
       "signature": "",
       "returns": "TRIGGER",
@@ -46,7 +46,7 @@
       ]
     },
     "protect_plan_item_identity": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Reverse protection for both polymorphic plan-item parents.",
       "signature": "",
       "returns": "TRIGGER",
@@ -62,7 +62,7 @@
       ]
     },
     "check_processing_scope": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Protect the polymorphic organization scope without interpreting a route.",
       "signature": "",
       "returns": "TRIGGER",
@@ -77,7 +77,7 @@
       ]
     },
     "protect_processing_scope_parent": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Reverse protection of process set department/group references.",
       "signature": "",
       "returns": "TRIGGER",
@@ -93,7 +93,7 @@
       ]
     },
     "check_worker_inspection_pay": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Keep QC worker pay valid when workers change.",
       "signature": "",
       "returns": "TRIGGER",
@@ -108,7 +108,7 @@
       ]
     },
     "protect_workshop_inspection_binding": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Reverse pay protection when a workshop department changes.",
       "signature": "",
       "returns": "TRIGGER",
@@ -123,7 +123,7 @@
       ]
     },
     "check_stock_progress_scope": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Protect stock/progress/route/task edition consistency.",
       "signature": "",
       "returns": "TRIGGER",
@@ -150,7 +150,7 @@
       ]
     },
     "check_operation_stock_scope": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Validate balance references while allowing internal QC and assembly inputs.",
       "signature": "",
       "returns": "TRIGGER",
@@ -183,7 +183,7 @@
       ]
     },
     "check_assignment_reference": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Protect assignment task/set/process/worker/output references.",
       "signature": "",
       "returns": "TRIGGER",
@@ -222,7 +222,7 @@
       ]
     },
     "check_repair_reference": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Bind repairs to the rejected material and cap the sum of split repairs.",
       "signature": "",
       "returns": "TRIGGER",
@@ -283,7 +283,7 @@
       ]
     },
     "check_processing_record_reference": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Protect optional common prior-progress identity without merging source histories.",
       "signature": "",
       "returns": "TRIGGER",
@@ -310,7 +310,7 @@
       ]
     },
     "check_progress_process_member": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Validate a completed process against the selected set, if any.",
       "signature": "",
       "returns": "TRIGGER",
@@ -332,7 +332,7 @@
       ]
     },
     "check_inspection_reference": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Validate inspection origin, rechecks and frozen plan items.",
       "signature": "",
       "returns": "TRIGGER",
@@ -399,7 +399,7 @@
       ]
     },
     "check_quality_assignment_worker": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Validate the one inspector's actual workshop and pay category.",
       "signature": "",
       "returns": "TRIGGER",
@@ -420,11 +420,11 @@
       ]
     },
     "check_inspection_result_reference": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Protect result/inspection/account references without duplicating permission logic.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "8b13f5a628eea9ada13c0e249375ca7dcba4384bbd1644cc57f76b07674c9b94",
+      "body_sha256": "2a204d8fa22acd95f65c291b30a5007b105efbd7819febbcbbdbad87b6b6951b",
       "lookup_paths": [
         {
           "table": "process_set_member",
@@ -481,7 +481,7 @@
       ]
     },
     "check_assignment_source_reference": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Protect ordinary-dispatch and repair main-material source scope.",
       "signature": "",
       "returns": "TRIGGER",
@@ -508,7 +508,7 @@
       ]
     },
     "check_move_line_reference": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Protect handoff sender, receiver, target edition and per-request-line references.",
       "signature": "",
       "returns": "TRIGGER",
@@ -573,7 +573,7 @@
       ]
     },
     "check_request_item_warehouse": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Protect the one-source-warehouse request relation.",
       "signature": "",
       "returns": "TRIGGER",
@@ -594,7 +594,7 @@
       ]
     },
     "check_sales_stock_reference": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Protect actual finished-stock identity without warehouse-type flags.",
       "signature": "",
       "returns": "TRIGGER",
@@ -623,7 +623,7 @@
       ]
     },
     "check_source_balance_reference": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Bound the projection to its immutable positive receipt, without replaying history.",
       "signature": "",
       "returns": "TRIGGER",
@@ -638,7 +638,7 @@
       ]
     },
     "check_result_output_reference": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Validate only final positive result outputs after same-operation conversion completes.",
       "signature": "",
       "returns": "TRIGGER",
@@ -677,7 +677,7 @@
       ]
     },
     "check_inspection_source_reference": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Require complete original sources and posted inspection items.",
       "signature": "",
       "returns": "TRIGGER",
@@ -710,7 +710,7 @@
       ]
     },
     "protect_result_transfer_reference": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Claim one result category for one whole handoff while allowing multiple source lines.",
       "signature": "",
       "returns": "TRIGGER",
@@ -732,7 +732,7 @@
       ]
     },
     "protect_process_set_members": {
-      "file": "schema/14_immutable_facts.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Lock the configuration parent before protecting all members of a used set version.",
       "signature": "",
       "returns": "TRIGGER",
@@ -757,7 +757,7 @@
       ]
     },
     "protect_process_set_version": {
-      "file": "schema/14_immutable_facts.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Protect a used process set identity, keeping revision changes in new rows.",
       "signature": "",
       "returns": "TRIGGER",
@@ -772,7 +772,7 @@
       ]
     },
     "reject_fact_change": {
-      "file": "schema/14_immutable_facts.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Protect append-only business facts and immutable progress content.",
       "signature": "",
       "returns": "TRIGGER",
@@ -780,7 +780,7 @@
       "lookup_paths": []
     },
     "protect_quantity_dimensions": {
-      "file": "schema/14_immutable_facts.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Keep historical balance dimensions fixed while allowing numeric projection changes.",
       "signature": "",
       "returns": "TRIGGER",
@@ -788,7 +788,7 @@
       "lookup_paths": []
     },
     "protect_progress_extension": {
-      "file": "schema/14_immutable_facts.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Freeze progress child collections before they can change historical meaning.",
       "signature": "",
       "returns": "TRIGGER",
@@ -827,7 +827,7 @@
       ]
     },
     "assert_operation_open": {
-      "file": "schema/14_immutable_facts.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Serialize the immutable operation boundary; the completed header is inserted last.",
       "signature": "p_operation_no TEXT",
       "returns": "VOID",
@@ -842,7 +842,7 @@
       ]
     },
     "require_open_operation": {
-      "file": "schema/14_immutable_facts.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Reject late facts without legacy compatibility or extra posting-state columns.",
       "signature": "",
       "returns": "TRIGGER",
@@ -850,7 +850,7 @@
       "lookup_paths": []
     },
     "protect_document_confirmation": {
-      "file": "schema/14_immutable_facts.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Protect original document confirmation and reversal.",
       "signature": "",
       "returns": "TRIGGER",
@@ -858,7 +858,7 @@
       "lookup_paths": []
     },
     "protect_shipment_milestones": {
-      "file": "schema/14_immutable_facts.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Protect shipment confirmation and dispatch, allowing joint reversal of a single posting.",
       "signature": "",
       "returns": "TRIGGER",
@@ -866,7 +866,7 @@
       "lookup_paths": []
     },
     "check_consumption_references": {
-      "file": "schema/14_immutable_facts.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Protect physical source/debit/output directions with bounded primary-key reads.",
       "signature": "",
       "returns": "TRIGGER",
@@ -887,7 +887,7 @@
       ]
     },
     "protect_task_identity": {
-      "file": "schema/14_immutable_facts.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Keep actual task, plan, node and material identity stable during scheduling.",
       "signature": "",
       "returns": "TRIGGER",
@@ -902,7 +902,7 @@
       ]
     },
     "protect_route_identity": {
-      "file": "schema/14_immutable_facts.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Keep an actual route ID permanently tied to the same product edition.",
       "signature": "",
       "returns": "TRIGGER",
@@ -910,7 +910,7 @@
       "lookup_paths": []
     },
     "protect_warehouse_custody": {
-      "file": "schema/14_immutable_facts.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Protect historical and pending warehouse-custody references.",
       "signature": "",
       "returns": "TRIGGER",
@@ -931,7 +931,7 @@
       ]
     },
     "assert_reversal_open": {
-      "file": "schema/14_immutable_facts.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Restrict reversal changes to the matching unsealed reversal.",
       "signature": "p_original TEXT, p_reversal TEXT",
       "returns": "VOID",
@@ -946,7 +946,7 @@
       ]
     },
     "check_document_item_reference": {
-      "file": "schema/14_immutable_facts.sql",
+      "file": "schema/16_triggers.sql",
       "signature": "",
       "returns": "TRIGGER",
       "body_sha256": "7860da0a8b6a487e6574d53cd4caf0eceb29c621ca35572133628fa6f5c95d14",
@@ -997,7 +997,7 @@
       ]
     },
     "check_document_line_quantity": {
-      "file": "schema/13_reference_integrity.sql",
+      "file": "schema/16_triggers.sql",
       "purpose": "Enforce complete document posting for every move line.",
       "signature": "",
       "returns": "TRIGGER",

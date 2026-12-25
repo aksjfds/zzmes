@@ -4,7 +4,7 @@ from domain.production_operations import QC_NODES
 from domain.production_scope import operation_scope, workshop_scope
 from sqlalchemy import select
 
-from modules.engineering.persistence_rebuilt import ProductOperationNode
+from modules.engineering.persistence import ProductOperationNode
 from modules.errors import DomainError
 from modules.organization.planning_catalog import WorkshopPlacement
 from modules.organization.read_api import workshop_choices

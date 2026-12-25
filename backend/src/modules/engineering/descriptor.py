@@ -25,7 +25,7 @@ MODULE = ModuleDescriptor(
         "organization",
     ),
     collaboration_apis=(
-        "modules.engineering.rebuilt_planning_api",
+        "modules.engineering.planning_api",
         "modules.engineering.node_api",
     ),
 )

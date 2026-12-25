@@ -1,16 +1,16 @@
 """Declared sales-stock commands and reads; order mutations remain order-owned."""
 
-from modules.planning.rebuilt_material_facts import stock_edition_keys
-from modules.planning.rebuilt_material_queries import (
+from modules.planning.materials.facts import stock_edition_keys
+from modules.planning.materials.queries import (
     list_warehouse_stock,
     warehouse_source_options,
 )
-from modules.planning.rebuilt_shipment_queries import (
+from modules.planning.shipments.queries import (
     get_sales_shipment,
     require_visible_shipment,
     list_sales_shipments,
 )
-from modules.planning.rebuilt_shipments import (
+from modules.planning.shipments.commands import (
     confirm_sales_shipment,
     create_sales_shipment,
     discover_shipment,

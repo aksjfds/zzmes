@@ -1,23 +1,23 @@
 """Declared production/QC boundary using the new execution and posting facts only."""
 
-from modules.planning.rebuilt_assignments import create_assignment, create_repair
-from modules.planning.rebuilt_execution_configuration import ExecutionConfiguration
-from modules.planning.rebuilt_execution_facts import discover_execution, discover_results
-from modules.planning.rebuilt_execution_handoffs import (
+from modules.planning.execution.assignments import create_assignment, create_repair
+from modules.planning.execution.configuration import ExecutionConfiguration
+from modules.planning.execution.facts import discover_execution, discover_results
+from modules.planning.execution.handoffs import (
     create_result_transfer,
     receive_inspection,
     receive_result_transfer,
 )
-from modules.planning.rebuilt_processing import (
+from modules.planning.execution.processing import (
     create_stamp_output, inspection_targets, reinspect_stamp, send_freeze_transfer, send_inspection, send_main_inspection, stamp_targets,
 )
-from modules.planning.rebuilt_quality import (
+from modules.planning.quality.inspections import (
     assign_inspection,
     record_direct_result,
     record_quality_result,
 )
-from modules.planning.rebuilt_stamp_input import create_stamp_input
-from modules.planning.rebuilt_workshop_queries import (
+from modules.planning.execution.stamp_input import create_stamp_input
+from modules.planning.execution.workshop_queries import (
     dispatch_source_options,
     execution_source_options,
     list_assignments,

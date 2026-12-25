@@ -9,7 +9,6 @@ class OperationActor:
     actor_role: str
     scope: str | None
     permissions: frozenset[str]
-    position: str | None = None
 
     @property
     def department_code(self):

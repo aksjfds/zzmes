@@ -1,8 +1,0 @@
-export { useHandoffScanner } from './useHandoffScanner'
-export { default as ProductionPlansView } from './views/ProductionPlansView.vue'
-export { default as SalesDispatchView } from './views/SalesDispatchView.vue'
-export { default as ProductionDepartmentWorkspace } from './components/ProductionDepartmentWorkspace.vue'
-export { default as ProductionProgressView } from './views/ProductionProgressView.vue'
-export { default as DepartmentReportsView } from './views/DepartmentReportsView.vue'
-export { default as RequestPractice } from './practice/RequestPractice.vue'
-export { handoffPreview } from './handoffPreview'

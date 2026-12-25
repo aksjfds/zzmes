@@ -1,6 +1,6 @@
 """Target ORM for the new database; no engine or legacy mappings."""
 
-from schema_base import Base
+from core.schema_base import Base
 from sqlalchemy import (
     Boolean,
     CheckConstraint,

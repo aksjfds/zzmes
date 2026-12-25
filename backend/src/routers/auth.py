@@ -1,7 +1,7 @@
 from typing import Annotated
 
-from auth_dependencies import get_csrf_session, get_optional_current_session
-from config import get_settings
+from core.auth_dependencies import get_csrf_session, get_optional_current_session
+from core.config import get_settings
 from fastapi import APIRouter, Depends, HTTPException, Response
 from modules.identity.api import (
     AuthenticatedSession,

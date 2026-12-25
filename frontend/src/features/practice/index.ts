@@ -1,6 +1,6 @@
-import type { UserProfile } from '@/types/auth'
-import { operationName } from '@/features/process-designer'
-import { ADMIN_ACCOUNTS } from '@/permission/constants'
+import type { UserProfile } from '@/shared/types/auth'
+import { operationName } from '@/features/engineering'
+import { ADMIN_ACCOUNTS } from '@/app/permission/constants'
 import { orders, planning, products } from './office'
 import { production } from './production'
 import { quality, receiving, warehouse } from './logistics'
@@ -8,7 +8,7 @@ import { input, stock, work, type Lesson, type Add } from './model'
 export { default as LessonPractice } from './LessonPractice.vue'
 
 export function lessonsFor(user: UserProfile | null): Lesson[] {
-  if (!user || user.role === 'system_admin' || user.position === 'administrator' || user.permissions.includes(ADMIN_ACCOUNTS)) return []
+  if (!user || user.role === 'system_admin' || user.is_system || user.permissions.includes(ADMIN_ACCOUNTS)) return []
   const list: Lesson[] = []
   const add: Add = (permission, lesson, requires = []) => {
     if ((permission.startsWith('engineering:') || permission === 'customer:add') && !user.permissions.includes('engineering:product:view')) return
@@ -62,3 +62,5 @@ export function lessonsFor(user: UserProfile | null): Lesson[] {
   }
   return list.sort((a,b) => a.tab.localeCompare(b.tab, 'zh-CN'))
 }
+
+export { default as RequestPractice } from './requisitions/RequestPractice.vue'

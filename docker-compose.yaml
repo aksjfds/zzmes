@@ -3,7 +3,7 @@ services:
   app:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: docker/Dockerfile
     image: zzmes
     container_name: app
     working_dir: /zzmes
@@ -28,9 +28,9 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql
     environment:
-      POSTGRES_USER: zzmes
-      POSTGRES_PASSWORD: 1
-      POSTGRES_DB: zzmes
+      POSTGRES_USER: ${POSTGRES_USER:-zzmes}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-zzmes}
 
 volumes:
   frontend_node_modules:

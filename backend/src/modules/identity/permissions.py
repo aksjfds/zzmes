@@ -5,7 +5,6 @@ from domain import permissions as p
 PRODUCTION = frozenset(p.DEPARTMENT_NAMES.keys() - p.MANAGEMENT_ROLES.keys())
 CATALOG_DEPARTMENTS = PRODUCTION - {'warehouse'}
 ROUTE_DEPARTMENTS = {'stamp', 'machining', 'polishing', 'assembly'}
-REPORTING = PRODUCTION - {'warehouse', 'outsource'}
 
 PROCESSING = PRODUCTION - {'warehouse', 'qc'}
 
@@ -109,30 +108,21 @@ GROUPS = (
     ('操作流水', PRODUCTION | {'business'}, {p.LEDGER_REVERSE: '撤回本人操作', p.LEDGER_REVERSE_OTHERS: '撤回他人操作'}),
     ('单据打印', PRODUCTION | {'pmc'}, {p.DOCUMENT_PRINT: '打印单据'}),
     ('生产报表', {'pmc'}, {p.PLAN_REPORT_VIEW: '查看计划报表', p.PLAN_REPORT: '导出计划报表'}),
-    ('生产报表', REPORTING, {p.REPORT_VIEW: '查看出料明细', p.REPORT_EXPORT: '导出出料明细'}),
-    ('生产报表', REPORTING, {
-        p.REPORT_PERMISSIONS['assignments'][0]: '查看派工明细', p.REPORT_PERMISSIONS['assignments'][1]: '导出派工明细',
-    }),
-    ('生产报表', {'qc'}, {
-        p.REPORT_PERMISSIONS['quality'][0]: '查看质检明细', p.REPORT_PERMISSIONS['quality'][1]: '导出质检明细',
-    }),
-    ('生产报表', {'polishing'}, {
-        p.REPORT_PERMISSIONS['grinding_workers'][0]: '查看工人统计',
-        p.REPORT_PERMISSIONS['grinding_workers'][1]: '导出工人统计',
-    }),
-    ('生产报表', {'qc'}, {
-        p.REPORT_PERMISSIONS['qc_workers'][0]: '查看质检工人统计', p.REPORT_PERMISSIONS['qc_workers'][1]: '导出质检工人统计',
-    }),
+    *(('生产报表', departments, {
+        p.REPORT_PERMISSIONS[kind][0]: '查看' + name, p.REPORT_PERMISSIONS[kind][1]: '导出' + name,
+    }) for kind, (name, departments, _) in p.REPORT_CATALOG.items()),
 )
 
 CATALOG_WRITES = {p.GRIND_WORKER_MANAGE, p.GRIND_PROCESS_MANAGE, p.WORKER_ADD, p.PROCESS_ADD, p.ROUTE_CREATE}
-SUPERVISOR_DEFAULTS = CATALOG_WRITES | {
+EXPLICIT_GRANTS = CATALOG_WRITES | {
     p.LEDGER_REVERSE_OTHERS, p.SALES_LEDGER_OTHERS, p.HANDOFF_CANCEL_OTHERS,
     p.WAREHOUSE_MANUAL, p.WAREHOUSE_TRANSFER, p.ORDER_CANCEL, p.PREPARATION_CONFIRM, p.PREPARATION_UNCONFIRM,
     p.PREPARATION_CANCEL, p.PREPARATION_COMPLETE,
     p.WAREHOUSE_SALE_CONFIRM, p.ORDER_CLOSE, p.PLAN_CONFIRM, p.PLAN_UNCONFIRM,
     p.PLAN_COMPLETE, p.PLAN_CANCEL, p.PLAN_FREEZE, p.PLAN_UNFREEZE,
     p.PRODUCT_VERSION_PUBLISH,
+    *(view for kind, (view, _) in p.REPORT_PERMISSIONS.items()
+      if kind not in {'issues', 'assignments', 'quality', 'qc_workers'}),
     *[export for _, export in p.REPORT_PERMISSIONS.values()],
 }
 
@@ -143,15 +133,15 @@ def department_permissions(department: str) -> dict[str, dict[str, str]]:
             for code, label in options.items()}
 
 
-def assignable_permissions(department: str, position: str) -> set[str]:
+def assignable_permissions(department: str) -> set[str]:
     return set(department_permissions(department))
 
 
-def defaults(department: str, position: str) -> list[str]:
+def defaults(department: str) -> list[str]:
     return [code for code in department_permissions(department)
             if not (department == 'stamp' and code in {p.REPAIR_ASSIGN, p.ROUTE_VIEW, p.ROUTE_CREATE, p.ROUTE_CONFIGURE})
-            and not (department == 'warehouse' and position == 'clerk' and code == p.SALES_RECORDS)
-            and (position == 'supervisor' or code not in SUPERVISOR_DEFAULTS)]
+            and not (department == 'warehouse' and code == p.SALES_RECORDS)
+            and code not in EXPLICIT_GRANTS]
 
 
 def account_department(user) -> str | None:

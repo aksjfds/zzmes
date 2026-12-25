@@ -71,9 +71,14 @@ def add_process_names(session, variants):
     members = [member for variant in variants for member in variant["members"]]
     if members:
         codes = {member["process_code"] for member in members}
-        names = dict(session.execute(select(Process.code, Process.name).where(Process.code.in_(codes))).all())
+        labels = session.execute(select(
+            Process.code, Process.name, func.coalesce(Group.name, Workshop.name),
+        ).outerjoin(Workshop, Workshop.code == Process.workshop_code).outerjoin(
+            Group, Group.code == Process.group_code,
+        ).where(Process.code.in_(codes)))
+        names = {code: (name, location) for code, name, location in labels}
         for member in members:
-            member["process_name"] = names[member["process_code"]]
+            member["process_name"], member["workshop_name"] = names[member["process_code"]]
 
 
 def process_locations(session: Session, process_codes: set[str], *, active_only=True):

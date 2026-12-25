@@ -9,7 +9,6 @@ MODULE = ModuleDescriptor(
         "department_permission",
         "user_permission",
         "user_scope",
-        "permission_log",
         "user_sessions",
     ),
     collaboration_apis=("modules.identity.read_api",),

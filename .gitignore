@@ -9,4 +9,7 @@ frontend/dist/
 !.env.example
 !**/.env.example
 
-/outputs/document-stock-audit/
+# Local connection notes and generated files
+/docker-create.txt
+/output/
+/outputs/

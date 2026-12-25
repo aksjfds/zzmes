@@ -1,5 +1,5 @@
 from application.organization import list_process_nodes
-from authorization import CurrentUser, production_scope
+from core.authorization import CurrentUser, production_scope
 from domain import permissions as p
 from fastapi import APIRouter
 from modules.organization.api import (

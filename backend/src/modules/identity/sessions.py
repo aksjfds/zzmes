@@ -3,10 +3,10 @@ import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from config import get_settings
+from core.config import get_settings
 from domain.time import utc_now
 
-from database import SessionLocal
+from core.database import SessionLocal
 from modules.identity.authentication import authenticate_user, serialize_user
 from modules.identity.persistence import UserSession
 from modules.identity.repository import (

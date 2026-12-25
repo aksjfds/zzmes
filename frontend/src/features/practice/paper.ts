@@ -1,5 +1,5 @@
 import type { PrintSheet } from '@/shared/printing/sheet'
-import { handoffPreview } from '@/features/production-plans'
+import { handoffPreview } from '@/features/documents'
 import type { Lesson } from './model'
 
 export function documentFor(lesson: Lesson): PrintSheet | undefined {

@@ -1,4 +1,4 @@
-import { createPracticeApi } from '@/api/practice'
+import { createPracticeApi } from '@/shared/api/practice'
 import type { Lesson } from './model'
 
 type Values = (string | number | undefined)[]
