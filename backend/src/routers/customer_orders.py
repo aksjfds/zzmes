@@ -1,9 +1,11 @@
 from typing import Annotated
+from uuid import UUID, uuid4
 
 from application import customer_orders_rebuilt
 from authorization import require_any_permission
 from domain import permissions as p
-from fastapi import APIRouter, Depends, Query, status
+from domain.operation_actor import OperationActor
+from fastapi import APIRouter, Depends, Header, Query, status
 from schemas.customer_orders import (
     OrderDraftUpdate,
     OrderRevision,
@@ -29,8 +31,10 @@ def rebuilt_orders(filters: Annotated[RebuiltOrderFilters, Depends()], *, _user:
 
 
 @rebuilt_router.post('', response_model=RebuiltOrderEnvelope, status_code=status.HTTP_201_CREATED)
-def rebuilt_order_create(payload: RebuiltOrderCreate, *, user: Writer):
-    return {'data': customer_orders_rebuilt.save_order(payload, actor_user_id=user['id'])}
+def rebuilt_order_create(payload: RebuiltOrderCreate, *, user: Writer,
+                         request_id: Annotated[UUID | None, Header(alias='Idempotency-Key')] = None):
+    actor = OperationActor(user['id'], user['role'], None, frozenset(user['permissions']), position=user['position'])
+    return customer_orders_rebuilt.create_order(payload, actor=actor, request_id=request_id or uuid4())
 
 
 @rebuilt_router.get('/detail', response_model=RebuiltOrderEnvelope)
@@ -39,8 +43,8 @@ def rebuilt_order_detail(order_no: Annotated[str, Query(min_length=1, max_length
 
 
 @rebuilt_router.put('', response_model=RebuiltOrderEnvelope)
-def update_order(payload: OrderDraftUpdate, *, user: Editor):
-    return {'data': customer_orders_rebuilt.save_order(payload, actor_user_id=user['id'])}
+def update_order(payload: OrderDraftUpdate, *, _user: Editor):
+    return {'data': customer_orders_rebuilt.save_order(payload)}
 
 
 OrderNumber = Annotated[str, Query(min_length=1, max_length=200)]

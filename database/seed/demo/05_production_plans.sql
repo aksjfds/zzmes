@@ -52,8 +52,8 @@ WITH created AS (
     FROM operation_task WHERE operation_node_code = 'OP-ASSEMBLY' AND process_set_id IS NULL
     RETURNING id
 )
-INSERT INTO process_set_member (process_set_id, process_code, unit_price, step_no)
-SELECT id, 'P-ASSEMBLY-01', 0.00, 1 FROM created;
+INSERT INTO process_set_member (process_set_id, process_code, unit_price, step_no, inspection_after)
+SELECT id, 'P-ASSEMBLY-01', 0.00, 1, NULL FROM created;
 
 UPDATE operation_task t SET process_set_id = s.id FROM process_set s
 WHERE t.operation_node_code = 'OP-ASSEMBLY' AND t.process_set_id IS NULL

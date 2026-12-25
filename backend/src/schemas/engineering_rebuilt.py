@@ -222,6 +222,7 @@ class RouteProcessChoices(EngineeringContract):
 
 class ProcessSetMemberInput(EngineeringContract):
     process_code: ElementCode
+    inspection_after: Literal["self", "OP-QC-IQC", "OP-QC-IPQC", "OP-QC-FQC", "OP-QC-OQC", "OP-QC-LINE"] | None
     unit_price: Decimal = Field(ge=0, max_digits=14, decimal_places=2, allow_inf_nan=False)
 
     @field_validator("unit_price")
@@ -239,3 +240,9 @@ class CreateProcessSetInput(EngineeringContract):
     scope_code: ElementCode
     set_version: ElementCode
     members: list[ProcessSetMemberInput] = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_inspections(self):
+        if any(step.inspection_after is None for step in self.members[:-1]):
+            raise ValueError("相邻工艺之间必须选择自检或品质部检验")
+        return self

@@ -1,5 +1,6 @@
 from dataclasses import asdict
 
+from domain import permissions as p
 from modules.errors import DomainError
 from modules.planning import execution_api as api
 from modules.planning.task_state_api import discover_task_references
@@ -121,13 +122,16 @@ def inspection_destinations(kind, number, *, actor):
         binding = api.discover_execution(session, **{kind: number})
         api.require_execution_reader(session, actor, binding, for_submission=True)
         config = execution_configuration(session, binding.task_id)
-        return {"data": [asdict(target) for target in api.inspection_targets(session, binding, config)]}
+        targets = api.inspection_targets(session, binding, config)
+        if targets and not binding.repair_no:
+            p.require_grant(actor.permissions, p.MAIN_INSPECTION if targets[0].inspection_type == "main" else p.GRIND_ISSUE)
+        return {"data": [asdict(target) for target in targets]}
     return _read(read)
 
 
 def dispatch_executions(actor, **filters):
     return _read(lambda session: api.list_dispatch_executions(
-        session, actor, configuration=execution_configuration, **filters,
+        session, actor, configuration=execution_configurations, **filters,
     ))
 
 

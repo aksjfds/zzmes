@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from domain.production_scope import operation_scope, workshop_scope
+from domain.production_scope import operation_scope, warehouse_scope, workshop_scope
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,5 +21,6 @@ class OperationActor:
             "department_code": self.department_code,
             "operation_node_codes": sorted(nodes) if nodes is not None else None,
             "workshop_codes": sorted(shops) if shops is not None else None,
+            "warehouse_codes": sorted(bins) if (bins := warehouse_scope(self.scope)) is not None else None,
             "permissions": sorted(self.permissions),
         }

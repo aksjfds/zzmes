@@ -5,7 +5,7 @@ from collections import defaultdict
 from sqlalchemy import and_, func, literal, or_, select, tuple_, union_all
 
 from modules.engineering.rebuilt_planning_api import material_labels_projection
-from modules.planning.rebuilt_manual_stock import manual_stock_lines
+from modules.planning.rebuilt_manual_stock import warehouse_credit_lines
 from modules.planning.rebuilt_purchase_facts import purchase_lines
 from modules.planning.persistence_rebuilt_execution import (
     Assignment, Inspection, InspectionResult, OperationTask, ProcessingRecord, QualityAssignment, Repair,
@@ -22,17 +22,18 @@ from modules.planning.rebuilt_stamp_input import stamp_input_lines
 
 def _subjects():
     def item(kind, number, task, stock, quantity):
-        return select(literal(kind).label("kind"), number.label("number"), task.label("task_id"),
+        kind_column = literal(kind) if isinstance(kind, str) else kind
+        return select(kind_column.label("kind"), number.label("number"), task.label("task_id"),
                       stock.label("stock_id"), quantity.label("quantity"))
 
     stamp = stamp_input_lines().c
     purchase = purchase_lines().c
-    manual = manual_stock_lines().c
+    credit = warehouse_credit_lines("manual_stock", "warehouse_transfer").c
     move, request, sale = MaterialMoveLine, MaterialRequestItem, SalesShipmentLine
     result = InspectionResult
     total = result.passed_quantity + result.repair_quantity + result.scrap_quantity + result.lost_quantity
     queries = [
-        item("manual_stock", manual.ledger_no, literal(None), manual.stock_id, manual.quantity_delta),
+        item(credit.action_kind, credit.ledger_no, literal(None), credit.stock_id, credit.quantity_delta),
         item("purchase_receipt", purchase.ledger_no, purchase.task_id, literal(None).cast(Stock.id.type), purchase.quantity_delta),
         item("stamp_input", stamp.ledger_no, stamp.task_id, literal(None), stamp.quantity_delta),
         item("inspection", Inspection.no, Inspection.task_id, Inspection.stock_id, Inspection.quantity),

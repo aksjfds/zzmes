@@ -6,6 +6,7 @@ export type UserProfile = {
   role: string
   department_code: string | null
   workshop_codes: string[] | null
+  warehouse_codes?: string[] | null
   operation_node_codes: string[] | null
   account_department: string | null
   position: 'administrator' | 'supervisor' | 'clerk'

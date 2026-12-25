@@ -9,7 +9,8 @@ from modules.organization.planning_catalog import staff_labels_projection
 from modules.planning.persistence_rebuilt_execution import Assignment, Inspection, OperationTask, QualityAssignment, Repair
 from modules.planning.persistence_rebuilt_inventory import MaterialRequest, SalesShipmentLine, StockInWarehouse, WarehouseBin
 from modules.planning.rebuilt_handoff_queries import material_document_lines
-from modules.planning.rebuilt_manual_stock import manual_stock_lines
+from modules.planning.rebuilt_warehouse_transfer import transfer_routes
+from modules.planning.rebuilt_manual_stock import warehouse_credit_lines
 from modules.planning.rebuilt_purchase_facts import purchase_lines
 from modules.planning.rebuilt_stamp_input import stamp_input_lines
 
@@ -53,8 +54,11 @@ def _routes(session, kind, numbers, nodes):
         ).join(task, task.id == request.target_task_id).where(request.no.in_(numbers))
         for number, source, target in session.execute(query):
             yield number, source, nodes[target]
+    elif kind == "warehouse_transfer":
+        for row in transfer_routes(session, numbers):
+            yield row.ledger_no, row.source_bin, row.target_bin
     elif kind in {"purchase_receipt", "manual_stock"}:
-        lines = purchase_lines() if kind == "purchase_receipt" else manual_stock_lines()
+        lines = purchase_lines() if kind == "purchase_receipt" else warehouse_credit_lines("manual_stock")
         query = select(lines.c.ledger_no, WarehouseBin.name).join_from(
             lines, WarehouseBin, WarehouseBin.code == lines.c.warehouse_code,
         ).where(lines.c.ledger_no.in_(numbers))

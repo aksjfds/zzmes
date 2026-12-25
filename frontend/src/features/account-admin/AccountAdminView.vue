@@ -13,13 +13,16 @@ import ResizableTable from '@/shared/table/ResizableTable.vue'
 import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
 import {
   createAccount, loadAccounts, setAccountPermissions, setAccountState, updateAccount,
-  type AccountDirectory, type AccountPosition, type ManagedAccount, type OperationPermission,
+  type AccountScope, type AccountDirectory, type AccountPosition, type ManagedAccount, type OperationPermission,
 } from './api'
+import ScopePicker from './ScopePicker.vue'
+import PermissionHistory from './PermissionHistory.vue'
+import { needsScopes, scopeSummary } from './scopes'
 
 const confirmAction = useConfirm()
 const auth = useAuthStore()
 const router = useRouter()
-const directory = ref<AccountDirectory>({ accounts: [], departments: [] })
+const directory = ref<AccountDirectory>({ accounts: [], departments: [], permission_logs: [] })
 const administratorTab = 'administrator'
 const activeTab = ref('')
 const isAdministratorTab = computed(() => activeTab.value === administratorTab)
@@ -34,41 +37,15 @@ const permissionDialog = ref(false)
 const selected = ref<ManagedAccount>()
 const draft = reactive({ username: '', name: '', department: '', position: 'clerk' as AccountPosition, password: '' })
 const grants = ref<string[]>([])
-const scopeNode = ref('')
+const scopes = ref<AccountScope[]>([])
+const historyAccount = ref<ManagedAccount>()
+const draftDepartment = computed(() => directory.value.departments.find(item => item.code === draft.department))
 const useDefault = ref(false)
 const positions = { administrator: '系统管理员', supervisor: '主管', clerk: '文员' }
 const departmentNames = computed(() => new Map(directory.value.departments.map(item => [item.code, item.name])))
 const selectedDepartment = computed(() => directory.value.departments.find(item => item.code === selected.value?.account_department))
-const departmentScopes = computed(() => new Map(directory.value.departments.map(department => {
-  const scopes = new Map<string, { code: string; label: string; codes: string[] }>()
-  for (const node of department.operation_nodes) {
-    const kind = node.group_code ? '车间组' : node.workshop_code ? '车间' : '部门'
-    const key = kind + (node.group_code ?? node.workshop_code ?? '')
-    const scope = scopes.get(key)
-    if (scope) {
-      scope.codes.push(node.code)
-      scope.label += '、' + node.name
-    } else {
-      scopes.set(key, { code: node.code, label: kind + ' · ' + node.name, codes: [node.code] })
-    }
-  }
-  return [department.code, [...scopes.values()]] as const
-})))
-const draftScopes = computed(() => {
-  const department = directory.value.departments.find(item => item.code === draft.department)
-  if (draft.position === 'supervisor' && !department?.supervisor_scoped) return []
-  return departmentScopes.value.get(draft.department) ?? []
-})
-const selectedScopes = computed(() => departmentScopes.value.get(selectedDepartment.value?.code ?? '') ?? [])
-
-function accountScope(account: ManagedAccount) {
-  return departmentScopes.value.get(account.department_code ?? '')?.find(scope =>
-    scope.codes.some(code => account.operation_node_codes?.includes(code)))
-}
-
 function scopeLabel(account: ManagedAccount) {
-  if (account.operation_node_codes === null) return '本部门'
-  return accountScope(account)?.label ?? '无可用工序'
+  return scopeSummary(directory.value.departments.find(item => item.code === account.account_department), account.scopes)
 }
 const departmentAccounts = computed(() => directory.value.accounts.filter(account => account.account_department === activeTab.value))
 const accountRows = computed(() => isAdministratorTab.value
@@ -78,7 +55,6 @@ const permissionRows = computed(() => filterAccounts(permissionQuery.value))
 const permissionGroups = computed(() => {
   const groups = new Map<string, OperationPermission[]>()
   for (const permission of selectedDepartment.value?.permissions ?? []) {
-    if (selected.value?.position === 'clerk' && permission.supervisor_only) continue
     const group = groups.get(permission.group) ?? []
     group.push(permission)
     groups.set(permission.group, group)
@@ -97,7 +73,11 @@ function filterAccounts(query: string) {
 }
 
 async function refresh() {
-  if (loading.value || saving.value) return
+  if (!saving.value) await reloadDirectory()
+}
+
+async function reloadDirectory() {
+  if (loading.value) return
   loading.value = true
   loadError.value = ''
   try {
@@ -119,7 +99,7 @@ function replaceAccount(account: ManagedAccount) {
 function editAccount(account?: ManagedAccount) {
   selected.value = account
   actionError.value = ''
-  scopeNode.value = ''
+  scopes.value = []
   Object.assign(draft, {
     username: account?.username ?? '',
     name: account?.name ?? '',
@@ -145,8 +125,8 @@ async function saveAccount() {
       : '用户名须以字母或数字开头，只能包含字母、数字、点、下划线和短横线')
     return
   }
-  if (!account && draftScopes.value?.length && !scopeNode.value) {
-    actionError.value = warnInput('请选择管理范围')
+  if (!account && needsScopes(draftDepartment.value) && !scopes.value.length) {
+    actionError.value = warnInput('请选择数据范围')
     return
   }
   if ((!account || password) && password.length < minimum) {
@@ -158,12 +138,13 @@ async function saveAccount() {
       ? await updateAccount(account.id, { name, password: password || null, revision: account.revision })
       : await createAccount({
           username, name, department: draft.department, position: draft.position, password,
-          scope_node_code: draftScopes.value?.length ? scopeNode.value : undefined,
+          scopes: scopes.value,
         })
     replaceAccount(result)
     accountDialog.value = false
     draft.password = ''
     ElMessage.success(account ? '账户已更新' : '账户已创建')
+    if (!account) await reloadDirectory()
     if (account?.is_system && password) {
       auth.clearSession()
       await router.replace({ path: '/login', query: { entry: 'administrator' } })
@@ -203,7 +184,7 @@ async function changeState(account: ManagedAccount) {
 function editPermissions(account: ManagedAccount) {
   selected.value = account
   grants.value = [...account.permissions]
-  scopeNode.value = accountScope(account)?.code ?? ''
+  scopes.value = [...account.scopes]
   useDefault.value = account.uses_default_permissions
   actionError.value = ''
   permissionDialog.value = true
@@ -219,11 +200,15 @@ function restoreDefaults() {
 async function savePermissions() {
   const account = selected.value
   if (!account) return
+  if (needsScopes(selectedDepartment.value) && !scopes.value.length) {
+    actionError.value = warnInput('请选择数据范围')
+    return
+  }
   await save(async () => {
-    const scope = account.operation_node_codes !== null ? scopeNode.value : undefined
-    replaceAccount(await setAccountPermissions(account, useDefault.value ? null : grants.value, scope))
+    replaceAccount(await setAccountPermissions(account, useDefault.value ? null : grants.value, scopes.value))
     permissionDialog.value = false
     ElMessage.success('权限已保存')
+    await reloadDirectory()
   })
 }
 
@@ -284,20 +269,22 @@ const refreshCooldown = useRefreshCooldown()
             </ElTag>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="管理范围" min-width="165">
+        <ElTableColumn label="数据范围" min-width="165">
           <template #default="{ row }">{{ scopeLabel(row) }}</template>
         </ElTableColumn>
         <ElTableColumn label="操作权限" min-width="150">
           <template #default="{ row }">{{ row.uses_default_permissions ? '岗位默认' : '自定义' }} · {{ row.permissions.length }} 项</template>
         </ElTableColumn>
-        <ElTableColumn label="操作" fixed="right" width="120" class-name="table-actions" :show-overflow-tooltip="false">
+        <ElTableColumn label="操作" fixed="right" width="180" class-name="table-actions" :show-overflow-tooltip="false">
           <template #default="{ row }">
-            <ElButton link type="primary" :disabled="saving" @click="editPermissions(row)">分配权限</ElButton>
+            <ElButton link type="primary" :disabled="saving || loading" @click="editPermissions(row)">分配权限</ElButton>
+            <ElButton link type="primary" :disabled="saving || loading" @click="historyAccount = row">授权记录</ElButton>
           </template>
         </ElTableColumn>
       </ResizableTable>
     </DataTableCard>
   </div>
+  <PermissionHistory v-if="historyAccount" :account="historyAccount" :directory="directory" @closed="historyAccount = undefined" />
   <ComplexFormDialog v-model="accountDialog" :title="selected ? '编辑账户' : '创建账户'" @closed="draft.password = ''" size="complex" :busy="saving">
     <DialogSection title="账户资料">
       <ElForm label-position="top" @input="actionError = ''" @change="actionError = ''" @submit.prevent="saveAccount">
@@ -306,20 +293,18 @@ const refreshCooldown = useRefreshCooldown()
           <ElFormItem label="姓名"><ElInput v-model="draft.name" maxlength="100" /></ElFormItem>
           <template v-if="!selected">
             <ElFormItem label="部门">
-              <ElSelect v-model="draft.department" @change="draft.position = 'clerk'; scopeNode = ''" placeholder="选择部门">
+              <ElSelect v-model="draft.department" @change="draft.position = 'clerk'; scopes = []" placeholder="选择部门">
                 <ElOption v-for="item in directory.departments" :key="item.code" :label="item.name" :value="item.code" />
               </ElSelect>
             </ElFormItem>
             <ElFormItem label="岗位">
-              <ElSelect v-model="draft.position" @change="scopeNode = ''">
+              <ElSelect v-model="draft.position">
                 <ElOption label="主管" value="supervisor" /><ElOption label="文员" value="clerk" />
               </ElSelect>
             </ElFormItem>
           </template>
-          <ElFormItem v-if="!selected && draftScopes?.length" label="管理范围">
-            <ElSelect v-model="scopeNode" placeholder="选择管理范围">
-              <ElOption v-for="item in draftScopes" :key="item.code" :label="item.label" :value="item.code" />
-            </ElSelect>
+          <ElFormItem v-if="!selected && draftDepartment && needsScopes(draftDepartment)" label="数据范围">
+            <ScopePicker v-model="scopes" :department="draftDepartment" @update:model-value="actionError = ''" />
           </ElFormItem>
           <ElFormItem :label="selected ? '新密码' : '登录密码'">
             <ElInput v-model="draft.password" type="password" show-password autocomplete="new-password" maxlength="100" :placeholder="selected ? '留空不修改' : '至少 8 个字符'" />
@@ -336,14 +321,11 @@ const refreshCooldown = useRefreshCooldown()
     <DialogSection title="权限范围">
       <div v-if="selected" class="permission-heading">
         <strong>{{ selected.name }} · {{ departmentName(selected) }} · {{ positions[selected.position] }}</strong>
-        <ElTag :type="useDefault ? 'info' : 'primary'">{{ useDefault ? '岗位默认' : '自定义' }} · 已选 {{ grants.length }} 项</ElTag>
+        <ElTag :type="useDefault ? 'info' : 'primary'">{{ useDefault ? '岗位默认' : '自定义' }} · 已选 {{ grants.length }} / {{ selectedDepartment?.permissions.length }} 项</ElTag>
       </div>
-      <fieldset v-if="selectedScopes.length" class="workshop-permissions">
-        <legend>管理范围</legend>
-        <span v-if="selected?.operation_node_codes === null">本部门全部工序和车间</span>
-        <ElSelect v-else v-model="scopeNode" :disabled="saving" placeholder="选择管理范围">
-          <ElOption v-for="item in selectedScopes" :key="item.code" :label="item.label" :value="item.code" />
-        </ElSelect>
+      <fieldset v-if="selectedDepartment && needsScopes(selectedDepartment)" class="workshop-permissions">
+        <legend>数据范围</legend>
+        <ScopePicker v-model="scopes" :department="selectedDepartment" :disabled="saving" @update:model-value="actionError = ''" />
       </fieldset>
       <ElCheckboxGroup aria-label="按类别分配权限" v-model="grants" class="permission-groups" :disabled="saving" @change="useDefault = false">
         <fieldset v-for="[group, options] in permissionGroups" :key="group">

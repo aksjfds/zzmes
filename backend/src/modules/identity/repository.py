@@ -1,9 +1,10 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Text, column, delete, func, select, table, update
+from domain.permissions import MANAGEMENT_ROLES
+from sqlalchemy import BigInteger, Text, case, column, delete, func, select, table, update
 from sqlalchemy.orm import Session
 
-from modules.identity.persistence import User, UserSession
+from modules.identity.persistence import DepartmentPermission, User, UserPermission, UserScope, UserSession
 
 # 数据库视图由工序归属实时展开，不能作为授权表写入。
 workshops = table("user_workshop", column("user_id", BigInteger), column("workshop_code", Text))
@@ -20,16 +21,20 @@ def operation_codes_projection():
         nodes.c.user_id == User.id).correlate(User).scalar_subquery()
 
 
-def account_operation_codes(session: Session, user: User) -> list[str]:
-    if user.clerk_scope is None:
-        return []
-    return list(session.scalars(select(nodes.c.operation_node_code).where(nodes.c.user_id == user.id)))
+def access_columns():
+    department = case({role: code for code, role in MANAGEMENT_ROLES.items()},
+                      value=User.role, else_=User.department_code)
+    grants = select(func.array_agg(UserPermission.permission_code)).join_from(
+        UserPermission, DepartmentPermission, DepartmentPermission.permission_code == UserPermission.permission_code,
+    ).where(UserPermission.user_id == User.id, DepartmentPermission.department_code == department).correlate(User).scalar_subquery()
+    scopes = select(func.jsonb_agg(func.jsonb_build_object(
+        'scope_type', UserScope.scope_type, 'scope_code', UserScope.scope_code,
+    ))).where(UserScope.user_id == User.id).correlate(User).scalar_subquery()
+    return workshop_codes_projection(), operation_codes_projection(), grants, scopes
 
 
-def account_workshop_codes(session: Session, user: User) -> list[str]:
-    if user.clerk_scope is None:
-        return []
-    return list(session.scalars(select(workshops.c.workshop_code).where(workshops.c.user_id == user.id)))
+def account_access(session, user):
+    return session.execute(select(*access_columns()).select_from(User).where(User.id == user.id)).one()
 
 
 def find_user_for_login(session: Session, username: str) -> User | None:
@@ -53,9 +58,9 @@ def delete_session(session: Session, session_id: int) -> None:
     session.execute(delete(UserSession).where(UserSession.id == session_id))
 
 
-def find_session_user(session: Session, token_hash: str) -> tuple[UserSession, User, list[str] | None, list[str] | None] | None:
+def find_session_user(session: Session, token_hash: str):
     return (
-        session.query(UserSession, User, workshop_codes_projection(), operation_codes_projection())
+        session.query(UserSession, User, *access_columns())
         .join(User, User.id == UserSession.user_id)
         .filter(UserSession.token_hash == token_hash)
         .one_or_none()

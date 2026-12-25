@@ -110,6 +110,7 @@ CREATE TABLE repair_item (
     repair_no TEXT NOT NULL,
     line_no INTEGER NOT NULL,
     stock_id BIGINT NOT NULL,
+    source_stock_in_operation_id BIGINT NOT NULL,
     quantity BIGINT NOT NULL,
     PRIMARY KEY (id),
     CONSTRAINT uq_repair_item_repair_no_line_no UNIQUE (repair_no, line_no),
@@ -118,6 +119,7 @@ CREATE TABLE repair_item (
 );
 
 CREATE INDEX idx_repair_item_stock_id ON repair_item (stock_id);
+CREATE INDEX idx_repair_item_source ON repair_item (source_stock_in_operation_id);
 
 CREATE TABLE processing_record (
     reversed_by TEXT,

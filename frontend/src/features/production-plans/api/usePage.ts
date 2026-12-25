@@ -18,6 +18,7 @@ export function usePage<T>(
   filters: WatchSource[] = [],
   pageSize = 50,
   tabName?: string,
+  options?: { localOnly: boolean },
 ) {
   const rows = shallowRef<T[]>([])
   const loading = ref(false)
@@ -73,7 +74,7 @@ export function usePage<T>(
   })
   onScopeDispose(() => { sequence++ })
   function refresh() {
-    invalidateQueries()
+    if (!options?.localOnly) invalidateQueries()
     return goTo(current.value, true)
   }
   return { rows, loading, error, current, total, knownPages, pageSize, goTo, refresh }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { assignmentLabel } from '../api/operations'
 import RefreshButton from '@/shared/layout/RefreshButton.vue'
 import { formatFactoryCode } from '@/shared/format/factoryCode'
 import { computed, ref, watch } from 'vue'
@@ -163,7 +164,7 @@ const rows = computed(() => localFilter(page.rows.value.map(row => row.document_
         <footer class="ticket-meta muted">
           <ElButton link type="primary" :aria-label="'查看单据 ' + row.no" @click="emit('view', row)">{{ row.no }}</ElButton>
           <span>{{ row.departments }}</span>
-          <span v-if="row.assignment_no">派工单 {{ row.assignment_no }}</span>
+          <span v-if="row.assignment_no">{{ assignmentLabel(row.from_department_code) }} {{ row.assignment_no }}</span>
           <span v-if="row.request_no">领料申请 {{ row.request_no }}</span>
           <span v-if="row.created_at !== row.sent_at">开单 {{ row.sent_at ? '' : row.issuer_name }} {{ formatBusinessDateTime(row.created_at) }}</span>
           <span v-if="row.sent_at">发出 {{ row.issuer_name }} {{ formatBusinessDateTime(row.sent_at) }}</span>

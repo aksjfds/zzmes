@@ -15,6 +15,7 @@ type Preview = {
   process_name: string | null
 }
 const effects: Record<string, string> = {
+  warehouse_transfer: '将本次转入的库存退回原仓位。',
   manual_stock: '扣回本次登记入库的库存。',
   material_move_requisition_create: '撤回发料单，物料退回来源。',
   material_move_internal_create: '撤回移料单，物料退回来源。',
@@ -25,7 +26,7 @@ const effects: Record<string, string> = {
   stamp_output: '撤回送检单及本次出料，恢复计划可用数量。',
   stamp_reinspect: '撤回复检送检单，恢复返修料。',
   assignment_create: '解除本次派工，恢复原物料和加工进度。',
-  repair_create: '取消返修派工，恢复待返修状态。',
+  repair_create: '恢复待返修状态。如有换件，同时退回新件并撤销旧件报废。',
   execution_complete: '撤回加工结算，恢复原派工物料。',
   direct_result_record: '恢复加工中状态，可重新录入或送检。',
   freeze_transfer: '撤回转仓送检单，物料退回原工序并保留加工进度。',

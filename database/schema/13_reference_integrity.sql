@@ -1,5 +1,59 @@
 -- 单职责引用检查；不解析流程图，不累计库存，不选择业务节点。
 
+-- A supplement always refers to a released, non-supplement production plan.
+CREATE FUNCTION check_production_plan_source() RETURNS TRIGGER
+LANGUAGE plpgsql AS $function$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        IF NEW.source_plan_no IS DISTINCT FROM OLD.source_plan_no THEN
+            RAISE EXCEPTION 'A production plan cannot change its source' USING ERRCODE = '23514';
+        END IF;
+        IF NEW.status NOT IN ('published', 'completed') AND OLD.status IN ('published', 'completed')
+            AND EXISTS (SELECT 1 FROM production_plan WHERE source_plan_no = OLD.no) THEN
+            RAISE EXCEPTION 'A supplement references this production plan' USING ERRCODE = '23503';
+        END IF;
+    ELSIF NEW.source_plan_no IS NOT NULL THEN
+        PERFORM 1 FROM production_plan
+        WHERE no = NEW.source_plan_no AND source_plan_no IS NULL AND status IN ('published', 'completed')
+        FOR SHARE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Invalid supplement source plan' USING ERRCODE = '23514';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$function$;
+
+-- Preserve exact order item and product identity across supplemental plan lines.
+CREATE FUNCTION check_production_item_source() RETURNS TRIGGER
+LANGUAGE plpgsql AS $function$
+DECLARE
+    parent_no TEXT;
+BEGIN
+    IF TG_OP = 'UPDATE' AND EXISTS (
+        SELECT 1 FROM production_plan_item WHERE source_plan_item_id = OLD.id
+    ) THEN
+        RAISE EXCEPTION 'A supplement references this plan item' USING ERRCODE = '23503';
+    END IF;
+    SELECT source_plan_no INTO parent_no FROM production_plan WHERE no = NEW.plan_no;
+    IF parent_no IS NULL THEN
+        IF NEW.source_plan_item_id IS NOT NULL THEN
+            RAISE EXCEPTION 'An ordinary plan item cannot have a source' USING ERRCODE = '23514';
+        END IF;
+    ELSE
+        PERFORM 1 FROM production_plan_item
+        WHERE id = NEW.source_plan_item_id AND plan_no = parent_no AND source_plan_item_id IS NULL
+          AND order_item_id = NEW.order_item_id AND product_code = NEW.product_code
+          AND version = NEW.version AND edition = NEW.edition
+        FOR SHARE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Invalid supplement source item' USING ERRCODE = '23514';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$function$;
+
 -- Protect the polymorphic plan-item reference and manual-QC identity.
 CREATE FUNCTION check_task_plan_reference() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
@@ -225,7 +279,10 @@ BEGIN
                        WHERE source_inspection_result_no = origin.no AND reversed_by IS NULL) > origin.repair_quantity THEN
         RAISE EXCEPTION 'Repair exceeds the rejected material' USING ERRCODE = '23514';
     END IF;
-    SELECT assignment_no INTO expected_assignment FROM processing_record WHERE no = origin.processing_record_no;
+    -- 末道工艺可直接送主流程 QC。此时加工记录用于追溯，返修仍按主流程物料办理。
+    SELECT p.assignment_no INTO expected_assignment
+    FROM processing_record p LEFT JOIN inspection i ON i.no = origin.inspection_no
+    WHERE p.no = origin.processing_record_no AND (origin.inspection_no IS NULL OR i.inspection_type = 'process');
     IF expected_assignment IS DISTINCT FROM NEW.assignment_no OR
        (NEW.assignment_no IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM assignment WHERE no = NEW.assignment_no AND process_code = NEW.process_code
@@ -300,6 +357,7 @@ BEGIN
         IF NOT EXISTS (
             SELECT 1 FROM processing_record p
             LEFT JOIN assignment a ON a.no = p.assignment_no
+            LEFT JOIN process_set_member m ON m.process_set_id = a.process_set_id AND m.process_code = a.process_code
             LEFT JOIN repair r ON r.no = p.repair_no
             LEFT JOIN inspection_result prior ON prior.no = r.source_inspection_result_no
             LEFT JOIN inspection i ON i.no = prior.inspection_no
@@ -307,8 +365,17 @@ BEGIN
               AND COALESCE(r.task_id, a.task_id) = NEW.task_id
               AND COALESCE(r.output_stock_id, a.output_stock_id) = NEW.stock_id
               AND COALESCE(r.quantity, a.quantity) = NEW.quantity
-              AND (p.assignment_no IS NULL) = (NEW.inspection_type IN ('main', 'freeze'))
-              AND (NEW.inspection_type <> 'freeze' OR i.inspection_type = 'freeze')
+              AND (
+                  (NEW.inspection_type = 'process' AND p.assignment_no IS NOT NULL
+                   AND (a.process_set_id IS NULL OR m.inspection_after = NEW.qc_node_code))
+                  OR (p.assignment_no IS NULL AND NEW.inspection_type = i.inspection_type
+                      AND NEW.inspection_type IN ('main', 'freeze'))
+                  OR (NEW.inspection_type = 'main' AND p.repair_no IS NULL AND m.inspection_after IS NULL
+                      AND m.process_set_id IS NOT NULL AND NOT EXISTS (
+                          SELECT 1 FROM process_set_member later
+                          WHERE later.process_set_id = m.process_set_id AND later.step_no > m.step_no
+                      ))
+              )
               AND (p.repair_no IS NULL OR (i.qc_task_id = NEW.qc_task_id AND i.qc_node_code = NEW.qc_node_code))
         ) THEN
             RAISE EXCEPTION 'Inspection differs from its actual execution' USING ERRCODE = '23514';
@@ -364,6 +431,10 @@ BEGIN
         LEFT JOIN repair r ON r.no = p.repair_no
         LEFT JOIN inspection_result prior ON prior.no = r.source_inspection_result_no
         WHERE p.no = NEW.processing_record_no AND a.task_id = NEW.task_id AND a.output_stock_id = NEW.stock_id
+          AND (a.process_set_id IS NULL OR EXISTS (
+              SELECT 1 FROM process_set_member m WHERE m.process_set_id = a.process_set_id
+                AND m.process_code = a.process_code AND m.inspection_after = 'self'
+          ))
           AND (prior.inspection_no IS NULL OR EXISTS (
               SELECT 1 FROM inspection i WHERE i.no = prior.inspection_no AND i.inspection_type = 'process'
           ))
@@ -472,7 +543,7 @@ BEGIN
         FROM material_request_item i JOIN material_request r ON r.no = i.request_no WHERE i.id = NEW.request_item_id;
         IF request_row IS NULL OR request_row.request_no IS DISTINCT FROM head.request_no OR
            request_row.stock_in_warehouse_id IS DISTINCT FROM NEW.source_stock_in_warehouse_id OR
-           request_row.quantity IS DISTINCT FROM NEW.quantity OR
+           NEW.quantity > request_row.quantity OR
            request_row.target_task_id IS DISTINCT FROM NEW.target_task_id THEN
             RAISE EXCEPTION 'Handoff line differs from its request item' USING ERRCODE = '23514';
         END IF;
@@ -620,6 +691,14 @@ $function$;
 CREATE TRIGGER task_plan_reference
 BEFORE INSERT OR UPDATE OF plan_type, plan_id, product_code, version, edition, preparation_qc_node_code ON operation_task
 FOR EACH ROW EXECUTE FUNCTION check_task_plan_reference();
+
+CREATE TRIGGER production_plan_source
+BEFORE INSERT OR UPDATE OF source_plan_no, status ON production_plan
+FOR EACH ROW EXECUTE FUNCTION check_production_plan_source();
+
+CREATE TRIGGER production_item_source
+BEFORE INSERT OR UPDATE OF plan_no, source_plan_item_id, order_item_id, product_code, version, edition ON production_plan_item
+FOR EACH ROW EXECUTE FUNCTION check_production_item_source();
 
 CREATE TRIGGER production_item_identity
 BEFORE UPDATE OR DELETE ON production_plan_item

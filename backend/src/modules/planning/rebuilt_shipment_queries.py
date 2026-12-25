@@ -4,11 +4,12 @@ from collections import defaultdict
 
 from domain import permissions as p
 from domain.material_moves import shipment_state
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from modules.customer_orders.rebuilt_order_api import order_line_projection, order_statuses
 from modules.errors import DomainError
 from modules.planning.rebuilt_read_paging import numbered_query
+from modules.planning.rebuilt_warehouse_scope import allowed_bin
 from modules.planning.persistence_rebuilt_inventory import (
     SalesShipment,
     SalesShipmentLine,
@@ -32,7 +33,8 @@ def shipment_visibility(actor):
     return ~select(SalesShipmentLine.id).join(
         StockInWarehouse, StockInWarehouse.id == SalesShipmentLine.stock_in_warehouse_id,
     ).join(WarehouseBin, WarehouseBin.code == StockInWarehouse.warehouse_code).where(
-        SalesShipmentLine.shipment_no == SalesShipment.no, WarehouseBin.department_code != actor.department_code,
+        SalesShipmentLine.shipment_no == SalesShipment.no,
+        or_(WarehouseBin.department_code != actor.department_code, ~allowed_bin(actor, WarehouseBin.code)),
     ).exists()
 
 

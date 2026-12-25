@@ -29,7 +29,7 @@ from domain.operation_actor import OperationActor
 from domain.production_scope import ProductionScope
 from modules.identity.accounts import account_directory
 from modules.customer_orders.rebuilt_order_api import lock_delivery_items, lock_open_order, lock_order_items
-from modules.engineering.rebuilt_planning_api import customer_product_mappings, read_published_design
+from modules.engineering.rebuilt_planning_api import read_published_design
 from modules.errors import DomainError
 from modules.planning import (
     accounting_api as accounting, execution_api as execution, material_api as materials, shipment_api as sales,
@@ -68,7 +68,7 @@ def actor(session, department, *grants, node=None):
             AND department_code IS NOT DISTINCT FROM :department
         """), {"role": role, "department": department}).scalar_one()
     return OperationActor(account, role, scope, frozenset([p.LEDGER_VIEW, p.LEDGER_REVERSE, p.HISTORY_VIEW,
-                                                   p.HANDOFF_CANCEL, p.DOCUMENT_MATERIAL, *grants]), "supervisor")
+                                                   p.HANDOFF_CANCEL, p.HANDOFF_CANCEL_INCOMING, p.DOCUMENT_MATERIAL, *grants]), "supervisor")
 
 
 def operate(session, who, kind, perform, request_id=None):
@@ -239,7 +239,7 @@ def check_receipt_permissions(session, who, number):
     kind = row["document_type"]
     grants = {**p.ORDINARY_RECEIVE, "inspection": p.QC_RECEIVE, "return_transfer": p.RETURN_RECEIVE}
     assert row["can_confirm"] and row["can_cancel"]
-    no_cancel = replace(who, permissions=who.permissions - {p.HANDOFF_CANCEL})
+    no_cancel = replace(who, permissions=who.permissions - {p.HANDOFF_CANCEL, p.HANDOFF_CANCEL_INCOMING})
     no_receive = replace(who, permissions=(who.permissions | frozenset(grants.values())) - {grants[kind]})
     for account, expected in ((no_cancel, (True, False)), (no_receive, (False, True))):
         data = materials.read_material_document(session, account, number)["data"]
@@ -427,7 +427,7 @@ def check_pending_requisition(session, number):
     def create():
         return operate(session, warehouse, "material_move_requisition_create", lambda journal:
             materials.create_outbound_handoff(session, journal, warehouse,
-                OutboundHandoffInput(request_no=row.request_no), policy.request))["data"]["record_no"]
+                OutboundHandoffInput(request_no=row.request_no), policy))["data"]["record_no"]
 
     with session.begin_nested() as trial:
         draft = create()
@@ -480,7 +480,7 @@ def check_requisition(session, warehouse, policy, intake, target):
     payload = OutboundHandoffInput(request_no=request_no)
     for _ in range(2):
         ticket = operate(session, warehouse, "material_move_requisition_create", lambda journal: {
-            **materials.create_outbound_handoff(session, journal, warehouse, payload, policy.request),
+            **materials.create_outbound_handoff(session, journal, warehouse, payload, policy),
             "ledger": journal.no,
         })
         assert preview_reversal(session, warehouse, ticket["ledger"])["quantity"] == 1
@@ -853,7 +853,22 @@ def check_stamp_output(session, stamp, task_id):
         trial.rollback()
 
 
-def check_production(session, task_id):
+def check_production(session, task_id, check):
+    # Rollback-only, separate fixtures: a process cannot both self-check and send to QC.
+    session.execute(text("""
+        INSERT INTO process (code, name, department_code, workshop_code)
+        VALUES ('TEST-ST-END', '撤回测试末道', 'stamp', 'W-FORGE')
+    """))
+    route = session.scalar(text("""
+        INSERT INTO process_set (scope_kind, scope_code, department_code, product_code, set_version)
+        VALUES ('department', 'stamp', 'stamp', 'Z8739', '撤回测试') RETURNING id
+    """))
+    session.execute(text("""
+        INSERT INTO process_set_member (process_set_id, process_code, unit_price, step_no, inspection_after)
+        VALUES (:id, 'P-FORGE-01', 0, 1, :check), (:id, 'TEST-ST-END', 0, 2, NULL)
+    """), {"id": route, "check": check})
+    session.execute(text("UPDATE operation_task SET process_set_id=:id WHERE id=:task"),
+                    {"id": route, "task": task_id})
     stamp = actor(session, "stamp", p.HANDOFF_VIEW, p.STAMP_INPUT, p.STAMP_OUTPUT, p.GRIND_ASSIGN, p.GRIND_ISSUE,
                   p.GRIND_RESULT, p.MAIN_INSPECTION, p.MATERIAL_VIEW, p.RETURN_RECEIVE, p.REPAIR_ASSIGN)
     qc = actor(session, "qc", p.HANDOFF_VIEW, p.QC_RECEIVE, p.QC_HISTORY, p.QC_ASSIGN,
@@ -881,7 +896,7 @@ def check_production(session, task_id):
     assert source(session, first).remaining_quantity == 3
     assert stamp_input_totals(session, {task_id})[task_id] == 3
     config = execution_configuration(session, task_id)
-    process, = config.members
+    process = config.members[0]
     worker = piece_worker(session, process)
     payload = CreateAssignmentInput(task_id=task_id, process_code=process, worker_code=worker, quantity=3, materials=[{
         "stock_in_operation_id": original.stock_in_operation_id,
@@ -890,9 +905,9 @@ def check_production(session, task_id):
     job = operate(session, stamp, "assignment_create", lambda journal: {
         **execution.create_assignment(session, journal, stamp, config, payload), "ledger": journal.no,
     })
-    for _ in range(2):
+    for _ in range(2 if check != 'self' else 0):
         binding = execution.discover_execution(session, assignment_no=job["record_no"])
-        target = next(option for option in config.inspection_targets if option.inspection_type == "process")
+        target, = config.assignment_targets(process)
         send = InspectionSendInput(qc_task_id=target.qc_task_id, qc_node_code=target.qc_node_code)
         settlement = None
         for _ in range(2):
@@ -917,6 +932,11 @@ def check_production(session, task_id):
             cancel(session, stamp, ticket)
             check_ticket(session, qc, ticket, "cancelled")
         undo(session, stamp, settlement)
+    if check != 'self':
+        undo(session, stamp, job["ledger"])
+        undo(session, stamp, first)
+        print("PASS repeated process QC and reversal")
+        return
     binding = execution.discover_execution(session, assignment_no=job["record_no"])
     assert binding.processing_record_no is None
     counts = DirectResultInput(passed_quantity=3, repair_quantity=0, lost_quantity=0, scrap_quantity=0)
@@ -931,7 +951,7 @@ def check_production(session, task_id):
     undo(session, stamp, job["ledger"])
     undo(session, stamp, first)
     assert stamp_input_totals(session, {task_id})[task_id] == 0
-    print("PASS merged sources, authorization, replay, double reversal and direct results and repeated process QC")
+    print("PASS merged sources, authorization, replay, double reversal and direct results")
 
 
 def check_shipment(session, task_id):
@@ -945,7 +965,6 @@ def check_shipment(session, task_id):
     qty = item.quantity - item.delivered_quantity
     key = task.product_code, task.version, task.edition
     kinds = {key: read_published_design(session, key).material_kinds}
-    mappings = customer_product_mappings(session, order.customer_code, {item.customer_product_code})
 
     first_qty = max(1, qty // 2)
 
@@ -967,7 +986,7 @@ def check_shipment(session, task_id):
         "order_item_id": item_id, "stock_in_warehouse_id": credit.stock_in_warehouse_id, "quantity": qty,
     }])
     shipment = operate(session, business, "sales_shipment_create", lambda journal: {
-        **sales.create_sales_shipment(session, journal, business, payload, order, items, mappings, kinds),
+        **sales.create_sales_shipment(session, journal, business, payload, order, items, kinds),
         "ledger": journal.no,
     })
     assert preview_reversal(session, business, shipment["ledger"])["quantity"] == qty
@@ -975,7 +994,7 @@ def check_shipment(session, task_id):
     action = ShipmentAction(action="confirm")
     locks = lock_delivery_items(session, [item_id])
     confirmed = operate(session, warehouse, "sales_shipment_confirm", lambda journal: {
-        **sales.confirm_sales_shipment(session, journal, warehouse, number, action, items, mappings, kinds, locks),
+        **sales.confirm_sales_shipment(session, journal, warehouse, number, action, items, kinds, locks),
         "ledger": journal.no,
     })
     assert session.scalar(text("SELECT status FROM customer_order WHERE no='order01'")) == "completed"
@@ -1027,9 +1046,12 @@ if __name__ == "__main__":
             else:
                 task_id = session.execute(text("""
                     SELECT id FROM operation_task WHERE department_code='stamp' AND product_code='Z8739'
-                    AND process_set_id IS NOT NULL
+                    ORDER BY id LIMIT 1
                 """)).scalar_one()
-                check_production(session, task_id)
+                for check in ('self', 'OP-QC-LINE'):
+                    with session.begin_nested() as scenario:
+                        check_production(session, task_id, check)
+                        scenario.rollback()
                 check_shipment(session, task_id)
         finally:
             session.rollback()

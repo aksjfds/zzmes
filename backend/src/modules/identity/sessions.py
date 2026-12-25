@@ -10,8 +10,7 @@ from database import SessionLocal
 from modules.identity.authentication import authenticate_user, serialize_user
 from modules.identity.persistence import UserSession
 from modules.identity.repository import (
-    account_operation_codes,
-    account_workshop_codes,
+    account_access,
     delete_expired_sessions,
     delete_session,
     extend_session_idle_deadline,
@@ -62,7 +61,7 @@ def login_user(username: str, password: str) -> tuple[dict, str, str]:
                 idle_expires_at=min(now + idle_timeout, expires_at),
             )
         )
-        profile = serialize_user(user, account_workshop_codes(session, user), account_operation_codes(session, user))
+        profile = serialize_user(user, *account_access(session, user))
     return profile, session_token, csrf_token
 
 
@@ -78,14 +77,14 @@ def resolve_session(session_token: str | None) -> AuthenticatedSession:
         result = find_session_user(session, _hash_token(session_token))
         if result is None:
             raise InvalidSession
-        user_session, user, workshop_codes, operation_node_codes = result
+        user_session, user, *access = result
         if not user.enabled or user.deleted_at is not None:
             raise InvalidSession
         if min(user_session.expires_at, user_session.idle_expires_at) <= utc_now():
             raise ExpiredSession
         return AuthenticatedSession(
             session_id=user_session.id,
-            profile=serialize_user(user, workshop_codes, operation_node_codes),
+            profile=serialize_user(user, *access),
             csrf_token=user_session.csrf_token,
             expires_at=user_session.expires_at,
             idle_expires_at=user_session.idle_expires_at,

@@ -7,7 +7,7 @@ from domain.time import BUSINESS_TIMEZONE
 from sqlalchemy import and_, func, literal, or_, select, union_all
 
 from modules.errors import DomainError
-from modules.planning.rebuilt_manual_stock import manual_stock_lines
+from modules.planning.rebuilt_manual_stock import warehouse_credit_lines
 from modules.planning.rebuilt_purchase_facts import purchase_lines
 from modules.planning.rebuilt_read_paging import read_list_page, read_page
 from modules.planning.persistence_rebuilt_execution import (
@@ -47,9 +47,9 @@ def ledger_query(session, actor):
     fields = [getattr(OperationLedger, field) for field in HEADER_FIELDS]
     if actor.actor_role == "business" and p.SALES_LEDGER in actor.permissions:
         query = select(*fields).where(
-            OperationLedger.record_kind == "sales_shipment", OperationLedger.department_code.is_(None),
+            OperationLedger.record_kind.in_(("sales_shipment", "customer_order")), OperationLedger.department_code.is_(None),
         )
-        return query if actor.position == "supervisor" else query.where(OperationLedger.actor_id == actor.actor_id)
+        return query if p.SALES_LEDGER_OTHERS in actor.permissions else query.where(OperationLedger.actor_id == actor.actor_id)
     p.require_grant(actor.permissions, p.LEDGER_VIEW)
     if actor.actor_role not in {"planner", "production", "business"}:
         raise DomainError("ledger_scope_denied", "无权查看操作流水", status_code=403)
@@ -116,10 +116,10 @@ def _subject_match(filters):
             alternatives.append(and_(OperationLedger.record_kind == f"{kind}_plan",
                                      filters.plan_type in (None, kind), items.exists()))
         if filters.product_code is not None and filters.plan_no is None and filters.plan_type is None:
-            manual = manual_stock_lines().c
-            alternatives.append(and_(OperationLedger.record_kind == "manual_stock", select(manual.ledger_no).join(
-                Stock, Stock.id == manual.stock_id,
-            ).where(manual.ledger_no == OperationLedger.record_no, Stock.product_code == filters.product_code).exists()))
+            credit = warehouse_credit_lines("manual_stock", "warehouse_transfer").c
+            alternatives.append(and_(OperationLedger.record_kind.in_(("manual_stock", "warehouse_transfer")), select(credit.ledger_no).join(
+                Stock, Stock.id == credit.stock_id,
+            ).where(credit.ledger_no == OperationLedger.record_no, Stock.product_code == filters.product_code).exists()))
             alternatives.append(and_(OperationLedger.record_kind == "sales_shipment", select(SalesShipmentLine.id).where(
                 SalesShipmentLine.shipment_no == OperationLedger.record_no,
                 SalesShipmentLine.product_code == filters.product_code,
@@ -197,6 +197,10 @@ def list_department_operations(session, actor, filters, *, operator_ids=None):
                                          cursor=filters.cursor, limit=filters.limit, descending=True)
     numbers = {row["no"] for row in rows}
     if numbers:
+        if all(row["record_kind"] == "customer_order" for row in rows):
+            for row in rows:
+                row.update(materials=[], routes=[], quantity=None, move_type=None)
+            return {"data": rows, "next_cursor": cursor, "total": total}
         reversal = OperationReversal
         links = {}
         for item in session.scalars(select(reversal).where(or_(

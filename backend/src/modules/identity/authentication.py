@@ -1,7 +1,6 @@
 import hashlib
 import secrets
 
-from domain.production_scope import requires_production_scope
 from modules.identity.permissions import account_department, account_permissions
 from modules.identity.persistence import User
 from modules.identity.repository import find_user_for_login
@@ -24,8 +23,12 @@ def verify_password(password: str, encoded: str) -> bool:
         return False
 
 
-def serialize_user(user: User, workshop_codes: list[str] | None, operation_node_codes: list[str] | None) -> dict:
-    scoped = requires_production_scope(user.department_code, user.position)
+def serialize_user(user: User, workshop_codes, operation_node_codes, grants, scopes) -> dict:
+    scopes = scopes or []
+    scoped = user.role == 'production' and not any(
+        row['scope_type'] == 'department' and row['scope_code'] == user.department_code for row in scopes
+    )
+    bins = sorted(row['scope_code'] for row in scopes if row['scope_type'] == 'warehouse')
     return {
         "id": user.id,
         "username": user.username,
@@ -37,7 +40,8 @@ def serialize_user(user: User, workshop_codes: list[str] | None, operation_node_
         "operation_node_codes": sorted(operation_node_codes or ()) if scoped else None,
         "account_department": account_department(user),
         "position": user.position,
-        "permissions": account_permissions(user),
+        "warehouse_codes": bins if scoped and user.department_code == "warehouse" else None,
+        "permissions": account_permissions(user, grants) if not scoped or operation_node_codes else [],
     }
 
 

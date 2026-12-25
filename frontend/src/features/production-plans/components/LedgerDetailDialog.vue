@@ -7,7 +7,7 @@ import { formatBusinessDateTime, formatTimeCell } from '@/shared/format/dateTime
 import { service } from '@/api/request'
 import { operationName } from '@/features/process-designer'
 import {
-  actionLabel, ledgerKinds, type LedgerRow, type LedgerContext,
+  actionLabel, ledgerDocumentLabel, type LedgerRow, type LedgerContext,
   type Operation, type Line, type MaterialEdge,
 } from '../api/operations'
 import { readRows } from '../api/materials'
@@ -67,7 +67,7 @@ function trace(id: number, target: 'sources' | 'consumers') {
 <template>
   <DetailDialog v-if="visible" :title="actionLabel(selected) + '详情'" @closed="closeDetail" size="xl">
     <DialogSummary v-loading="!context && lines.loading.value" :items="{
-      ...(!['purchase_receipt', 'manual_stock'].includes(selected.record_kind) && { 业务单号: selected.record_no, 单据类型: ledgerKinds[selected.record_kind] }),
+      ...(!['purchase_receipt', 'manual_stock', 'warehouse_transfer'].includes(selected.record_kind) && { 业务单号: selected.record_no, 单据类型: ledgerDocumentLabel(selected) }),
       流水号: selected.no,
       ...(selected.department_code && { 部门: departmentNames[selected.department_code] }),
       操作人: selected.actor_name, 操作时间: formatBusinessDateTime(selected.operated_at),

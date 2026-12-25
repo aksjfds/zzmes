@@ -96,6 +96,8 @@ onBeforeUnmount(() => linksRequest?.abort())
             <div v-else class="plan-links">
               <div v-for="link in linksByProduct.get(`${order.no}:${product.id}`) || []" :key="link.item_id">
                 <ElButton link type="primary" @click="showPlan(link)">{{ link.plan_no }}</ElButton>
+                <span class="plan-quantity">{{ link.quantity.toLocaleString('zh-CN') }} 件</span>
+                <ElTag v-if="link.source_plan_no" size="small" type="info">补料</ElTag>
                 <ElTag v-if="link.frozen" type="primary" size="small">已冻结</ElTag>
               </div>
               <span v-if="!linksByProduct.has(`${order.no}:${product.id}`)">—</span>
@@ -121,6 +123,8 @@ onBeforeUnmount(() => linksRequest?.abort())
 <style scoped>
 .plans-page { padding: 32px; background: var(--erp-bg); min-width: 0; }
 .plan-links { display: grid; justify-items: start; gap: 4px; }
+.plan-links > div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.plan-quantity { white-space: nowrap; }
 .plan-links :deep(.el-button) { margin: 0; }
 @media (max-width: 760px) { .plans-page { padding: 24px 16px; } }
 </style>

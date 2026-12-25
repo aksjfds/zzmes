@@ -55,7 +55,7 @@ from modules.planning.rebuilt_stock_progress import ProgressSpec, read_stock_pro
 
 def inspection_targets(session, binding, config):
     require_pending_disposition(binding)
-    _, repair, _ = execution_rows(session, binding)
+    assignment, repair, _ = execution_rows(session, binding)
     if repair is not None:
         result = found(session, InspectionResult, repair.source_inspection_result_no)
         if result.inspection_no is None:
@@ -63,7 +63,7 @@ def inspection_targets(session, binding, config):
         original = found(session, Inspection, result.inspection_no)
         return (InspectionTarget(original.qc_task_id, original.inspection_type, original.qc_node_code,
                                  original.inspection_workshop_code),)
-    return tuple(target for target in config.inspection_targets if target.inspection_type == "process")
+    return config.assignment_targets(assignment.process_code)
 
 
 def _held_execution(session, assignment, repair, task, config):
@@ -153,7 +153,9 @@ def send_inspection(session, journal, actor, binding, config, payload):
                if payload.qc_task_id in (None, target.qc_task_id) and payload.qc_node_code in (None, target.qc_node_code)]
     if len(choices) != 1:
         raise DomainError("inspection_destination_required", "请选择本次加工的质检任务")
-    permission = p.REPAIR_RETURN if binding.repair_no else p.GRIND_ISSUE
+    permission = p.REPAIR_RETURN if binding.repair_no else (
+        p.MAIN_INSPECTION if choices[0].inspection_type == "main" else p.GRIND_ISSUE
+    )
     record, sources = submission_sources(session, actor, binding, config, payload, permission)
     return _send(session, journal, actor, config.task, choices[0], sources, record.no)
 

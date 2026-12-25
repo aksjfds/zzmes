@@ -22,9 +22,12 @@ CREATE TABLE process_set_member (
     process_code TEXT NOT NULL,
     unit_price NUMERIC(14, 2),
     step_no INTEGER NOT NULL,
+    -- NULL 仅用于末工艺直接衔接主流程 QC。
+    inspection_after TEXT,
     PRIMARY KEY (process_set_id, process_code),
     CONSTRAINT uq_process_set_member_step UNIQUE (process_set_id, step_no),
     CONSTRAINT ck_process_set_member_step CHECK (step_no > 0),
+    CONSTRAINT ck_process_set_member_inspection_after CHECK (inspection_after IN ('self', 'OP-QC-IQC', 'OP-QC-IPQC', 'OP-QC-FQC', 'OP-QC-OQC', 'OP-QC-LINE')),
     CONSTRAINT ck_process_set_member_unit_price_5 CHECK (unit_price >= 0)
 );
 

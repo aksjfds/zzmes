@@ -47,8 +47,8 @@ def _state(row):
     return handoff_state(row)
 
 
-def document_actions(actor, row, *, receiver_scope):
-    if row.reversed_by or row.received_at or actor.actor_role != "production" or actor.position not in {"clerk", "supervisor"}:
+def document_actions(actor, row, *, receiver_scope, sender_scope=True):
+    if row.reversed_by or row.received_at or actor.actor_role != "production":
         return False, False
     permission = {
         **p.ORDINARY_RECEIVE,
@@ -56,20 +56,26 @@ def document_actions(actor, row, *, receiver_scope):
     }[row.move_type]
     receiver = (actor.department_code == row.to_department_code
                 and (row.move_type not in ORDINARY_KINDS or receiver_scope))
-    sender = actor.department_code == row.from_department_code and (
-        actor.position == "supervisor" or actor.actor_id == row.created_by
+    sender = actor.department_code == row.from_department_code and sender_scope
+    cancel_code = p.HANDOFF_CANCEL if actor.actor_id == row.created_by else p.HANDOFF_CANCEL_OTHERS
+    can_cancel = (sender and cancel_code in actor.permissions) or (
+        receiver and actor.actor_id != row.created_by and p.HANDOFF_CANCEL_INCOMING in actor.permissions
     )
-    can_cancel = p.HANDOFF_CANCEL in actor.permissions
-    return receiver and permission in actor.permissions, (sender or receiver) and can_cancel
+    return receiver and permission in actor.permissions, can_cancel
 
 
-def receiver_numbers(session, actor, heads):
+def document_sides(session, actor, heads):
     numbers = [row.no for row in heads if row.move_type in ORDINARY_KINDS and row.to_department_code == actor.department_code]
     if not numbers:
-        return set()
-    return set(session.scalars(select(MaterialMove.no).where(
-        MaterialMove.no.in_(numbers), handoff_scope(session, actor, side="receiver"),
-    )))
+        return {}
+    # A move within one department can cross two independent workshop grants.
+    sender = handoff_scope(session, actor, side="sender") if any(
+        row.from_department_code == row.to_department_code == actor.department_code for row in heads
+    ) else literal(False)
+    return {no: dict(receiver_scope=receive, sender_scope=send) for no, receive, send in session.execute(
+        select(MaterialMove.no, handoff_scope(session, actor, side="receiver"), sender)
+        .where(MaterialMove.no.in_(numbers))
+    )}
 
 
 def material_document_lines(session, numbers):
@@ -236,9 +242,9 @@ def _document_rows(session, actor, heads):
         line for row in heads if row.move_type in QC_KINDS for line in lines[row.no]
     ])
     result = []
-    receivers = receiver_numbers(session, actor, heads)
+    sides = document_sides(session, actor, heads)
     for row in heads:
-        confirm, cancel = document_actions(actor, row, receiver_scope=row.no in receivers)
+        confirm, cancel = document_actions(actor, row, **sides.get(row.no, {'receiver_scope': False}))
         processing = inspections.get(inspection_numbers.get(row.no))
         item = processing if row.move_type == "inspection" else None
         if row.move_type in QC_KINDS:

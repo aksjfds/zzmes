@@ -7,7 +7,7 @@ from sqlalchemy.orm import defer
 from modules.engineering.rebuilt_planning_api import material_labels_projection
 from modules.errors import DomainError
 from modules.organization.planning_catalog import staff_labels_projection
-from modules.planning.rebuilt_manual_stock import manual_stock_lines
+from modules.planning.rebuilt_manual_stock import warehouse_credit_lines
 from modules.planning.rebuilt_purchase_facts import purchase_lines
 from modules.planning.persistence_rebuilt_execution import Inspection, OperationTask
 from modules.planning.persistence_rebuilt_inventory import (
@@ -15,7 +15,7 @@ from modules.planning.persistence_rebuilt_inventory import (
 )
 from modules.planning.rebuilt_document_stock import restore_legacy_document
 from modules.planning.rebuilt_document_send import document_quantity, lock_pending_document
-from modules.planning.rebuilt_handoff_queries import document_actions, receiver_numbers
+from modules.planning.rebuilt_handoff_queries import document_actions, document_sides
 from modules.planning.rebuilt_stamp_input import stamp_input_lines
 from modules.planning.persistence_rebuilt_ledger import OperationLedger, OperationReversal
 from modules.planning.rebuilt_ledger_feed import ledger_query
@@ -47,9 +47,9 @@ def _document_summary(session, ledger):
             labels.c.product_code == task.product_code, labels.c.version == task.version, labels.c.item_code == task.item_code,
         )).where(lines.c.ledger_no == ledger.no)
         return dict(session.execute(query).mappings().one())
-    if ledger.record_kind == "manual_stock":
-        manual = manual_stock_lines().c
-        query = select(manual.stock_id, manual.quantity_delta.label("quantity")).where(manual.ledger_no == ledger.no)
+    if ledger.record_kind in {"manual_stock", "warehouse_transfer"}:
+        credit = warehouse_credit_lines("manual_stock", "warehouse_transfer").c
+        query = select(credit.stock_id, credit.quantity_delta.label("quantity")).where(credit.ledger_no == ledger.no)
     elif ledger.record_kind == "material_move":
         line = MaterialMoveLine
         query = select(line.stock_id, line.quantity).where(line.move_no == ledger.record_no)
@@ -100,13 +100,13 @@ def _execution_summary(session, ledger):
 
 
 def reversible_operations(session, actor, rows):
-    if p.LEDGER_REVERSE not in actor.permissions or actor.actor_role not in {"business", "production"}:
+    if actor.actor_role not in {"business", "production"}:
         return set()
     candidates = {row["no"] for row in rows if not row.get("reversal_ledger_no")
                   and not row.get("reversal_blocked_reason")
-                  and row["action_kind"] not in {"document_send", "operation_reverse", "sales_shipment_dispatch"}
+                  and row["action_kind"] not in {"order_create", "document_send", "operation_reverse", "sales_shipment_dispatch"}
                   and not row["action_kind"].startswith("plan_")
-                  and (actor.position == "supervisor" or row["actor_id"] == actor.actor_id)}
+                  and p.may_reverse(actor, row["actor_id"])}
     if not candidates:
         return set()
     # These downstream documents block reversal even when they have no stock consumption.
@@ -141,8 +141,8 @@ def reverse_operation(session, journal, actor, original_no, reason):
 
 def cancel_document(session, journal, actor, number, reason):
     head, document = lock_pending_document(session, actor, number)
-    receivers = receiver_numbers(session, actor, [head])
-    _, allowed = document_actions(actor, head, receiver_scope=head.no in receivers)
+    sides = document_sides(session, actor, [head])
+    _, allowed = document_actions(actor, head, **sides.get(head.no, {'receiver_scope': False}))
     if not allowed:
         raise DomainError("document_cancel_denied", "无权取消该单据", status_code=403)
     ledger = session.get(OperationLedger, head.created_ledger_no)

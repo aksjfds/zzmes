@@ -21,6 +21,7 @@ from schemas.rebuilt_materials import (
     MaterialRequestListEnvelope,
     OutboundHandoffInput,
     ManualStockInput,
+    WarehouseTransferInput,
     StockEdition,
     StockEntryOption,
     StockEntrySelection,
@@ -118,8 +119,10 @@ def _inbound_actor(user, result_type):
 
 
 @rebuilt_router.get("/material-documents/inbound-options", response_model=InboundOptions)
-def inbound_options(result_no: DocumentNo, *, user: CurrentUser, result_type: Literal["passed", "scrap"] = "passed"):
-    return materials.result_destinations(result_no, result_type, actor=_inbound_actor(user, result_type))
+def inbound_options(result_no: DocumentNo | None = None, *, user: CurrentUser,
+                    result_type: Literal["passed", "scrap"] = "passed", repair_balance_id: RowId | None = None):
+    return materials.result_destinations(result_no, result_type, actor=_inbound_actor(user, result_type),
+                                         repair_balance_id=repair_balance_id)
 
 
 @rebuilt_router.post("/material-documents/inbound", response_model=MaterialOperationEnvelope, status_code=status.HTTP_201_CREATED)
@@ -140,7 +143,8 @@ def internal(payload: InternalHandoffInput, *, user: CsrfUser, request_id: Opera
 @rebuilt_router.post("/material-documents/actions", response_model=MaterialOperationEnvelope)
 def material_document_action(document_no: DocumentNo, payload: MaterialDocumentActionInput, *, user: CsrfUser, request_id: OperationKey):
     grants = {
-        "cancel": (p.HANDOFF_CANCEL,), "confirm": tuple(p.ORDINARY_RECEIVE.values()),
+        "cancel": (p.HANDOFF_CANCEL, p.HANDOFF_CANCEL_OTHERS, p.HANDOFF_CANCEL_INCOMING),
+        "confirm": tuple(p.ORDINARY_RECEIVE.values()),
     }
     return materials.act_document(document_no, payload, actor=_actor(user, *grants[payload.action]), request_id=request_id)
 
@@ -153,6 +157,11 @@ def stock_editions(*, user: CurrentUser, keyword: Annotated[str, Query(max_lengt
 @rebuilt_router.get("/warehouse-stock/entry-options", response_model=list[StockEntryOption])
 def stock_entry_options(payload: Annotated[StockEntrySelection, Query()], *, user: CurrentUser):
     return materials.stock_entry_options(_actor(user, p.WAREHOUSE_MANUAL), payload)
+
+
+@rebuilt_router.post("/warehouse-stock/transfers", response_model=MaterialOperationEnvelope, status_code=201)
+def transfer_stock(payload: WarehouseTransferInput, *, user: CsrfUser, request_id: OperationKey):
+    return materials.transfer_stock(payload, request_id=request_id, actor=_actor(user, p.WAREHOUSE_TRANSFER))
 
 
 @rebuilt_router.post("/warehouse-stock/entries", response_model=MaterialOperationEnvelope, status_code=201)

@@ -16,7 +16,7 @@ export function stampRemaining(task: Task) {
 export type Task = {
   upstream: string[]; downstream: string[]
   supports_process_set: boolean
-  process_set: { set_version: string; process_names: string[] } | null
+  process_set: { set_version: string; process_names: string[]; route_names: string[] } | null
   stamp_output_quantity: number
   stamp_input_quantity: number | null
   id: number; plan_type: 'production' | 'stocking'; plan_id: number; plan_no: string; order_no: string | null
@@ -36,7 +36,7 @@ export type ProcessRepair = {
   result_no: string; quantity: number; process_name: string; process_workshop: string | null
 }
 export type ActiveRepair = Pick<Execution, 'no' | 'quantity' | 'pay_type' | 'processing_record_no'
-  | 'worker_name' | 'process_name' | 'inspection_no' | 'inspection_targets' | 'repair_mode'> & { kind: 'repair' }
+  | 'worker_name' | 'process_name' | 'inspection_no' | 'inspection_targets' | 'can_record' | 'repair_mode'> & { kind: 'repair' }
 export type DispatchComponent = {
   item_code: string; item_name: string; unit_usage: number
   quantity: number; available: number
@@ -64,6 +64,7 @@ export type DispatchMaterial = {
   quantity: number; selectable: boolean; dispatch_ready: boolean
 }
 export type ProcessSetOptions = {
+  main_qc_code: string | null
   data: ProcessSetOption[]
   requires_process_set: boolean
   process_set_scope: SetScope | null
@@ -72,6 +73,7 @@ export type ProcessSetOptions = {
   plan_revision: number
 }
 export type Execution = {
+  can_record?: boolean
   inspection_targets?: InspectionDestination[] | null
   repair_mode: null | 'direct' | 'process' | 'main'
   process_workshop: string | null

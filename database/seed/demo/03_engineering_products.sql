@@ -101,8 +101,8 @@ WHERE r.product_code = 'Z8739' AND r.version = 'B' AND r.edition = '01';
 INSERT INTO process_set (scope_kind, scope_code, department_code, product_code, set_version) VALUES
     ('group', 'G-CNC', 'machining', 'Z8739', '02');
 
-INSERT INTO process_set_member (process_set_id, step_no, process_code, unit_price)
-SELECT route.id, input.step_no, input.process_code, input.unit_price
+INSERT INTO process_set_member (process_set_id, step_no, process_code, unit_price, inspection_after)
+SELECT route.id, input.step_no, input.process_code, input.unit_price, 'self'
 FROM (VALUES
     ('group', 'G-CNC', '02', 1, 'P-CNC1-01', 0.20::NUMERIC),
     ('group', 'G-CNC', '02', 2, 'P-CNC2-02', 0.35::NUMERIC)

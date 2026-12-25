@@ -31,15 +31,20 @@ def create_request(payload, *, request_id, actor):
 def create_outbound(payload, *, request_id, actor):
     def perform(session, journal):
         before = api.discover_material(session, request_no=payload.request_no)
-        _lock(session, before.task_ids, documents=before.documents)
+        tasks = discover_task_references(session, before.task_ids)
+        lock_material_subjects(session, tasks, documents=before.documents, write_task_ids=set(before.task_ids))
         if api.discover_material(session, request_no=payload.request_no) != before:
             raise DomainError("material_request_changed", "申请目标已变化，请重试", status_code=409)
-        return api.create_outbound_handoff(session, journal, actor, payload, MaterialPolicy(session).request)
+        return api.create_outbound_handoff(session, journal, actor, payload, MaterialPolicy(session))
     return execute_operation(request_id, actor, "material_move_requisition_create", payload, MaterialOperationEnvelope, perform)
 
 
 def _result_command(payload, request_id, actor, *, internal):
     def perform(session, journal):
+        if not internal and payload.repair_balance_id is not None:
+            balance = api.repair_scrap_balance(session, actor, payload.repair_balance_id)
+            _lock(session, {balance.task_id}, cleanup=True)
+            return api.create_repair_scrap_handoff(session, journal, actor, balance, payload)
         selection = api.internal_selection(session, actor, payload) if internal else None
         numbers = (sorted({number for _, number, _ in selection}) if internal
                    else [payload.result_no, *payload.additional_result_nos])
@@ -146,11 +151,15 @@ def get_material_document(number, *, actor, scan=False):
                  history=True)
 
 
-def result_destinations(number, kind, *, actor):
+def result_destinations(number, kind, *, actor, repair_balance_id=None):
     def read(session):
-        binding = execution_api.discover_execution(session, result_no=number)
+        if (number is None) == (repair_balance_id is None) or (repair_balance_id is not None and kind != "scrap"):
+            raise DomainError("inbound_source_invalid", "请选择要入库的物料")
         bins = api.list_bins(session, actor)["data"]
         policy = MaterialPolicy(session, bin_codes=[row["code"] for row in bins])
+        if repair_balance_id is not None:
+            return api.repair_scrap_destinations(session, actor, repair_balance_id, policy.destinations)
+        binding = execution_api.discover_execution(session, result_no=number)
         return api.result_destination_options(session, actor, binding, kind, policy.destinations)
     return _read(read)
 
@@ -161,6 +170,15 @@ def stock_editions(actor, keyword):
 
 def stock_entry_options(actor, payload):
     return _read(lambda session: api.stock_entry_options(session, actor, payload, MaterialPolicy(session).catalog))
+
+
+def transfer_stock(payload, *, request_id, actor):
+    def perform(session, journal):
+        keys = api.stock_edition_keys(session, [payload.stock_in_warehouse_id])
+        lock_material_subjects(session, (), products={key[0] for key in keys})
+        return api.transfer_stock(session, journal, actor, payload)
+
+    return execute_operation(request_id, actor, "warehouse_transfer", payload, MaterialOperationEnvelope, perform)
 
 
 def register_stock(payload, *, request_id, actor):

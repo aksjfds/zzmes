@@ -20,7 +20,8 @@ export function useHandoffActions() {
     return row.state === 'pending' && row.can_confirm && hasReceiveGrant(row)
   }
   function canCancel(row: MaterialDocument) {
-    return row.state === 'pending' && row.can_cancel && auth.hasPermission('handoff:cancel')
+    return row.state === 'pending' && row.can_cancel &&
+      auth.hasPermission(['handoff:cancel', 'handoff:cancel-others', 'handoff:cancel-incoming'])
   }
   return { hasReceiveGrant, canReceive, canCancel }
 }

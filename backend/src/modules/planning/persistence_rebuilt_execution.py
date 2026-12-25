@@ -274,6 +274,8 @@ class RepairItem(Base):
     __table_args__ = (
         ForeignKeyConstraint(["repair_no"], ["repair.no"], name="fk_repair_item_repair_no"),
         ForeignKeyConstraint(["stock_id"], ["stock.id"], name="fk_repair_item_stock_id"),
+        ForeignKeyConstraint(["source_stock_in_operation_id"], ["stock_in_operation.id"], name="fk_repair_item_source"),
+        Index("idx_repair_item_source", "source_stock_in_operation_id"),
         UniqueConstraint("repair_no", "line_no", name="uq_repair_item_repair_no_line_no"),
         CheckConstraint("quantity BETWEEN 1 AND 9007199254740991", name="ck_repair_item_quantity_4"),
         CheckConstraint("line_no > 0", name="ck_repair_item_line_no_5"),
@@ -284,6 +286,7 @@ class RepairItem(Base):
     repair_no: Mapped[str] = mapped_column(Text, nullable=False)
     line_no: Mapped[int] = mapped_column(Integer, nullable=False)
     stock_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    source_stock_in_operation_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 

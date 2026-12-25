@@ -10,8 +10,12 @@ ALTER TABLE process ADD CONSTRAINT fk_process_group_department FOREIGN KEY (grou
 ALTER TABLE process ADD CONSTRAINT fk_process_workshop_code_department_code FOREIGN KEY (workshop_code, department_code) REFERENCES workshop (code, department_code);
 ALTER TABLE users ADD CONSTRAINT fk_users_department_code FOREIGN KEY (department_code) REFERENCES department (code);
 ALTER TABLE user_sessions ADD CONSTRAINT fk_user_sessions_user_id FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE;
-ALTER TABLE users ADD CONSTRAINT fk_users_clerk_group FOREIGN KEY (clerk_group_code, department_code) REFERENCES "group" (code, department_code);
-ALTER TABLE users ADD CONSTRAINT fk_users_clerk_workshop FOREIGN KEY (clerk_workshop_code, department_code) REFERENCES workshop (code, department_code);
+ALTER TABLE department_permission ADD CONSTRAINT fk_department_permission_code FOREIGN KEY (permission_code) REFERENCES permission (code);
+ALTER TABLE user_permission ADD CONSTRAINT fk_user_permission_user FOREIGN KEY (user_id) REFERENCES users (id);
+ALTER TABLE user_permission ADD CONSTRAINT fk_user_permission_code FOREIGN KEY (permission_code) REFERENCES permission (code);
+ALTER TABLE user_scope ADD CONSTRAINT fk_user_scope_user FOREIGN KEY (user_id) REFERENCES users (id);
+ALTER TABLE permission_log ADD CONSTRAINT fk_permission_log_user FOREIGN KEY (user_id) REFERENCES users (id);
+ALTER TABLE permission_log ADD CONSTRAINT fk_permission_log_operator FOREIGN KEY (operator_id) REFERENCES users (id);
 ALTER TABLE product_version ADD CONSTRAINT fk_product_version_product_code FOREIGN KEY (product_code) REFERENCES product (code);
 ALTER TABLE product_edition ADD CONSTRAINT fk_product_edition_product_code_version FOREIGN KEY (product_code, version) REFERENCES product_version (product_code, version);
 ALTER TABLE product_mapping ADD CONSTRAINT fk_product_mapping_customer_code FOREIGN KEY (customer_code) REFERENCES customer (code);
@@ -44,6 +48,8 @@ ALTER TABLE production_plan ADD CONSTRAINT fk_production_plan_published_by FOREI
 ALTER TABLE production_plan ADD CONSTRAINT fk_production_plan_completed_by FOREIGN KEY (completed_by) REFERENCES users (id);
 ALTER TABLE production_plan ADD CONSTRAINT fk_production_plan_cancelled_by FOREIGN KEY (cancelled_by) REFERENCES users (id);
 ALTER TABLE production_plan ADD CONSTRAINT fk_production_plan_order_no FOREIGN KEY (order_no) REFERENCES customer_order (no);
+ALTER TABLE production_plan ADD CONSTRAINT fk_production_plan_source FOREIGN KEY (source_plan_no, order_no) REFERENCES production_plan (no, order_no);
+ALTER TABLE production_plan_item ADD CONSTRAINT fk_production_plan_item_source FOREIGN KEY (source_plan_item_id) REFERENCES production_plan_item (id);
 ALTER TABLE production_plan ADD CONSTRAINT fk_production_plan_created_by FOREIGN KEY (created_by) REFERENCES users (id);
 ALTER TABLE production_plan_item ADD CONSTRAINT fk_production_plan_item_plan_no_order_no FOREIGN KEY (plan_no, order_no) REFERENCES production_plan (no, order_no);
 ALTER TABLE production_plan_item ADD CONSTRAINT fk_production_plan_item_order_item_id_order_no FOREIGN KEY (order_item_id, order_no) REFERENCES customer_order_item (id, order_no);
@@ -108,6 +114,7 @@ ALTER TABLE repair ADD CONSTRAINT fk_repair_created_by FOREIGN KEY (created_by) 
 ALTER TABLE repair ADD CONSTRAINT fk_repair_created_ledger_no_created_by_created_at FOREIGN KEY (created_ledger_no, created_by, created_at) REFERENCES operation_ledger (no, actor_id, operated_at) DEFERRABLE INITIALLY DEFERRED;
 ALTER TABLE repair_item ADD CONSTRAINT fk_repair_item_repair_no FOREIGN KEY (repair_no) REFERENCES repair (no);
 ALTER TABLE repair_item ADD CONSTRAINT fk_repair_item_stock_id FOREIGN KEY (stock_id) REFERENCES stock (id);
+ALTER TABLE repair_item ADD CONSTRAINT fk_repair_item_source FOREIGN KEY (source_stock_in_operation_id) REFERENCES stock_in_operation (id);
 ALTER TABLE processing_record ADD CONSTRAINT fk_processing_record_assignment_no FOREIGN KEY (assignment_no) REFERENCES assignment (no);
 ALTER TABLE processing_record ADD CONSTRAINT fk_processing_record_repair_no_assignment_no FOREIGN KEY (repair_no, assignment_no) REFERENCES repair (no, assignment_no);
 ALTER TABLE processing_record ADD CONSTRAINT fk_processing_record_prior_progress_id FOREIGN KEY (prior_progress_id) REFERENCES stock_progress (id);
@@ -185,19 +192,34 @@ ALTER TABLE repair_source ADD CONSTRAINT fk_repair_source_source_stock_in_operat
 
 
 CREATE VIEW user_operation_node AS
-SELECT u.id AS user_id, n.code AS operation_node_code, u.department_code
-FROM users u JOIN product_operation_node n ON n.department_code = u.department_code
-WHERE (u.clerk_scope = 'department' AND n.group_code IS NULL AND n.workshop_code IS NULL)
-   OR (u.clerk_scope = 'group' AND n.group_code = u.clerk_group_code)
-   OR (u.clerk_scope = 'workshop' AND n.workshop_code = u.clerk_workshop_code);
+SELECT DISTINCT u.id AS user_id, n.code AS operation_node_code, u.department_code
+FROM users u
+JOIN user_scope s ON s.user_id = u.id
+JOIN product_operation_node n ON n.department_code = u.department_code
+WHERE (s.scope_type = 'department' AND s.scope_code = u.department_code)
+   OR (s.scope_type = 'operation' AND s.scope_code = n.code)
+   OR (s.scope_type = 'warehouse' AND u.department_code = 'warehouse'
+       AND EXISTS (SELECT 1 FROM warehouse_bin b WHERE b.code = s.scope_code AND b.department_code = u.department_code))
+   OR (s.scope_type = 'workshop' AND EXISTS (
+       SELECT 1 FROM workshop w
+       WHERE w.enabled AND w.code = s.scope_code AND w.department_code = u.department_code
+         AND (n.group_code IS NULL OR n.group_code = w.group_code)
+         AND (n.workshop_code IS NULL OR n.workshop_code = w.code)
+   ));
 
 CREATE VIEW user_workshop AS
-SELECT u.id AS user_id, w.code AS workshop_code, u.department_code
-FROM users u JOIN workshop w ON w.department_code = u.department_code
-WHERE w.enabled AND EXISTS (SELECT 1 FROM user_operation_node n WHERE n.user_id = u.id)
-  AND (u.clerk_scope = 'department'
-       OR (u.clerk_scope = 'group' AND w.group_code = u.clerk_group_code)
-       OR (u.clerk_scope = 'workshop' AND w.code = u.clerk_workshop_code));
+SELECT DISTINCT u.id AS user_id, w.code AS workshop_code, u.department_code
+FROM users u
+JOIN user_scope s ON s.user_id = u.id
+JOIN workshop w ON w.department_code = u.department_code AND w.enabled
+WHERE (s.scope_type = 'department' AND s.scope_code = u.department_code)
+   OR (s.scope_type = 'workshop' AND s.scope_code = w.code)
+   OR (s.scope_type = 'operation' AND EXISTS (
+       SELECT 1 FROM product_operation_node n
+       WHERE n.code = s.scope_code AND n.department_code = u.department_code
+         AND (n.group_code IS NULL OR n.group_code = w.group_code)
+         AND (n.workshop_code IS NULL OR n.workshop_code = w.code)
+   ));
 ALTER TABLE repair ADD CONSTRAINT fk_repair_task_id FOREIGN KEY (task_id) REFERENCES operation_task (id);
 ALTER TABLE repair ADD CONSTRAINT fk_repair_process_code FOREIGN KEY (process_code) REFERENCES process (code);
 ALTER TABLE repair ADD CONSTRAINT fk_repair_output_stock_id FOREIGN KEY (output_stock_id) REFERENCES stock (id);

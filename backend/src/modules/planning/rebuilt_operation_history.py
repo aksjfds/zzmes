@@ -4,6 +4,7 @@ from sqlalchemy import func, or_, select
 
 from modules.errors import DomainError
 from modules.organization.planning_catalog import staff_labels_projection
+from modules.planning.rebuilt_warehouse_transfer import transfer_routes
 from modules.planning.rebuilt_manual_stock import manual_stock_bin
 from modules.planning.rebuilt_purchase_facts import purchase_lines
 from modules.planning.persistence_rebuilt_execution import (
@@ -35,6 +36,10 @@ def _staff_name(session, catalog, code):
 def _operation_context(session, header):
     kind, number = header["record_kind"], header["record_no"]
     info = {}
+    if kind == "warehouse_transfer":
+        row = transfer_routes(session, [number]).one()
+        return {"flows": [{"source_bin": row.source_bin, "target_bin": row.target_bin, "item_code": row.item_code,
+                           "quantity": int(row.quantity), "source_operation": None, "target_operation": None}]}
     if kind == "manual_stock":
         location = manual_stock_bin(session, number)
         return {"warehouse_code": location.code, "warehouse_name": location.name}

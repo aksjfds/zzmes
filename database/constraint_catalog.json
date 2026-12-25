@@ -1,6 +1,29 @@
 {
   "version": 1,
   "functions": {
+    "check_production_plan_source": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "A supplement always refers to a released, non-supplement production plan.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "18e83e7cdaa6ca122bc08e317619b337213f03a32a66d301588d73996d42250f",
+      "lookup_paths": [
+        {"table": "production_plan", "columns": ["no"]},
+        {"table": "production_plan", "columns": ["source_plan_no"]}
+      ]
+    },
+    "check_production_item_source": {
+      "file": "schema/13_reference_integrity.sql",
+      "purpose": "Preserve exact order item and product identity across supplemental plan lines.",
+      "signature": "",
+      "returns": "TRIGGER",
+      "body_sha256": "7657cedab0d33ccfe19d7314d6d3d5635a6398a3231cfcfcc1c617d1f1358939",
+      "lookup_paths": [
+        {"table": "production_plan", "columns": ["no"]},
+        {"table": "production_plan_item", "columns": ["id"]},
+        {"table": "production_plan_item", "columns": ["source_plan_item_id"]}
+      ]
+    },
     "check_task_plan_reference": {
       "file": "schema/13_reference_integrity.sql",
       "purpose": "Protect the polymorphic plan-item reference and manual-QC identity.",
@@ -203,8 +226,12 @@
       "purpose": "Bind repairs to the rejected material and cap the sum of split repairs.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "8883775805879b5cd90f352261bc478c1f5737aca716ea93c0c141d072e4fcec",
+      "body_sha256": "efdbc1fa168816906514db906be63cb9906ad67175456d178bca017cfad88c8a",
       "lookup_paths": [
+        {
+          "table": "inspection",
+          "columns": ["no"]
+        },
         {
           "table": "workshop",
           "columns": [
@@ -309,8 +336,16 @@
       "purpose": "Validate inspection origin, rechecks and frozen plan items.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "19a3de41f31f80a1551156619fc9dca3f084dbfe6f310ad0ab1d16a1483610db",
+      "body_sha256": "d808e1f205bd4a9ec193db3d9d247dfc999be508ad3a17d8558f6fc2a1834e63",
       "lookup_paths": [
+        {
+          "table": "process_set_member",
+          "columns": ["process_set_id", "process_code"]
+        },
+        {
+          "table": "process_set_member",
+          "columns": ["process_set_id", "step_no"]
+        },
         {
           "table": "production_plan_item",
           "columns": ["id"]
@@ -389,8 +424,12 @@
       "purpose": "Protect result/inspection/account references without duplicating permission logic.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "abc7ef8592410dbcec7f336b2b8c76c67a22c9a49b11baaa8f7c7a387f92a6f7",
+      "body_sha256": "8b13f5a628eea9ada13c0e249375ca7dcba4384bbd1644cc57f76b07674c9b94",
       "lookup_paths": [
+        {
+          "table": "process_set_member",
+          "columns": ["process_set_id", "process_code"]
+        },
         {
           "table": "processing_record",
           "columns": [
@@ -473,7 +512,7 @@
       "purpose": "Protect handoff sender, receiver, target edition and per-request-line references.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "2007a75432cbdb0276c70252b14e186eb39d9dd264002f880abbf94ef68a6ae1",
+      "body_sha256": "59faaf888ffd333c4a968bf670d1b32a9c43c963e916cf1b0d576927a568fc21",
       "lookup_paths": [
         {
           "table": "material_move",
@@ -697,8 +736,12 @@
       "purpose": "Lock the configuration parent before protecting all members of a used set version.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "878aec5a3676646f16b46d64d42b2975a9eae73e52bd78f69401fb930dcb1524",
+      "body_sha256": "040bbfb5396767f60df77ff7aad2d8c170ba23ab36dbd77932014a4327799bf2",
       "lookup_paths": [
+        {
+          "table": "process_set_member",
+          "columns": ["process_set_id", "step_no"]
+        },
         {
           "table": "process_set",
           "columns": [
@@ -970,6 +1013,22 @@
     }
   },
   "triggers": {
+    "production_plan_source": {
+      "table": "production_plan",
+      "function": "check_production_plan_source",
+      "timing": "BEFORE",
+      "events": "INSERT OR UPDATE OF source_plan_no, status",
+      "arguments": [],
+      "deferred": false
+    },
+    "production_item_source": {
+      "table": "production_plan_item",
+      "function": "check_production_item_source",
+      "timing": "BEFORE",
+      "events": "INSERT OR UPDATE OF plan_no, source_plan_item_id, order_item_id, product_code, version, edition",
+      "arguments": [],
+      "deferred": false
+    },
     "task_plan_reference": {
       "table": "operation_task",
       "function": "check_task_plan_reference",

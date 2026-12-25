@@ -4,7 +4,7 @@ import ResizableTable from '@/shared/table/ResizableTable.vue'
 import { computed, ref, watch } from 'vue'
 import { formatTimeCell } from '@/shared/format/dateTime'
 import {
-  actionLabel, ledgerActionOptions, ledgerKinds, type DocumentKind, type LedgerRow,
+  actionLabel, ledgerActionOptions, ledgerDocumentLabel, type DocumentKind, type LedgerRow,
 } from '../api/operations'
 import { readRows } from '../api/materials'
 import { usePage } from '../api/usePage'
@@ -18,7 +18,7 @@ import ReversalButton from './ReversalButton.vue'
 const props = defineProps<{ refreshVersion?: number }>()
 const emit = defineEmits<{ reversed: [] }>()
 const auth = useAuthStore()
-const actionOptions = computed(() => ledgerActionOptions(auth.user?.department_code ?? null))
+const actionOptions = computed(() => ledgerActionOptions(auth.user?.department_code ?? null, auth.user?.role))
 const keyword = ref('')
 const operator = ref('')
 const action = ref('')
@@ -55,9 +55,10 @@ function printableKind(recordKind: string) {
   return printableKinds.find(kind => kind === recordKind)
 }
 
-const printRecord = ref<{ kind: DocumentKind; no: string }>()
+const printRecord = ref<{ kind: DocumentKind; no: string; title: string }>()
 const ledgerRows = computed(() => rows.value.map(row => {
   const plans = new Set(row.materials.map(item => item.plan_no).filter(Boolean))
+  if (row.record_kind === 'production_plan' || row.record_kind === 'stocking_plan') plans.add(row.record_no)
   const products = new Map<string, LedgerRow['materials'][number]>()
   const materials = new Map<string, LedgerRow['materials'][number]>()
   for (const item of row.materials) {
@@ -93,7 +94,7 @@ const ledgerRows = computed(() => rows.value.map(row => {
           </ElSpace>
           <div v-if="row.record" class="erp-muted">
             <ElButton v-if="row.printable" link type="primary"
-              @click="printRecord = { kind: row.printable, no: row.record }">{{ row.record }}</ElButton>
+              @click="printRecord = { kind: row.printable, no: row.record, title: ledgerDocumentLabel(row) }">{{ row.record }}</ElButton>
             <template v-else>{{ row.record }}</template>
           </div>
         </template>
@@ -130,12 +131,13 @@ const ledgerRows = computed(() => rows.value.map(row => {
       <ElTableColumn label="操作" width="126" fixed="right" class-name="table-actions" :show-overflow-tooltip="false">
         <template #default="{ row }">
           <ElButton link type="primary" @click="selected = row">详情</ElButton>
-          <ReversalButton v-if="row.can_reverse && auth.hasPermission('ledger:reverse')" :operation="row" @reversed="page.refresh(); emit('reversed')" />
+          <ReversalButton v-if="row.can_reverse && auth.hasPermission(['ledger:reverse', 'ledger:reverse-others'])"
+            :operation="row" @reversed="page.refresh(); emit('reversed')" />
         </template>
       </ElTableColumn>
     </ResizableTable>
   </PagedTableCard>
-  <ProductionDocumentPrintDialog v-if="printRecord" :title="ledgerKinds[printRecord.kind]" :kind="printRecord.kind"
+  <ProductionDocumentPrintDialog v-if="printRecord" :title="printRecord.title" :kind="printRecord.kind"
     :number="printRecord.no" @closed="printRecord = undefined" />
   <KeepAlive :key="detailVersion" :max="page.pageSize">
     <LedgerDetailDialog v-if="selected" :key="selected.no" :selected="selected" @closed="selected = undefined" />

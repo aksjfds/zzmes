@@ -27,6 +27,7 @@ from modules.planning.rebuilt_execution_facts import found
 from modules.planning.rebuilt_operation_access import require_department_operation
 from modules.planning.rebuilt_operation_locks import DocumentKey
 from modules.planning.rebuilt_stock_keys import BalanceRef
+from modules.planning.rebuilt_warehouse_scope import require_bins
 
 BALANCE_MODELS = {"operation": StockInOperation, "warehouse": StockInWarehouse}
 
@@ -62,6 +63,7 @@ def warehouse(session, code, *, lock=False):
 
 
 def require_warehouse_access(session, actor, code, permission):
+    require_bins(actor, (code,))
     row = warehouse(session, code)
     require_department_operation(actor, row.department_code, permission)
     return row
@@ -69,6 +71,7 @@ def require_warehouse_access(session, actor, code, permission):
 
 def require_warehouse_accesses(session, actor, codes, permission):
     codes = set(codes)
+    require_bins(actor, codes)
     if codes:
         bins = session.execute(select(WarehouseBin.code, WarehouseBin.department_code).where(
             WarehouseBin.code.in_(codes),
@@ -91,10 +94,15 @@ def warehouse_stocks(session, ids):
     return rows
 
 
-def remaining_request_quantities(session, task, policy):
+def remaining_request_quantities(session, task, policy, *, issued_only=False):
     limits = policy.request_limits(task)
-    used = select(Stock.item_code, func.sum(MaterialRequestItem.quantity)).select_from(MaterialRequest).join(
+    # 未发申请按申请数占额度，开单后按发料数计算。取消的发料明细不参与。
+    line = MaterialMoveLine
+    amount = line.quantity if issued_only else func.coalesce(line.quantity, MaterialRequestItem.quantity)
+    used = select(Stock.item_code, func.sum(amount)).select_from(MaterialRequest).join(
         MaterialRequestItem, MaterialRequestItem.request_no == MaterialRequest.no,
+    ).join(
+        line, (line.request_item_id == MaterialRequestItem.id) & line.reversed_by.is_(None), isouter=not issued_only,
     ).join(StockInWarehouse, StockInWarehouse.id == MaterialRequestItem.stock_in_warehouse_id).join(
         Stock, Stock.id == StockInWarehouse.stock_id,
     ).join(StockProgress, StockProgress.id == StockInWarehouse.progress_id).where(

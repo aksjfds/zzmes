@@ -40,10 +40,6 @@ export async function getOrder(order_no: string) {
   return (await service.get<{ data: CustomerOrder }>('/customer-orders/detail', { dialogLookup: true, params: { order_no } })).data.data
 }
 
-export async function createOrder(input: OrderInput) {
-  return (await service.post<{ data: CustomerOrder }>('/customer-orders', input)).data.data
-}
-
 export async function updateDraft(input: OrderInput, expected_revision: number) {
   return (await service.put<{ data: CustomerOrder }>('/customer-orders', { ...input, expected_revision })).data.data
 }

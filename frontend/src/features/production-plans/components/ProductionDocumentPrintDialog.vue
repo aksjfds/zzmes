@@ -11,7 +11,8 @@ import { useAuthStore } from '@/stores/auth'
 import { scanNumber } from '../handoffScanInput'
 import { printElement } from '@/shared/printing/printElement'
 import { deliveryNote } from '../api/salesDispatch'
-import { documentKinds, type DocumentData, type DocumentKind } from '../api/operations'
+import { assignmentLabel, documentKinds, type DocumentData, type DocumentKind } from '../api/operations'
+import { assignmentTitle } from './businessSheet'
 
 const props = defineProps<{ title: string; kind?: DocumentKind; number?: string }>()
 const auth = useAuthStore()
@@ -99,12 +100,13 @@ watch(() => [props.kind, props.number], () => {
 }, { immediate: true })
 </script>
 <template>
-  <DocumentDialog :title="title">
+  <DocumentDialog :title="record?.kind === 'assignment' ? assignmentTitle(record) : title">
     <template #leading>
       <div class="document-tools">
         <div v-if="!props.number" class="document-lookup">
           <ElSelect v-model="kind" :disabled="busy">
-            <ElOption v-for="(label,key) in documentKinds" :key="key" :label="label" :value="key" />
+            <ElOption v-for="(label,key) in documentKinds" :key="key"
+              :label="key === 'assignment' ? assignmentLabel(auth.user?.department_code) : label" :value="key" />
           </ElSelect>
           <ElInput v-model="number" :disabled="busy" placeholder="输入或扫码后回车" @keyup.enter="scan" />
         </div>

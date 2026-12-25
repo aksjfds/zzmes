@@ -60,6 +60,12 @@ class ProductionPlan(Base):
             name="ck_production_plan_published_at_13",
         ),
         ForeignKeyConstraint(["order_no"], ["customer_order.no"], name="fk_production_plan_order_no"),
+        ForeignKeyConstraint(
+            ["source_plan_no", "order_no"], ["production_plan.no", "production_plan.order_no"],
+            name="fk_production_plan_source",
+        ),
+        CheckConstraint("source_plan_no <> no", name="ck_production_plan_source"),
+        Index("idx_production_plan_source", "source_plan_no", "order_no", postgresql_where=text("source_plan_no IS NOT NULL")),
         UniqueConstraint("no", "order_no", name="uq_production_plan_no_order_no"),
         ForeignKeyConstraint(["created_by"], ["users.id"], name="fk_production_plan_created_by"),
         Index("idx_production_plan_order_no_created_at_no", "order_no", "created_at", "no"),
@@ -95,11 +101,14 @@ class ProductionPlan(Base):
     cancelled_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     cancelled_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     order_no: Mapped[str] = mapped_column(Text, nullable=False)
+    source_plan_no: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ProductionPlanItem(Base):
     __tablename__ = "production_plan_item"
     __table_args__ = (
+        ForeignKeyConstraint(["source_plan_item_id"], ["production_plan_item.id"], name="fk_production_plan_item_source"),
+        UniqueConstraint("source_plan_item_id", "plan_no", name="uq_production_plan_item_source"),
         ForeignKeyConstraint(
             ["plan_no","order_no"],
             ["production_plan.no","production_plan.order_no"],
@@ -145,6 +154,7 @@ class ProductionPlanItem(Base):
     edition: Mapped[str] = mapped_column(Text, nullable=False)
     quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
     frozen: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("FALSE"))
+    source_plan_item_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class StockingPlan(Base):

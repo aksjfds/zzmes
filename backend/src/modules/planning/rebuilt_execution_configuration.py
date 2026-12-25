@@ -14,9 +14,24 @@ class ExecutionConfiguration:
     components: tuple
     inspection_targets: tuple[InspectionTarget, ...]
     main_qc_required: bool
-    part_codes: frozenset[str]
 
     outsource_process: str | None = None
+    inspection_after: tuple[str | None, ...] = ()
+
+    def can_record(self, process_code):
+        return not self.members or self._check_for(process_code) == "self"
+
+    def _check_for(self, process_code):
+        require_member(self.members, process_code)
+        return self.inspection_after[self.members.index(process_code)]
+
+    def assignment_targets(self, process_code):
+        if not self.members:
+            return tuple(t for t in self.inspection_targets if t.inspection_type == "process")
+        check = self._check_for(process_code)
+        if check is None:
+            return tuple(t for t in self.inspection_targets if t.inspection_type == "main")
+        return tuple(t for t in self.inspection_targets if t.inspection_type == "process" and t.qc_node_code == check)
 
     def require_outsource_process(self, process_code):
         if self.task.department_code == "outsource" and (

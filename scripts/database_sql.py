@@ -42,4 +42,5 @@ DEMO_DATA_FILES = _files("seed/demo", (
     "03_engineering_products.sql",
     "04_customer_orders.sql",
     "05_production_plans.sql",
+    "06_creation_ledger.sql",
 ))

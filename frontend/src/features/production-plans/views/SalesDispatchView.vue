@@ -42,7 +42,7 @@ function saved() {
         <FinishedStocksCard :refresh-version="stocksVersion" />
       </ElTabPane>
       <ElTabPane v-if="auth.hasPermission('order:view')" label="客户订单" name="orders" lazy>
-        <CustomerOrdersCard :refresh-version="ordersVersion" @changed="ordersRevision++">
+        <CustomerOrdersCard :refresh-version="ordersVersion" @changed="ordersRevision++" @created="ledgerRevision++">
           <template v-if="auth.hasPermission('sales:add')" #order-actions="{ order }">
             <ElButton link type="primary" :disabled="order.status !== 'published' || !order.items.some((item: CustomerOrder['items'][number]) => item.delivered_quantity < item.quantity)" @click="selected = order">销售出库</ElButton>
           </template>

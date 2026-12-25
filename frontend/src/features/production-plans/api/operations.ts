@@ -6,10 +6,19 @@ export const documentKinds = {
   material_request: '领料申请单', material_move: '物料单据', sales_shipment: '销售出库单',
 }
 export type DocumentKind = keyof typeof documentKinds
-export const ledgerKinds = { ...documentKinds, stock_adjustment: '库存调整', manual_stock: '登记入库', purchase_receipt: '外购入库', stamp_input: '冲压投料', test_opening: '测试期初' } as const
+export function assignmentLabel(scope: unknown) {
+  return scope === 'outsource' || scope === 'OP-OUTSOURCE' ? '委外单' : documentKinds.assignment
+}
+
+export function ledgerDocumentLabel(row: Pick<LedgerRow, 'record_kind' | 'department_code'>) {
+  return row.record_kind === 'assignment' ? assignmentLabel(row.department_code) : ledgerKinds[row.record_kind]
+}
+
+export const ledgerKinds = { ...documentKinds, customer_order: '客户订单', stock_adjustment: '库存调整', manual_stock: '登记入库', warehouse_transfer: '库存转仓', purchase_receipt: '外购入库', stamp_input: '冲压投料', test_opening: '测试期初' } as const
 const actions: Record<string, string> = {
+  order_create: '创建订单',
   operation_reverse: '撤回操作', document_send: '发出单据', document_stock_opening: '在单物料转入', document_cancel: '取消单据',
-  manual_stock: '登记入库', purchase_receipt: '外购入库',
+  manual_stock: '登记入库', warehouse_transfer: '库存转仓', purchase_receipt: '外购入库',
   stamp_input: '生产投料', stamp_output: '冲压出料', stamp_reinspect: '冲压复检',
   execution_complete: '加工结算', freeze_transfer: '冻结转仓',
   assignment_create: '派工', direct_result_record: '录入', inspection_receive: '送检接收',
@@ -102,6 +111,7 @@ function moveLabel(kind: string, department: string | null) {
 }
 
 export function actionLabel(row: Pick<LedgerRow, 'action_kind' | 'record_kind' | 'move_type' | 'department_code'>) {
+  if (row.action_kind === 'plan_create') return '创建' + ledgerKinds[row.record_kind]
   if (row.action_kind === 'material_move_requisition_create' && row.department_code === 'warehouse') return '发料开单'
   const kind = row.record_kind === 'inspection' ? 'inspection' : row.move_type
   const label = kind && moveLabel(kind, row.department_code)
@@ -110,15 +120,33 @@ export function actionLabel(row: Pick<LedgerRow, 'action_kind' | 'record_kind' |
   return label && stage ? label + stage : operationLabel(row.action_kind)
 }
 
-type ActionOption = { label: string; filters: { action_kind: string; move_type?: string } | { handoff_only: true; move_type: string } }
-export function ledgerActionOptions(department: string | null) {
+type ActionOption = { label: string; filters: { action_kind: string; move_type?: string; record_kind?: string } | { handoff_only: true; move_type: string } }
+export function ledgerActionOptions(department: string | null, role?: string) {
   const options = new Map<string, ActionOption>()
+  if (role === 'business') {
+    for (const action_kind of ['order_create', 'sales_shipment_create', 'operation_reverse']) {
+      options.set(action_kind, { label: operationLabel(action_kind), filters: { action_kind } })
+    }
+    return options
+  }
   for (const move_type of Object.keys(moveLabels)) {
     options.set('handoff/' + move_type, {
       label: moveLabel(move_type, department), filters: { handoff_only: true, move_type },
     })
   }
   for (const action_kind of Object.keys(actions)) {
+    if (action_kind === 'order_create' && role !== 'planner') continue
+    if (action_kind === 'plan_create') {
+      if (role === 'planner') {
+        for (const record_kind of ['production_plan', 'stocking_plan'] as const) {
+          options.set(action_kind + '/' + record_kind, {
+            label: '创建' + ledgerKinds[record_kind], filters: { action_kind, record_kind },
+          })
+        }
+      }
+      continue
+    }
+    if (action_kind === 'warehouse_transfer' && department && department !== 'warehouse') continue
     if (handoffActions.has(action_kind)) continue
     const types = movementTypes(action_kind)
     for (const move_type of types.length ? types : [null]) {

@@ -7,11 +7,13 @@ import { ElMessage } from 'element-plus'
 import { getApiErrorDetail } from '@/api/request'
 import { queryCustomers, type Customer } from '@/features/customers'
 import { queryCustomerCodes } from '@/features/process-designer'
-import { createOrder, updateDraft, type CustomerOrder, type OrderInput } from './api'
+import { useCommand } from '@/api/command'
+import { updateDraft, type CustomerOrder, type OrderInput } from './api'
 
 const props = defineProps<{ draft?: CustomerOrder }>()
 const visible = defineModel<boolean>({ required: true })
-const emit = defineEmits<{ saved: [] }>()
+const emit = defineEmits<{ saved: [created: boolean] }>()
+const submitOrder = useCommand()
 const customers = ref<Customer[]>([])
 type ProductChoice = Awaited<ReturnType<typeof queryCustomerCodes>>[number]
 const choices = ref<ProductChoice[]>([])
@@ -99,13 +101,14 @@ async function save() {
   saving.value = true
   error.value = ''
   try {
+    const created = !props.draft
     if (props.draft) await updateDraft({ ...form, items }, props.draft.revision)
-    else await createOrder({ ...form, items })
+    else await submitOrder('post', '/customer-orders', { ...form, items })
     if (visible.value) {
       ElMessage.success('订单草稿已保存')
       visible.value = false
-      emit('saved')
     }
+    emit('saved', created)
   } catch (cause) { if (visible.value) error.value = showActionError(cause, '订单保存失败') }
   finally { saving.value = false }
 }

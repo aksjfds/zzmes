@@ -9,11 +9,11 @@ const targets = ref<InspectionDestination[]>()
 const error = ref('')
 const retry = ref(0)
 const { hasPermission: can } = useAuthStore()
-const canRecord = computed(() => props.execution.kind === 'assignment'
+const canRecord = computed(() => props.execution.can_record !== false && (props.execution.kind === 'assignment'
   ? can('grinding:result')
-  : (props.execution.repair_mode === 'direct' || props.execution.repair_mode === 'process') && can('repair:result'))
+  : (props.execution.repair_mode === 'direct' || props.execution.repair_mode === 'process') && can('repair:result')))
 const canSend = computed(() => props.execution.kind === 'assignment'
-  ? can('grinding:assignment-issue')
+  ? can(props.execution.inspection_targets?.[0]?.inspection_type === 'main' ? 'grinding:main-inspection' : 'grinding:assignment-issue')
   : props.execution.repair_mode !== 'direct' && can('repair:return'))
 
 watch([() => props.execution, canSend, retry], async ([execution, send], _, onCleanup) => {
@@ -47,7 +47,7 @@ watch([() => props.execution, canSend, retry], async ([execution, send], _, onCl
 
 <template>
   <ElButton v-if="canRecord" link type="primary"
-    @click="emit('open', { ...execution, material, targets: [] })">录入</ElButton>
+    @click="emit('open', { ...execution, material, targets: [] })">自检录入</ElButton>
   <ElTooltip v-if="error" :content="error">
     <ElButton type="danger" link @click="retry++">重新查询</ElButton>
   </ElTooltip>
@@ -55,7 +55,7 @@ watch([() => props.execution, canSend, retry], async ([execution, send], _, onCl
     <ElButton v-if="targets.length" link type="primary" @click="emit('open', { ...execution, material, targets })">
       {{ execution.kind === 'repair' ? '复检' : '送检' }}
     </ElButton>
-    <ElText v-else-if="canSend && execution.repair_mode" type="warning">暂无复检目标</ElText>
+    <ElText v-else-if="canSend && !canRecord && execution.repair_mode" type="warning">暂无复检目标</ElText>
     <span v-else-if="!canRecord">—</span>
   </template>
   <ElText v-else type="info" size="small">查询中…</ElText>

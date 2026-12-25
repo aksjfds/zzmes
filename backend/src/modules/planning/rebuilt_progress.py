@@ -4,7 +4,6 @@ from collections import defaultdict
 
 from domain import permissions as p
 from sqlalchemy import and_, case, func, literal, or_, select
-from sqlalchemy.dialects.postgresql import aggregate_order_by
 
 from modules.customer_orders.rebuilt_order_api import order_dates_projection, order_line_projection, order_quantities_projection
 from modules.engineering.rebuilt_planning_api import (
@@ -15,7 +14,7 @@ from modules.errors import DomainError
 from modules.organization.planning_catalog import staff_labels_projection
 from modules.planning.rebuilt_document_feed import active_document_items, document_headers
 from modules.planning.rebuilt_inbound import transfer_credits
-from modules.planning.rebuilt_quality_materials import direct_scrap_results
+from modules.planning.rebuilt_quality_materials import direct_scrap_results, repair_scrap_quantities
 from modules.planning.rebuilt_read_paging import numbered_query, read_list_page
 from modules.planning.persistence_rebuilt_execution import OperationTask
 from modules.planning.persistence_rebuilt_inventory import (
@@ -41,6 +40,7 @@ from modules.planning.rebuilt_progress_facts import (
     task_metrics,
     warehouse_receipts,
 )
+from modules.planning.rebuilt_warehouse_scope import allowed_bin
 from modules.planning.rebuilt_record_scope import (
     document_scope,
     operation_stock_visibility,
@@ -168,24 +168,37 @@ def _order_progress_lines(session, numbers):
         return grouped
     lines = order_line_projection(numbers).c
     item = ProductionPlanItem
-    items = select(item.id, item.order_item_id, item.plan_no, item.quantity).join(
+    items = select(item.id, item.order_item_id, item.plan_no, item.quantity, ProductionPlan.source_plan_no).join(
         ProductionPlan, ProductionPlan.no == item.plan_no,
     ).where(ProductionPlan.order_no.in_(numbers), ProductionPlan.status.in_(("published", "completed"))).subquery()
     completed = completion_statement("production", select(items.c.id)).subquery()
-    totals = select(
-        items.c.order_item_id,
-        func.array_agg(aggregate_order_by(items.c.plan_no.distinct(), items.c.plan_no)).label("plan_nos"),
+    # 同一订单行可在一张计划内拆成多个版本，先按计划号合计。
+    plans = select(
+        items.c.order_item_id, items.c.plan_no, items.c.source_plan_no,
         func.sum(items.c.quantity).label("planned_quantity"),
         func.sum(completed.c.completed_quantity).label("completed_quantity"),
-    ).outerjoin(completed, completed.c.plan_id == items.c.id).group_by(items.c.order_item_id).subquery()
+    ).outerjoin(completed, completed.c.plan_id == items.c.id).group_by(
+        items.c.order_item_id, items.c.plan_no, items.c.source_plan_no,
+    ).subquery().c
+    totals = select(
+        plans.order_item_id,
+        func.jsonb_object_agg(plans.plan_no, plans.planned_quantity).label("plan_quantities"),
+        func.jsonb_object_agg(plans.plan_no, plans.source_plan_no).filter(
+            plans.source_plan_no.is_not(None),
+        ).label("source_plan_nos"),
+        func.sum(plans.planned_quantity).filter(plans.source_plan_no.is_(None)).label("planned_quantity"),
+        func.sum(plans.completed_quantity).label("completed_quantity"),
+    ).group_by(plans.order_item_id).subquery()
     query = select(
         lines.order_no, lines.order_line_no, lines.customer_product_code, lines.quantity, lines.delivered_quantity,
-        totals.c.plan_nos, totals.c.planned_quantity, totals.c.completed_quantity,
+        totals.c.plan_quantities, totals.c.source_plan_nos, totals.c.planned_quantity, totals.c.completed_quantity,
     ).outerjoin(totals, totals.c.order_item_id == lines.id).order_by(lines.order_no, lines.id)
     for line in session.execute(query):
         grouped[line.order_no].append({
             "order_line_no": line.order_line_no, "customer_product_code": line.customer_product_code,
-            "quantity": line.quantity, "delivered_quantity": line.delivered_quantity, "plan_nos": line.plan_nos or [],
+            "quantity": line.quantity, "delivered_quantity": line.delivered_quantity,
+            "plan_nos": sorted(line.plan_quantities or {}), "plan_quantities": line.plan_quantities or {},
+            "source_plan_nos": line.source_plan_nos or {},
             "planned_quantity": int(line.planned_quantity or 0), "completed_quantity": int(line.completed_quantity or 0),
         })
     return grouped
@@ -263,7 +276,9 @@ def current_material_query(session, actor, location_type):
         return query.join(tasks, tasks.c.id == model.task_id).where(operation_stock_visibility(session, actor))
     if location_type == "warehouse":
         query = query.join(WarehouseBin, WarehouseBin.code == model.warehouse_code)
-        return query if actor.actor_role == "planner" else query.where(WarehouseBin.department_code == actor.department_code)
+        return query if actor.actor_role == "planner" else query.where(
+            WarehouseBin.department_code == actor.department_code, allowed_bin(actor, WarehouseBin.code),
+        )
     return query.join(headers, head.no == model.move_no).outerjoin(
         tasks, tasks.c.id == func.coalesce(model.source_task_id, model.target_task_id),
     ).where(head.received_at.is_(None), head.reversed_by.is_(None),
@@ -279,6 +294,9 @@ def _attach_scrap(session, actor, rows):
             row = candidates[item.balance_id]
             row.setdefault("scrap_result_nos", []).append(item.result_no)
             row["scrap_quantity"] = row.get("scrap_quantity", 0) + int(item.quantity)
+        if actor.department_code == "assembly":
+            for balance_id, quantity in repair_scrap_quantities(session, actor, candidates):
+                candidates[balance_id]["scrap_quantity"] = int(quantity)
 
 
 def _attach_freeze_transfers(session, actor, rows, progresses):

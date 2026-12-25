@@ -16,6 +16,16 @@ BEGIN
         RAISE EXCEPTION 'Used set members and prices are immutable; create a new version' USING ERRCODE = '55000';
     END IF;
     IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    -- 校验当前步骤的前后关系，兼容任意插入顺序。修改时跳过原行。
+    IF EXISTS (
+        SELECT 1 FROM process_set_member m
+        WHERE m.process_set_id = set_key
+          AND (TG_OP = 'INSERT' OR m.process_code <> OLD.process_code)
+          AND ((m.step_no < NEW.step_no AND m.inspection_after IS NULL)
+            OR (m.step_no > NEW.step_no AND NEW.inspection_after IS NULL))
+    ) THEN
+        RAISE EXCEPTION 'Intermediate processes require inspection' USING ERRCODE = '23514';
+    END IF;
     RETURN NEW;
 END;
 $function$;

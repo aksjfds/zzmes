@@ -48,6 +48,10 @@ def _reference(execution_type):
     return f"{execution_type}_no"
 
 
+def _submission_actor(user, execution_type):
+    return _actor(user, p.REPAIR_RETURN) if execution_type == "repair" else _actor(user, p.GRIND_ISSUE, p.MAIN_INSPECTION)
+
+
 @rebuilt_router.get("/workshop/executions", response_model=DispatchExecutionList)
 def dispatch_executions(*, user: CurrentUser, worker_code: str | None = Query(None, min_length=1, max_length=100),
                         balance_id: int | None = Query(None, gt=0, le=9_223_372_036_854_775_807),
@@ -105,7 +109,7 @@ def repair(result_no: DocumentNo, payload: CreateRepairInput, *, user: CsrfUser,
 def inspection_options(execution_type: ExecutionType, execution_no: DocumentNo, *, user: CurrentUser):
     return workshop.inspection_destinations(
         _reference(execution_type), execution_no.strip(),
-        actor=_actor(user, p.REPAIR_RETURN if execution_type == "repair" else p.GRIND_ISSUE),
+        actor=_submission_actor(user, execution_type),
     )
 
 
@@ -124,7 +128,7 @@ def send_inspection(execution_type: ExecutionType, execution_no: DocumentNo, pay
                     *, user: CsrfUser, request_id: OperationKey):
     return workshop.send_inspection(
         _reference(execution_type), execution_no.strip(), payload,
-        actor=_actor(user, p.REPAIR_RETURN if execution_type == "repair" else p.GRIND_ISSUE), request_id=request_id,
+        actor=_submission_actor(user, execution_type), request_id=request_id,
     )
 
 

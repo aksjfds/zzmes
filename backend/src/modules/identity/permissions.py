@@ -38,7 +38,10 @@ GROUPS = (
     ('领料', PRODUCTION - {'warehouse'}, {p.REQUEST_CREATE: '申请领料'}),
     ('领料', {'warehouse', 'assembly', 'polishing'}, {p.REQUEST_TICKET: '发料'}),
     ('物料交接', PRODUCTION | {'pmc'}, {p.HANDOFF_VIEW: '查看待处理单据', p.HISTORY_VIEW: '查看交接历史'}),
-    ('物料交接', PRODUCTION, {p.HANDOFF_CANCEL: '取消单据'}),
+    ('物料交接', PRODUCTION, {
+        p.HANDOFF_CANCEL: '取消本人单据', p.HANDOFF_CANCEL_OTHERS: '取消他人单据',
+        p.HANDOFF_CANCEL_INCOMING: '取消接收单据',
+    }),
     ('物料交接', PROCESSING, {
         p.FREEZE_TRANSFER: '冻结转仓', p.HANDOFF_CREATE: '移料', p.SCRAP_IN: '报废入库', p.RETURN_RECEIVE: '回料接收',
         p.HANDOFF_RECEIVE: '接收发料单', p.MOVE_RECEIVE: '接收移料单',
@@ -46,7 +49,7 @@ GROUPS = (
     ('仓库作业', {'warehouse', 'assembly'}, {p.STOCK_RECEIVE: '接收合格入库单'}),
     ('仓库作业', {'warehouse'}, {
         p.SCRAP_RECEIVE: '接收报废入库单', p.PURCHASE_RECEIVE: '外购入库',
-        p.WAREHOUSE_MANUAL: '登记入库',
+        p.WAREHOUSE_MANUAL: '登记入库', p.WAREHOUSE_TRANSFER: '库存转仓',
     }),
     ('销售出库', {'warehouse'}, {
         p.SALES_RECORDS: '查看销售出库单', p.WAREHOUSE_SALE_CONFIRM: '确认销售出库',
@@ -102,8 +105,8 @@ GROUPS = (
     }),
     ('BOM', {'engineering'}, {p.PRODUCT_BOM: '编辑配件 BOM', p.PRODUCT_ASSEMBLY_BOM: '编辑装配体 BOM'}),
     ('操作流水', PRODUCTION | {'pmc'}, {p.LEDGER_VIEW: '查看操作流水'}),
-    ('操作流水', {'business'}, {p.SALES_LEDGER: '查看销售流水'}),
-    ('操作流水', PRODUCTION | {'business'}, {p.LEDGER_REVERSE: '撤回操作'}),
+    ('操作流水', {'business'}, {p.SALES_LEDGER: '查看销售流水', p.SALES_LEDGER_OTHERS: '查看他人销售流水'}),
+    ('操作流水', PRODUCTION | {'business'}, {p.LEDGER_REVERSE: '撤回本人操作', p.LEDGER_REVERSE_OTHERS: '撤回他人操作'}),
     ('单据打印', PRODUCTION | {'pmc'}, {p.DOCUMENT_PRINT: '打印单据'}),
     ('生产报表', {'pmc'}, {p.PLAN_REPORT_VIEW: '查看计划报表', p.PLAN_REPORT: '导出计划报表'}),
     ('生产报表', REPORTING, {p.REPORT_VIEW: '查看出料明细', p.REPORT_EXPORT: '导出出料明细'}),
@@ -124,7 +127,8 @@ GROUPS = (
 
 CATALOG_WRITES = {p.GRIND_WORKER_MANAGE, p.GRIND_PROCESS_MANAGE, p.WORKER_ADD, p.PROCESS_ADD, p.ROUTE_CREATE}
 SUPERVISOR_DEFAULTS = CATALOG_WRITES | {
-    p.WAREHOUSE_MANUAL, p.ORDER_CANCEL, p.PREPARATION_CONFIRM, p.PREPARATION_UNCONFIRM,
+    p.LEDGER_REVERSE_OTHERS, p.SALES_LEDGER_OTHERS, p.HANDOFF_CANCEL_OTHERS,
+    p.WAREHOUSE_MANUAL, p.WAREHOUSE_TRANSFER, p.ORDER_CANCEL, p.PREPARATION_CONFIRM, p.PREPARATION_UNCONFIRM,
     p.PREPARATION_CANCEL, p.PREPARATION_COMPLETE,
     p.WAREHOUSE_SALE_CONFIRM, p.ORDER_CLOSE, p.PLAN_CONFIRM, p.PLAN_UNCONFIRM,
     p.PLAN_COMPLETE, p.PLAN_CANCEL, p.PLAN_FREEZE, p.PLAN_UNFREEZE,
@@ -140,15 +144,12 @@ def department_permissions(department: str) -> dict[str, dict[str, str]]:
 
 
 def assignable_permissions(department: str, position: str) -> set[str]:
-    codes = set(department_permissions(department))
-    if position == 'clerk':
-        codes.difference_update(CATALOG_WRITES)
-    return codes
+    return set(department_permissions(department))
 
 
 def defaults(department: str, position: str) -> list[str]:
     return [code for code in department_permissions(department)
-            if not (department == 'stamp' and code == p.REPAIR_ASSIGN)
+            if not (department == 'stamp' and code in {p.REPAIR_ASSIGN, p.ROUTE_VIEW, p.ROUTE_CREATE, p.ROUTE_CONFIGURE})
             and not (department == 'warehouse' and position == 'clerk' and code == p.SALES_RECORDS)
             and (position == 'supervisor' or code not in SUPERVISOR_DEFAULTS)]
 
@@ -159,14 +160,8 @@ def account_department(user) -> str | None:
     return next((department for department, role in p.MANAGEMENT_ROLES.items() if user.role == role), None)
 
 
-def account_permissions(user) -> list[str]:
+def account_permissions(user, grants) -> list[str]:
     if user.role == 'system_admin' and user.is_system:
         return [p.ADMIN_ACCOUNTS]
-    department = account_department(user)
-    if department is None:
-        return []
-    if user.permissions is None:
-        return defaults(department, user.position)
-    allowed = assignable_permissions(department, user.position)
-    codes = user.permissions.split(',')
-    return list(dict.fromkeys(code for code in codes if code in allowed))
+    allowed = department_permissions(account_department(user))
+    return sorted(set(grants or ()).intersection(allowed))

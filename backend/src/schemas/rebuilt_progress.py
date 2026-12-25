@@ -104,6 +104,7 @@ class ProgressReceipt(PlanContract):
 
 
 class ProgressItem(PlanContract):
+    source_plan_item_id: int | None = None
     id: int
     product_code: str
     version: str
@@ -124,6 +125,8 @@ class ProgressItem(PlanContract):
 
 
 class ProgressPlan(PlanData):
+    source_plan_no: str | None = None
+    has_supplements: bool = False
     order_status: OrderStatus | None = None
     kind: PlanKind
     order_no: str | None = None
@@ -137,6 +140,8 @@ class ProductionProgressEnvelope(PlanContract):
 
 
 class ProgressOrderLine(PlanContract):
+    source_plan_nos: dict[str, str] = Field(default_factory=dict)
+    plan_quantities: dict[str, int]
     order_line_no: int
     customer_product_code: str
     quantity: int

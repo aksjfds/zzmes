@@ -46,6 +46,10 @@ type RepairSources = Sources & {
   original_worker_code: string | null
   original_worker_name: string | null
   original_process_name: string | null
+  original_process_group_code: string | null
+  replacement_options: {
+    stock_id: number; item_code: string; item_name: string; available_quantity: number; unit_usage: number
+  }[]
 }
 const materials = ref<Sources | RepairSources>()
 const repairSource = computed(() => materials.value && 'original_worker_name' in materials.value ? materials.value : undefined)
@@ -89,6 +93,14 @@ const inputs = computed(() => {
   return allocated
 })
 const repairAvailable = computed(() => materials.value?.data.reduce((sum, row) => sum + row.quantity, 0) ?? 0)
+const replacements = ref<Record<number, number>>({})
+const parts = computed(() => (repairSource.value?.replacement_options ?? []).map(part => ({
+  ...part, limit: Math.min(part.available_quantity, part.unit_usage * repairAvailable.value),
+})))
+const extraItems = computed(() => parts.value.flatMap(({ stock_id }) => {
+  const count = replacements.value[stock_id] ?? 0
+  return count > 0 ? [{ stock_id, quantity: count }] : []
+}))
 const summary = computed(() => {
   const row = props.material
   const info: Record<string, string | undefined> = row ? {
@@ -124,7 +136,19 @@ const selectedSource = computed(() => !!materials.value?.converts_components || 
 const missingMaterial = computed(() => !props.resultNo && !assembly.value && props.material && materials.value && !materials.value.next_cursor
   && !materials.value.data.some(row => row.stock_in_operation_id === props.material?.id))
 const quantityError = computed(() => {
-  if (props.resultNo) return ''
+  if (props.resultNo) {
+    for (const part of parts.value) {
+      const count = replacements.value[part.stock_id]
+      if (count == null) continue
+      const issue = quantityIssue(part.item_code + ' 更换数量', count, 0)
+      if (issue) return issue
+      if (count > part.limit) {
+        const reason = part.available_quantity === part.limit ? '可用库存' : '返修数量和单套用量'
+        return `${part.item_code} 按${reason}最多可更换 ${part.limit} 件`
+      }
+    }
+    return ''
+  }
   if (assembly.value) {
     const { valid, limit } = assembly.value
     if (!valid) return '装配用量不完整，请核对 BOM'
@@ -175,12 +199,16 @@ async function load(more = false) {
       quantities.value = {}
       quantity.value = undefined
     }
-    if (processRepair && !workerReady.value) {
-      loadError.value = '返修工艺缺少所属车间，请检查工艺配置'
-      return
-    }
     if (props.resultNo) {
-      useSources(await readDialog<RepairSources>('/workshop/repairs/stock-options', { result_no: props.resultNo }))
+      const page = await readDialog<RepairSources>('/workshop/repairs/stock-options', { result_no: props.resultNo })
+      if (processRepair) {
+        sharedGroup.value = page.original_process_group_code ?? undefined
+        if (!workerReady.value) {
+          loadError.value = '返修工艺缺少所属车间，请检查工艺配置'
+          return
+        }
+      }
+      useSources(page)
       return
     }
     const task_id = taskId.value
@@ -222,7 +250,10 @@ async function dispatch() {
     return
   }
   if (props.resultNo) {
-    if (await save('/workshop/repairs', '返修已派工', { worker_code: workerCode, quantity: total.value, process_code: mainRepair ? process.value : undefined }, { result_no: props.resultNo })) emit('saved')
+    if (await save('/workshop/repairs', '返修已派工', {
+      worker_code: workerCode, quantity: total.value, process_code: mainRepair ? process.value : undefined,
+      extra_items: extraItems.value,
+    }, { result_no: props.resultNo })) emit('saved')
     return
   }
   if (!Number.isSafeInteger(output.value)) {
@@ -270,6 +301,22 @@ onMounted(() => load())
           </div>
         </ElFormItem>
       </DialogFieldGrid>
+      <DialogTable v-if="parts.length" title="更换配件" :rows="parts" row-key="stock_id" max-height="280">
+        <template #actions><ElText type="info" size="small">选填，旧件等量报废</ElText></template>
+        <ElTableColumn label="配件" min-width="106">
+          <template #default="{ row }">
+            {{ row.item_code }} · {{ row.item_name }}<br />
+            <ElText type="info" size="small">可用 {{ row.available_quantity }} 件</ElText>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn prop="limit" label="可更换" width="74" align="right" />
+        <ElTableColumn label="更换数量" width="106">
+          <template #default="{ row }">
+            <DialogQuantity v-model="replacements[row.stock_id]" :controls="false" :min="0" :max="row.limit"
+              :disabled="!row.limit" placeholder="0" :label="row.item_code + ' 更换数量'" :aria-label="row.item_code + ' 更换数量'" />
+          </template>
+        </ElTableColumn>
+      </DialogTable>
       <ElAlert v-if="missingMaterial" type="warning" :closable="false" title="该工艺无可用物料，请刷新物料。" />
       <template v-if="!resultNo && materials && !singleSource && !missingMaterial">
         <DialogTable v-if="assembly" :rows="assembly.rows" row-key="item_code" max-height="280">

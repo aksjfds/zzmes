@@ -7,15 +7,36 @@ from sqlalchemy.dialects.postgresql import aggregate_order_by
 from modules.engineering.rebuilt_planning_api import material_labels_projection
 from modules.errors import DomainError
 from modules.planning.persistence_rebuilt_execution import (
-    Inspection, InspectionResult, InspectionResultOutput, OperationTask,
+    Inspection, InspectionResult, InspectionResultOutput, OperationTask, Repair,
 )
 from modules.planning.persistence_rebuilt_inventory import (
     MaterialMoveLine, Stock, StockInOperation, StockSourceBalance,
 )
 from modules.planning.persistence_rebuilt_plans import StockingPlanItem
+from modules.planning.persistence_rebuilt_ledger import OperationLedgerLine
 from modules.planning.rebuilt_plan_queries import task_plan_statement
 from modules.planning.rebuilt_read_paging import read_list_page
-from modules.planning.rebuilt_record_scope import inspection_visibility, result_visibility
+from modules.planning.rebuilt_record_scope import assignment_visibility, inspection_visibility, result_visibility
+
+
+def repair_scrap_credits(session, actor, balances):
+    """Only credits from the permitted repair jobs, even if workshops share one balance."""
+    source, balance = StockSourceBalance, StockInOperation
+    return select(
+        balance.id.label("balance_id"), source.source_ledger_line_id, source.remaining_quantity,
+    ).select_from(source).join(balance, balance.id == source.stock_in_operation_id).join(
+        OperationLedgerLine, OperationLedgerLine.id == source.source_ledger_line_id,
+    ).join(Repair, Repair.created_ledger_no == OperationLedgerLine.ledger_no).where(
+        balance.id.in_(balances), balance.department_code == "assembly", balance.task_id == Repair.task_id,
+        balance.quality_status == "scrap", balance.work_status == "pending_scrap",
+        balance.processing_worker_code.is_(None), balance.inspection_worker_code.is_(None),
+        source.remaining_quantity > 0, assignment_visibility(session, actor, Repair),
+    )
+
+
+def repair_scrap_quantities(session, actor, balances):
+    credits = repair_scrap_credits(session, actor, balances).subquery().c
+    return session.execute(select(credits.balance_id, func.sum(credits.remaining_quantity)).group_by(credits.balance_id))
 
 
 def direct_scrap_results(session, actor, *, balances=None, numbers=None):

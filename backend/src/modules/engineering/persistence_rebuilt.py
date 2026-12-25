@@ -523,6 +523,10 @@ class ProcessSetMember(Base):
         ForeignKeyConstraint(["process_code"], ["process.code"], name="fk_process_set_member_process_code"),
         UniqueConstraint("process_set_id", "step_no", name="uq_process_set_member_step"),
         CheckConstraint("step_no > 0", name="ck_process_set_member_step"),
+        CheckConstraint(
+            "inspection_after IN ('self', 'OP-QC-IQC', 'OP-QC-IPQC', 'OP-QC-FQC', 'OP-QC-OQC', 'OP-QC-LINE')",
+            name="ck_process_set_member_inspection_after",
+        ),
         CheckConstraint("unit_price >= 0", name="ck_process_set_member_unit_price_5"),
         Index("idx_process_set_member_process_code", "process_code"),
     )
@@ -531,3 +535,4 @@ class ProcessSetMember(Base):
     process_set_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, nullable=False)
     process_code: Mapped[str] = mapped_column(Text, primary_key=True, nullable=False)
     unit_price: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    inspection_after: Mapped[str | None] = mapped_column(Text, nullable=True)

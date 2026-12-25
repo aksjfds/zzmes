@@ -19,6 +19,7 @@ import { queryPlans, queryPlan, usePlanCommands } from '../api/plans'
 import type { PlanAction, PlanItem, PlanKind, PlanStatus, ProductionPlan } from '../domain/types'
 import ProductionDocumentPrintDialog from './ProductionDocumentPrintDialog.vue'
 import PlanEditor from './PlanEditor.vue'
+import SupplementPlanEditor from './SupplementPlanEditor.vue'
 import PlanProductDesign from './PlanProductDesign.vue'
 
 const confirmAction = useConfirm()
@@ -43,6 +44,12 @@ const actions: Record<PlanAction, { label: string; status: PlanStatus; grant: st
   complete: { label: '完成', status: 'published', grant: statePermissions.complete },
 }
 const editing = ref<ProductionPlan>()
+const supplement = ref<{ source?: ProductionPlan; draft?: ProductionPlan }>()
+function editPlan(plan: ProductionPlan) {
+  if (plan.source_plan_no) {
+    supplement.value = { source: rows.value.find(row => row.no === plan.source_plan_no), draft: plan }
+  } else editing.value = plan
+}
 const design = ref<PlanItem>()
 const documentNo = ref('')
 const busy = ref(false)
@@ -117,6 +124,7 @@ function freeze(plan: ProductionPlan, item: PlanItem) {
         <template #default="{ row: plan }">
           <ElTable class="plan-lines" :data="plan.items" row-key="id"
             :current-row-key="focused?.planItemId" highlight-current-row>
+            <ElTableColumn v-if="kind === 'production'" type="index" label="序号" width="60" align="center" />
             <ElTableColumn label="厂编" min-width="160">
               <template #default="{ row }">
                 <ElButton link type="primary" title="查看产品设计" @click="design = row">
@@ -161,6 +169,12 @@ function freeze(plan: ProductionPlan, item: PlanItem) {
           <ElButton link type="primary" title="查看计划单据" @click="documentNo = row.no">{{ row.no }}</ElButton>
         </template>
       </ElTableColumn>
+      <ElTableColumn v-if="kind === 'production'" label="来源计划" min-width="150">
+        <template #default="{ row }">
+          <ElButton v-if="row.source_plan_no" link type="primary" @click="documentNo = row.source_plan_no">{{ row.source_plan_no }}</ElButton>
+          <span v-else>—</span>
+        </template>
+      </ElTableColumn>
       <ElTableColumn v-if="kind === 'production'" label="客户单号" min-width="140">
         <template #default="{ row }">
           <ElButton v-if="auth.hasPermission('order:view')" link type="primary" @click="emit('showOrder', row.order_no)">{{ row.order_no }}</ElButton>
@@ -179,17 +193,21 @@ function freeze(plan: ProductionPlan, item: PlanItem) {
         </template>
       </ElTableColumn>
       <ElTableColumn v-if="kind === 'stocking'" prop="note" label="备注" min-width="140" />
-      <ElTableColumn label="操作" width="210" :fixed="compact ? false : 'right'" class-name="table-actions" :show-overflow-tooltip="false">
+      <ElTableColumn label="操作" :width="kind === 'production' ? 240 : 210" :fixed="compact ? false : 'right'" class-name="table-actions" :show-overflow-tooltip="false">
         <template #default="{ row }">
+          <ElButton v-if="kind === 'production' && !row.source_plan_no && row.order_status === 'published'
+            && (row.status === 'published' || row.status === 'completed') && auth.hasPermission(PLAN_PERMISSIONS.add)"
+            link type="primary" :disabled="busy || loading" @click="supplement = { source: row }">补料</ElButton>
           <ElButton v-if="row.status === 'draft' && (kind === 'production'
-            ? row.order_status === 'published' && auth.hasPermission(PLAN_PERMISSIONS.edit) && auth.hasPermission('order:view')
+            ? row.order_status === 'published' && auth.hasPermission(PLAN_PERMISSIONS.edit) && (row.source_plan_no || auth.hasPermission('order:view'))
             : auth.hasPermission(PLAN_PERMISSIONS.preparationEdit))"
-            link type="primary" :disabled="busy || loading" @click="editing = row">编辑</ElButton>
+            link type="primary" :disabled="busy || loading" @click="editPlan(row)">编辑</ElButton>
           <PlanActionButton v-if="!boardSchedule && auth.hasPermission('plan:tasks') && row.status === 'published' && auth.hasPermission(PLAN_PERMISSIONS.schedule)"
             link :frozen="row.items.every((item: PlanItem) => item.frozen)"
             @click="router.push({ name: 'department-work-orders', query: { view: 'schedule', kind, plan_no: row.no } })">排产</PlanActionButton>
           <template v-for="(action, key) in actions" :key="key">
             <ElButton v-if="row.status === action.status && auth.hasPermission(action.grant)
+              && (key !== 'withdraw' || !row.has_supplements)
               && (key !== 'publish' || kind === 'stocking' || row.order_status === 'published')"
               :disabled="busy || loading" link :type="key === 'cancel' ? 'danger' : 'primary'" @click="change(row, key)">{{ action.label }}</ElButton>
           </template>
@@ -199,6 +217,8 @@ function freeze(plan: ProductionPlan, item: PlanItem) {
     <PageControls :page="page" />
   </DataTableCard>
   <PlanEditor v-if="editing" :plan="editing" @close="editing = undefined" @saved="editing = undefined; emit('changed')" />
+  <SupplementPlanEditor v-if="supplement" v-bind="supplement" @close="supplement = undefined"
+    @saved="supplement = undefined; emit('changed')" />
   <ProductionDocumentPrintDialog v-if="documentNo" :title="title + '单据'" @closed="documentNo = ''"
     :kind="kind === 'production' ? 'production_plan' : 'stocking_plan'" :number="documentNo" />
   <DetailDialog :model-value="!!design" title="计划产品设计" @closed="design = undefined" size="xl">

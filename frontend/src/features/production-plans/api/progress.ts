@@ -32,7 +32,7 @@ export type ProgressItem = {
   }[]
 }
 
-export type ProgressPlan = Pick<ProductionPlan, 'no' | 'kind' | 'note' | 'revision'> & {
+export type ProgressPlan = Pick<ProductionPlan, 'no' | 'kind' | 'note' | 'revision' | 'source_plan_no'> & {
   order_no: string | null
   status: 'published' | 'completed'
   items: ProgressItem[]
@@ -54,6 +54,8 @@ export type ProgressOrder = ProgressQuantities & {
   closed_at: string | null
   plan_count: number
   lines: (ProgressQuantities & {
+    plan_quantities: Record<string, number>
+    source_plan_nos: Record<string, string>
     order_line_no: number
     customer_product_code: string
     quantity: number
@@ -66,7 +68,7 @@ export type BoardItem = Pick<ProgressItem, 'id' | 'product_code' | 'version' | '
   order_quantity: number
   materials: { item_code: string; item_name: string }[]
 }
-export type BoardPlan = Pick<ProgressPlan, 'no' | 'status' | 'revision'> & { customer_name: string; items: BoardItem[] }
+export type BoardPlan = Pick<ProgressPlan, 'no' | 'status' | 'revision' | 'source_plan_no'> & { customer_name: string; items: BoardItem[] }
 
 export async function queryBoard(params: { page: number; before_no?: string; plan_no?: string; order_no?: string }) {
   return (await service.get<{ data: BoardPlan[]; total: number }>('/production-progress/board', { params })).data

@@ -38,6 +38,7 @@ class PlanItemInput(EditionSelection):
 
 class ProductionItemInput(PlanItemInput):
     order_item_id: RowId
+    source_plan_item_id: RowId | None = None
 
 
 class StockingFinishedItemInput(PlanItemInput):
@@ -60,6 +61,7 @@ class RevisionInput(PlanContract):
 
 
 class ProductionPlanCreate(PlanContract):
+    source_plan_no: PlanNumber | None = None
     no: Annotated[str, Field(max_length=200)] = ""
     order_no: PlanNumber
     note: Note = ""
@@ -116,6 +118,7 @@ class PlanItemData(PlanItemInput):
 
 
 class ProductionItemData(PlanItemData):
+    source_plan_item_id: int | None = None
     order_item_id: int
     frozen: bool
 
@@ -147,6 +150,8 @@ class PlanData(PlanContract):
 
 
 class ProductionPlanData(PlanData):
+    source_plan_no: str | None = None
+    has_supplements: bool = False
     order_date: date | None = None
     delivery_date: date | None = None
     order_status: OrderStatus
@@ -174,6 +179,8 @@ class PlanListEnvelope(PlanContract):
 
 
 class OrderPlanLink(EditionSelection):
+    source_plan_no: str | None = None
+    quantity: int
     frozen: bool
     order_no: str
     plan_no: str
@@ -212,6 +219,7 @@ class TaskMetrics(PlanContract):
 
 
 class TaskProcessSet(PlanContract):
+    route_names: list[str]
     set_version: str
     process_names: list[str]
 
@@ -297,6 +305,7 @@ class PreparationOptionsEnvelope(PlanContract):
 
 
 class ProcessSetMemberData(PlanContract):
+    inspection_after: str | None
     process_code: str
     process_name: str
     unit_price: Decimal
@@ -321,6 +330,7 @@ class ProcessSetCatalogEnvelope(PlanContract):
 
 
 class ProcessSetsEnvelope(PlanContract):
+    main_qc_code: str | None
     data: list[ProcessSetData]
     requires_process_set: bool
     process_set_scope: RouteScopeChoice | None

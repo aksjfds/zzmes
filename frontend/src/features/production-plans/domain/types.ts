@@ -5,7 +5,7 @@ export type PlanStatus = 'draft' | 'published' | 'cancelled' | 'completed'
 export type PlanAction = 'publish' | 'withdraw' | 'complete' | 'cancel'
 export type PlanKind = 'production' | 'stocking'
 export type PlanItemInput = ProductEditionKey & { quantity: number } & (
-  | { order_item_id: number }
+  | { order_item_id: number; source_plan_item_id?: number | null }
   | { item_kind: 'finished' }
   | { item_kind: 'part'; part_code: string; first_node_code: string; entry_node_code: string | null; qc_node_code: string | null }
 )
@@ -22,6 +22,8 @@ export type PlanItem = PlanItemInput & {
 export type ProductionPlan = {
   kind: PlanKind
   no: string
+  source_plan_no?: string | null
+  has_supplements?: boolean
   order_no?: string
   order_status?: OrderStatus
   order_date?: string

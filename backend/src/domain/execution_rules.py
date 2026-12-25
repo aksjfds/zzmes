@@ -70,7 +70,7 @@ def allocate_results(sources, counts):
 def passed_progress(spec, *, task_id, node_code, process_code, members, independent_qc=False,
                     qc_node_code=None, requires_main_qc=False):
     processes = set(spec.completed_processes)
-    if not independent_qc:
+    if process_code is not None:
         processes.add(process_code)
     complete = processing_complete(members, processes)
     operations = set(spec.completed_operations)

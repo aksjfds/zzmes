@@ -15,7 +15,10 @@ defineEmits<{ close: []; saved: [] }>()
 const auth = useAuthStore()
 const title = props.row.result_type === 'passed' ? '合格入库' : '报废入库'
 const [result_no, ...additional_result_nos] = props.row.result_nos
-const result = { result_no, result_type: props.row.result_type }
+const fromRepair = props.row.result_type === 'scrap' && props.row.repair_balance_id != null
+const result = fromRepair
+  ? { repair_balance_id: props.row.repair_balance_id, result_type: 'scrap' }
+  : { result_no, result_type: props.row.result_type }
 const start = useDialogRequest()
 const submit = useCommand()
 const loading = ref(true)
@@ -66,7 +69,10 @@ function preview() {
 function save() {
   if (!destination.value) return false
   const { warehouse_code, entry_point_code } = destination.value
-  return submit('post', '/material-documents/inbound', { ...result, additional_result_nos, warehouse_code, entry_point_code })
+  return submit('post', '/material-documents/inbound', {
+    ...result, warehouse_code, entry_point_code,
+    ...(fromRepair ? { repair_quantity: props.row.quantity } : { additional_result_nos }),
+  })
 }
 onMounted(load)
 </script>
@@ -75,7 +81,7 @@ onMounted(load)
   <OperationDialog section="入库信息"
     :summary="{
       物料: row.item_name + ' · ' + row.item_code, 数量: row.quantity + ' 件',
-      计划号: row.plan_nos.join('、'), 结果: row.result_nos.length + ' 笔',
+      计划号: row.plan_nos.join('、'), ...(fromRepair ? { 来源: '返修换件' } : { 结果: row.result_nos.length + ' 笔' }),
     }"
     :title="title" :submit="save" :disabled="!destination"
     :preview="preview" submit-text="确认发出" :success-message="title + '单已发出'"

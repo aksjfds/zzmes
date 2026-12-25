@@ -112,7 +112,7 @@ watch([focusPlanNo, orderNo, focusPlanItemId, () => link.value.schedule], ([plan
 onMounted(requestBoard)
 onBeforeUnmount(() => { active = false; revision++; productTrees.clear() })
 const localPlans = computed(() => localFilter(plans.value, keyword.value,
-  ['no', 'product_code', 'product_name', 'item_code', 'item_name']))
+  ['no', 'source_plan_no', 'product_code', 'product_name', 'item_code', 'item_name']))
 </script>
 <template>
   <SearchFilters v-model:search="keyword" placeholder="计划号 / 产品 / 配件" aria-label="生产计划搜索">
@@ -128,7 +128,9 @@ const localPlans = computed(() => localFilter(plans.value, keyword.value,
     <div class="plan-cards">
       <DataTableCard v-for="plan in localPlans" :key="plan.no">
         <template #title>{{ plan.no }}</template>
-        <template #summary><span class="plan-customer">{{ plan.customer_name }}</span></template>
+        <template #summary>
+          <span class="plan-customer">{{ plan.customer_name }}<template v-if="plan.source_plan_no">　来源计划 {{ plan.source_plan_no }}</template></span>
+        </template>
         <div class="route-list"><PlanProductTree v-for="item in plan.items" :ref="instance => registerProductTree(plan.no, item.id, instance)" :key="`${revisionKey}-${item.id}`" :id="productAnchor(plan.no, item.id)" :product="item" :plan="plan" @saved="plan.revision = $event" :expanded="expandedProducts.has(productKey(plan.no, item.id))" @toggle="toggleProduct(plan.no, item.id)" /></div>
       </DataTableCard>
     </div>

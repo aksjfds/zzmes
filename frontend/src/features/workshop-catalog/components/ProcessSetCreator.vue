@@ -9,10 +9,10 @@ import { useAuthStore } from '@/stores/auth'
 import { queryTaskProducts } from '@/features/production-departments'
 import { DEPARTMENT_WORK_ORDER_VIEW } from '@/permission/constants'
 import DataTableCard from '@/shared/layout/DataTableCard.vue'
-import { saveSetVersion, memberError, type ProcessSetOption, type SetProcess, type SetScope, type SetMember } from '../processSets'
+import { inspectionChoices, inspectionLabel, saveSetVersion, memberError, type ProcessSetOption, type SetProcess, type SetScope, type SetMember } from '../processSets'
 import SetMemberPicker from './SetMemberPicker.vue'
 
-const props = defineProps<{ departmentCode: string; scopes: SetScope[]; taskProduct?: string; initialAssembly?: ProcessSetOption }>()
+const props = defineProps<{ departmentCode: string; scopes: SetScope[]; taskProduct?: string; mainQcCode?: string | null; initialAssembly?: ProcessSetOption }>()
 const emit = defineEmits<{ created: [option: ProcessSetOption]; saving: [value: boolean] }>()
 const auth = useAuthStore()
 const { play, reducedMotion } = useMotion()
@@ -21,6 +21,13 @@ const product = ref(props.taskProduct ?? '')
 const productError = ref('')
 const version = ref('')
 const members = ref<SetMember[]>([])
+// 主流程质检只约束末尾。增删或移动工艺时，其余检验设置随工艺保留。
+const catalogMainQC = ref(false)
+const endsAtMainQC = computed(() => props.taskProduct ? !!props.mainQcCode : catalogMainQC.value)
+function setInspection(row: SetMember, index: number, value: string) {
+  if (!props.taskProduct && index === members.value.length - 1) catalogMainQC.value = value === 'main'
+  if (value !== 'main') row.inspection = value
+}
 const picker = ref<{ index?: number }>()
 const saving = ref(false)
 const attempted = ref(false)
@@ -30,7 +37,7 @@ let lookup = 0
 const initial = props.initialAssembly?.members[0]
 if (initial) {
   members.value.push({
-    key: ++memberKey, price: String(initial.unit_price),
+    key: ++memberKey, price: String(initial.unit_price), inspection: initial.inspection_after ?? 'self',
     process: { code: initial.process_code, name: initial.process_name, workshop_code: null,
       workshop_name: scope.value.label, group_code: scope.value.code },
   })
@@ -75,7 +82,7 @@ function choose(process: SetProcess) {
     return
   }
   if (target.index === undefined) {
-    members.value.push({ key: ++memberKey, process, price: '' })
+    members.value.push({ key: ++memberKey, process, price: '', inspection: 'self' })
   } else {
     const row = members.value[target.index]
     if (row && row.process.code !== process.code) {
@@ -122,6 +129,7 @@ function reset() {
   error.value = ''
   productError.value = ''
   members.value = []
+  catalogMainQC.value = false
   attempted.value = false
 }
 
@@ -136,7 +144,7 @@ async function create() {
   saving.value = true
   emit('saving', true)
   try {
-    const data = await saveSetVersion(props.departmentCode, product.value.trim(), scope.value, version.value, members.value)
+    const data = await saveSetVersion(props.departmentCode, product.value.trim(), scope.value, version.value, members.value, endsAtMainQC.value)
     ElMessage.success('已创建工艺路线版本 ' + data.set_version)
     emit('created', data)
     version.value = ''
@@ -191,13 +199,26 @@ defineExpose({ dirty, create, reset })
               </div>
             </template>
           </ElTableColumn>
-          <ElTableColumn prop="process.workshop_name" label="归属" min-width="115" />
-          <ElTableColumn label="加工单价" min-width="155">
+          <ElTableColumn prop="process.workshop_name" label="归属" min-width="98" />
+          <ElTableColumn label="加工单价" min-width="138">
             <template #default="{ row }">
               <ElInput v-model.trim="row.price" inputmode="decimal" placeholder="最多 2 位小数" />
             </template>
           </ElTableColumn>
-          <ElTableColumn label="操作" width="218" fixed="right" class-name="table-actions" :show-overflow-tooltip="false">
+          <ElTableColumn label="工艺后检验" min-width="150">
+            <template #default="{ row, $index }">
+              <span v-if="taskProduct && mainQcCode && $index === members.length - 1">
+                {{ inspectionLabel(null, mainQcCode) }}
+              </span>
+              <ElSelect v-else :aria-label="row.process.name + '后检验'"
+                :model-value="catalogMainQC && $index === members.length - 1 ? 'main' : row.inspection"
+                @update:model-value="setInspection(row, $index, $event)">
+                <ElOption v-for="option in inspectionChoices" :key="option.value" v-bind="option" />
+                <ElOption v-if="!taskProduct && $index === members.length - 1" value="main" label="主流程质检" />
+              </ElSelect>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn label="操作" width="202" fixed="right" class-name="table-actions" :show-overflow-tooltip="false">
             <template #default="{ $index }">
               <ElButton link type="primary" :disabled="$index === 0" @click="moveStep($event, $index, -1)">上移</ElButton>
               <ElButton link type="primary" :disabled="$index === members.length - 1" @click="moveStep($event, $index, 1)">下移</ElButton>

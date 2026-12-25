@@ -3,7 +3,7 @@ from typing import Annotated
 
 from auth_dependencies import get_current_user, require_csrf
 from domain.permissions import require_grant
-from domain.production_scope import ProductionScope, requires_production_scope
+from domain.production_scope import ProductionScope
 from fastapi import Depends
 
 CurrentUser = Annotated[dict, Depends(get_current_user)]
@@ -12,8 +12,10 @@ CsrfUser = Annotated[dict, Depends(require_csrf)]
 
 def production_scope(user):
     department = user['department_code']
-    if requires_production_scope(department, user['position']):
-        return ProductionScope(department, user['operation_node_codes'] or (), user['workshop_codes'] or ())
+    if department and (user.get('operation_node_codes') is not None or user.get('workshop_codes') is not None
+                       or user.get('warehouse_codes') is not None):
+        return ProductionScope(department, user.get('operation_node_codes') or (), user.get('workshop_codes') or (),
+                               user.get('warehouse_codes') if department == 'warehouse' else None)
     return department
 
 

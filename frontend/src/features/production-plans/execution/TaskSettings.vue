@@ -3,7 +3,7 @@ import { formatFactoryCode } from '@/shared/format/factoryCode'
 import { DialogSummary, DialogSection, DialogTable, StepDialog } from '@/shared/dialog'
 import { showActionError } from '@/shared/feedback/actionMessage'
 import { operationName } from '@/features/process-designer'
-import { ProcessSetCreator, type ProcessSetOption } from '@/features/workshop-catalog'
+import { inspectionLabel, ProcessSetCreator, type ProcessSetOption } from '@/features/workshop-catalog'
 import { PROCESS_ROUTE } from '@/permission/constants'
 import { useAuthStore } from '@/stores/auth'
 import { computed, ref, onMounted } from 'vue'
@@ -42,8 +42,14 @@ const creationScope = computed(() => {
   return processSets.value?.process_set_scope
 })
 const selected = ref<number>()
-const selectedSet = computed(() => processSets.value?.data.find(item => item.id === selected.value))
-const defaultAssembly = computed(() => selectedSet.value?.set_version === '默认组装'
+const availableSets = computed(() => {
+  const options = processSets.value
+  if (!options) return []
+  return options.data.filter(item => item.members.length > 0
+    && (item.members.at(-1)?.inspection_after === null) === !!options.main_qc_code)
+})
+const selectedSet = computed(() => availableSets.value.find(item => item.id === selected.value))
+const defaultAssembly = computed(() => ['默认组装', '默认组装（自检）'].includes(selectedSet.value?.set_version ?? '')
   && props.task.operation_node_code === 'OP-ASSEMBLY' ? selectedSet.value : undefined)
 const date = ref<string | null>(props.task.due_date)
 
@@ -69,7 +75,7 @@ async function load() {
     } else {
       processSets.value = await readDialog<ProcessSetOptions>('/operation-tasks/process-sets', params)
       const current = processSets.value.process_set_id
-      selected.value = processSets.value.data.find(item => item.id === current)?.id
+      selected.value = availableSets.value.find(item => item.id === current)?.id
     }
   } catch (cause) {
     loadError.value = errorText(cause)
@@ -119,14 +125,14 @@ onMounted(load)
         ...(processSets.process_set_scope ? { 适用范围: processSets.process_set_scope.label } : {}) }" />
       <div v-if="started && creationScope" v-show="creating">
         <ProcessSetCreator ref="creator" :task-product="task.product_code" :initial-assembly="defaultAssembly"
-          :department-code="task.department_code" :scopes="[creationScope]"
+          :department-code="task.department_code" :scopes="[creationScope]" :main-qc-code="processSets.main_qc_code"
           @saving="saving = $event" @created="selectCreated" />
       </div>
       <DialogSection v-if="!creating" title="工艺路线">
         <div class="version-row">
           <ElSelect v-model="selected" placeholder="请选择工艺路线" aria-label="工艺路线版本"
-            :disabled="saving || locked || !processSets.data.length">
-            <ElOption v-for="item in processSets.data" :key="item.id" :value="item.id"
+            :disabled="saving || locked || !availableSets.length">
+            <ElOption v-for="item in availableSets" :key="item.id" :value="item.id"
               :label="'版本 ' + item.set_version + ' · ' + item.members.length + ' 项工艺'" />
           </ElSelect>
           <ElButton v-if="creationScope" type="primary" plain :disabled="saving"
@@ -134,7 +140,7 @@ onMounted(load)
         </div>
         <ElAlert v-if="locked" type="info" :closable="false"
           :title="selectedSet ? '已派工，路线和单价已锁定。' : '已派工，路线已锁定且暂无可见版本。'" />
-        <ElAlert v-else-if="!processSets.data.length" type="info" :closable="false"
+        <ElAlert v-else-if="!availableSets.length" type="info" :closable="false"
           :title="creationScope ? '暂无可用路线，请新建。' : '暂无可用路线，请联系主管创建或核对权限。'" />
         <ElAlert v-else-if="selectedSet && selectedSet.id === createdId" type="success" :closable="false"
           title="已选新路线，保存后生效。取消不会删除路线。" />
@@ -142,6 +148,9 @@ onMounted(load)
         <DialogTable v-if="selectedSet" title="加工工艺" :rows="selectedSet.members" max-height="36vh" row-key="process_code">
           <ElTableColumn type="index" label="步骤" width="65" />
           <ElTableColumn prop="process_name" label="工艺" />
+          <ElTableColumn label="工艺后检验">
+            <template #default="{ row }">{{ inspectionLabel(row.inspection_after, processSets.main_qc_code) }}</template>
+          </ElTableColumn>
           <ElTableColumn prop="unit_price" label="加工单价" align="right" />
         </DialogTable>
       </DialogSection>

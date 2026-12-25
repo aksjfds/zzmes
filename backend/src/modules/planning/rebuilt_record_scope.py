@@ -31,6 +31,7 @@ from modules.planning.rebuilt_material_queries import (
 from modules.planning.rebuilt_material_queries import request_scope
 from modules.planning.rebuilt_shipment_queries import shipment_visibility
 from modules.planning.rebuilt_stamp_input import stamp_input_lines
+from modules.planning.rebuilt_warehouse_scope import inventory_record_scope
 
 
 def _grants(session, actor):
@@ -139,7 +140,7 @@ def record_visibility(session, actor, kind, number):
         ).exists())
     conditions = []
     if actor.department_code == "warehouse":
-        conditions.append(kind.in_(("purchase_receipt", "manual_stock", "stock_adjustment")))
+        conditions.append(inventory_record_scope(actor, kind, number))
     if actor.department_code == "stamp":
         inputs = stamp_input_lines()
         conditions.append(and_(kind == "stamp_input", select(inputs.c.task_id).join(

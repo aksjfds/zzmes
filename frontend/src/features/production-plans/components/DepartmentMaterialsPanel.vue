@@ -13,6 +13,7 @@ import { departmentNames } from '@/features/production-departments'
 import { readRows, type Bin, type FreezeMaterial, type QualityMaterial, type TransferMaterial, type WarehouseStock } from '../api/materials'
 import { usePage } from '../api/usePage'
 import SalesDispatchRecordsCard from './SalesDispatchRecordsCard.vue'
+import WarehouseTransferDialog from './WarehouseTransferDialog.vue'
 import StockEntryDialog from './StockEntryDialog.vue'
 import PurchaseReceiptDialog from './PurchaseReceiptDialog.vue'
 import QualityInboundDialog from '../execution/QualityInboundDialog.vue'
@@ -66,7 +67,9 @@ const binPage = usePage<Bin>(async () => {
   if (!isWarehouse && !planner) return { data: [] }
   if (!auth.hasPermission(['stock:view', 'warehouse:manual-stock'])) return { data: [] }
   const result = await readRows<Bin>('/warehouse-stock/bins')
-  return { data: planner ? result.data : result.data.filter(bin => bin.department_code === props.departmentCode) }
+  const allowed = auth.user?.warehouse_codes
+  return { data: planner ? result.data : result.data.filter(bin =>
+    bin.department_code === props.departmentCode && (allowed == null || allowed.includes(bin.code))) }
 })
 const { rows: bins, loading: binsLoading, error: binsError } = binPage
 const page = usePage<MaterialSummary>(async (cursor, page_number) => {
@@ -83,6 +86,16 @@ const page = usePage<MaterialSummary>(async (cursor, page_number) => {
   })
 }, [location, warehouse], 50, 'materials')
 const { rows, loading } = page
+const movingStock = ref<WarehouseStock>()
+const canTransfer = computed(() => isWarehouse && inStock.value && !planner && auth.hasPermission('warehouse:transfer'))
+const destinations = computed(() => new Map(bins.value.map(source => [
+  source.code, bins.value.filter(target => target.code !== source.code &&
+    target.purpose === source.purpose && (source.purpose === 'material' || source.purpose === 'finished')),
+])))
+function options(row: WarehouseStock) {
+  if (row.freeze_task_id != null || row.quality_status === 'scrap' || row.quantity <= 0) return []
+  return destinations.value.get(row.warehouse_code) ?? []
+}
 const registering = ref(false)
 function stockRegistered(code: string) {
   keyword.value = ''
@@ -94,6 +107,7 @@ const scrapping = ref<QualityMaterial>()
 function openScrap(row: Material) {
   scrapping.value = {
     ...row, result_type: 'scrap', result_nos: row.scrap_result_nos, quantity: row.scrap_quantity,
+    repair_balance_id: row.scrap_quantity > 0 && !row.scrap_result_nos.length ? row.id : undefined,
     plan_nos: row.plan_no ? [row.plan_no] : [], frozen_plan_nos: row.frozen && row.plan_no ? [row.plan_no] : [],
   }
 }
@@ -203,6 +217,12 @@ const visibleRows = computed(() => localFilter(rows.value, keyword.value, [
           </div>
         </template>
       </ElTableColumn>
+      <ElTableColumn v-if="canTransfer" label="操作" fixed="right" width="96" class-name="table-actions">
+        <template #default="{ row }">
+          <ElButton v-if="options(row).length" link type="primary" :disabled="loading" @click="movingStock = row">转仓</ElButton>
+          <span v-else class="erp-muted">—</span>
+        </template>
+      </ElTableColumn>
       <ElTableColumn v-if="location === 'operation' && !planner && auth.hasPermission(['handoff:create', 'handoff:scrap-in', 'material:freeze-transfer'])" label="操作" width="105" fixed="right" class-name="table-actions" :show-overflow-tooltip="false">
         <template #default="{ row }">
           <ElButton v-if="row.scrap_quantity > 0 && auth.hasPermission('handoff:scrap-in')" link type="primary" :disabled="loading" @click="openScrap(row)">报废入库</ElButton>
@@ -215,6 +235,8 @@ const visibleRows = computed(() => localFilter(rows.value, keyword.value, [
     </ResizableTable>
     <PageControls v-if="location" :page="page" />
   </DataTableCard>
+  <WarehouseTransferDialog v-if="canTransfer && movingStock" :stock="movingStock" :bins="options(movingStock)"
+    @close="movingStock = undefined" @saved="page.refresh()" />
   <StockEntryDialog v-if="registering" :bins="bins" :initial-bin="warehouse" @close="registering = false" @saved="stockRegistered" />
   <PurchaseReceiptDialog v-if="purchasing" :initial-bin="warehouse" @close="purchasing = false" @saved="page.refresh()" />
   <QualityInboundDialog v-if="scrapping" :row="scrapping" @close="scrapping = undefined" @saved="page.refresh()" />

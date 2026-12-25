@@ -11,7 +11,8 @@ from modules.planning.rebuilt_record_scope import result_visibility
 from modules.planning.persistence_rebuilt_ledger import OperationLedgerLine
 
 from modules.errors import DomainError
-from modules.planning.rebuilt_quality_materials import require_inbound_group
+from modules.planning.rebuilt_quality_materials import repair_scrap_credits, require_inbound_group
+from modules.planning.rebuilt_material_queries import repair_scrap_sender
 from modules.planning.persistence_rebuilt_execution import (
     Inspection,
     InspectionResult,
@@ -56,6 +57,13 @@ def _existing_result_handoff(session, number, kind):
 
 def require_source_handoff_access(session, actor, lines, permission):
     line_ids = {line.id for line in lines}
+    if (permission == p.SCRAP_IN and actor.department_code == "assembly" and lines
+            and all(line.inspection_result_no is None for line in lines)):
+        p.require_grant(actor.permissions, permission)
+        allowed = select(MaterialMoveLine.id).where(MaterialMoveLine.id.in_(line_ids), repair_scrap_sender(session, actor))
+        if set(session.scalars(allowed)) != line_ids:
+            raise DomainError("repair_scrap_denied", "无权办理该车间的旧件报废入库", status_code=403)
+        return
     refs = handoff_source_results()
     pairs = session.execute(select(refs.c.move_line_id, refs.c.result_no, StockInOperation.department_code)
         .join_from(refs, MaterialMoveLine, MaterialMoveLine.id == refs.c.move_line_id)
@@ -122,6 +130,45 @@ def _new_handoff(session, journal, actor, kind, department, destination, sources
     session.flush()
     move_to_document(session, journal, groups)
     return material_outcome("material_move", number, sum(source.quantity for source in sources), "pending")
+
+
+def repair_scrap_balance(session, actor, balance_id):
+    if actor.actor_role != "production" or actor.department_code != "assembly":
+        raise DomainError("repair_scrap_denied", "仅组装部可办理换下旧件的报废入库", status_code=403)
+    p.require_grant(actor.permissions, p.SCRAP_IN)
+    balance = found(session, StockInOperation, balance_id)
+    require_task_access(session, actor, found(session, OperationTask, balance.task_id), p.SCRAP_IN)
+    return balance
+
+
+def _repair_scrap_sources(session, actor, balance_id):
+    rows = session.execute(repair_scrap_credits(session, actor, [balance_id]).order_by(
+        StockSourceBalance.source_ledger_line_id,
+    )).all()
+    if not rows:
+        raise DomainError("repair_scrap_missing", "没有可入库的报废旧件，请刷新物料", status_code=409)
+    return rows, sum(row.remaining_quantity for row in rows)
+
+
+def repair_scrap_destinations(session, actor, balance_id, resolve):
+    balance = repair_scrap_balance(session, actor, balance_id)
+    _, quantity = _repair_scrap_sources(session, actor, balance_id)
+    stock = found(session, Stock, balance.stock_id)
+    return {"data": resolve(None, None, stock, None, quantity, "scrap")}
+
+
+def create_repair_scrap_handoff(session, journal, actor, balance, payload):
+    destination = warehouse(session, payload.warehouse_code)
+    require_warehouse_purpose(destination.code, "scrap")
+    rows, quantity = _repair_scrap_sources(session, actor, balance.id)
+    if quantity != payload.repair_quantity:
+        raise DomainError("repair_scrap_changed", f"当前可入库旧件为 {quantity} 件，请刷新物料", status_code=409)
+    sources = [MaterialSource(row.source_ledger_line_id, row.remaining_quantity, "operation", balance) for row in rows]
+    spec = read_stock_progress(session, [balance.progress_id])[balance.progress_id]
+    return _new_handoff(
+        session, journal, actor, "scrap_in", balance.department_code, destination.department_code,
+        sources, [spec] * len(sources), warehouse_code=destination.code, result_nos=[None] * len(sources),
+    )
 
 
 def _inbound_sources(session, actor, bindings, kind):

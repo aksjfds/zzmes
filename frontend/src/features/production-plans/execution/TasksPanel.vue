@@ -140,7 +140,7 @@ function saved() {
       <ElTableColumn v-if="showProcessSet" label="工艺路线" min-width="168" :show-overflow-tooltip="false">
         <template #default="{ row }">
           <template v-if="row.process_set">
-            <TableIdentity :primary="row.process_set.set_version" :secondary="row.process_set.process_names.join(' → ')" />
+            <TableIdentity :primary="row.process_set.set_version" :secondary="row.process_set.route_names.join(' → ')" />
           </template>
           <span v-else-if="row.process_set_id != null" class="erp-muted">已配置（详情受限）</span>
           <ElTag v-else-if="row.supports_process_set" type="warning" size="small">未配置</ElTag>

@@ -23,7 +23,10 @@ from modules.planning.rebuilt_report_data import report_page, report_workbook
 from modules.planning.rebuilt_reversal import preview_reversal, reverse_operation, reversible_operations
 from modules.planning.rebuilt_todos import list_workbench_todos
 
+from modules.planning.rebuilt_warehouse_scope import warehouse_choices
+
 __all__ = [
+    "warehouse_choices",
     "preview_reversal", "reverse_operation", "reversible_operations",
     "department_report_dataset", "list_current_materials", "list_department_operations", "list_order_progress",
     "list_production_progress", "list_stock_summary", "list_workbench_todos", "production_board",

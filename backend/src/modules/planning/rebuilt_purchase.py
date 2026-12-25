@@ -12,6 +12,7 @@ from modules.errors import DomainError
 from modules.planning.persistence_rebuilt_execution import OperationTask
 from modules.planning.persistence_rebuilt_inventory import PurchaseOrder, PurchaseReceipt, WarehouseBin
 from modules.planning.rebuilt_material_facts import require_warehouse_access
+from modules.planning.rebuilt_warehouse_scope import allowed_bin
 from modules.planning.rebuilt_operation_access import require_department_operation
 from modules.planning.rebuilt_plan_queries import task_plan_statement
 from modules.planning.rebuilt_purchase_facts import active_purchases
@@ -21,12 +22,14 @@ from modules.planning.rebuilt_stock_progress import (
 )
 
 
-def _open_orders(session, ids):
+def _open_orders(session, actor, ids):
     lines = active_purchases().c
     remaining = lines.quantity - func.sum(lines.received)
     query = select(lines.task_id, lines.purchase_no, lines.quantity, remaining).where(
         lines.task_id.in_(ids),
-    ).group_by(lines.task_id, lines.purchase_no, lines.quantity).having(remaining > 0).order_by(lines.purchase_no)
+    ).group_by(lines.task_id, lines.purchase_no, lines.quantity).having(
+        remaining > 0, func.bool_and(allowed_bin(actor, lines.warehouse_code)),
+    ).order_by(lines.purchase_no)
     result = defaultdict(list)
     for task, no, quantity, left in session.execute(query):
         result[task].append({"no": no, "quantity": quantity, "remaining": int(left)})
@@ -49,10 +52,10 @@ def purchase_options(session, actor, after_id, limit, keyword=""):
             tasks.c.plan_no, tasks.c.product_code, tasks.c.item_code, tasks.c.item_name,
         ))))
     rows = session.execute(query.order_by(tasks.c.id).limit(limit + 1)).mappings().all()
-    orders = _open_orders(session, [row.id for row in rows[:limit]])
+    orders = _open_orders(session, actor, [row.id for row in rows[:limit]])
     fields = ("id", "plan_no", "frozen", "product_code", "version", "edition", "item_code", "item_name", "task_quantity")
     bins = session.scalars(select(WarehouseBin).where(
-        WarehouseBin.department_code == actor.department_code,
+        WarehouseBin.department_code == actor.department_code, allowed_bin(actor, WarehouseBin.code),
     ).order_by(WarehouseBin.code))
     return {
         "data": [{**{key: row[key] for key in fields}, "purchases": orders[row.id]} for row in rows[:limit]],
@@ -61,9 +64,9 @@ def purchase_options(session, actor, after_id, limit, keyword=""):
     }
 
 
-def _purchase_number(session, journal, payload):
+def _purchase_number(session, journal, actor, payload):
     if payload.purchase_no:
-        orders = _open_orders(session, [payload.task_id])[payload.task_id]
+        orders = _open_orders(session, actor, [payload.task_id])[payload.task_id]
         order = next((row for row in orders if row["no"] == payload.purchase_no), None)
         if not order or order["quantity"] != payload.quantity or payload.received > order["remaining"]:
             raise DomainError("purchase_changed", "采购记录已变化或剩余数量不足，请刷新", status_code=409)
@@ -84,7 +87,7 @@ def receive_purchase(session, journal, actor, payload):
     if (not task or task.operation_node_code != "OP-BUY" or task.department_code != "purchase"
             or task.item_kind != "part"):
         raise DomainError("purchase_task_invalid", "请选择外购入库工序任务")
-    number = _purchase_number(session, journal, payload)
+    number = _purchase_number(session, journal, actor, payload)
     journal.record("purchase_receipt", journal.no)
     session.add(PurchaseReceipt(
         ledger_no=journal.no, purchase_no=number, warehouse_code=payload.warehouse_code,

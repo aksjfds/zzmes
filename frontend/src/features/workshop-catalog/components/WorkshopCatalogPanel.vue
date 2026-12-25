@@ -45,7 +45,8 @@ async function load() {
       await load()
       return
     }
-    workshops.value = choices
+    const allowed = auth.user?.workshop_codes
+    workshops.value = allowed == null ? choices : choices.filter(shop => allowed.includes(shop.code))
     rows.value = result.data
     total.value = result.total
   } catch (cause) { if (active && current === sequence) error.value = getApiErrorDetail(cause)?.message || '档案加载失败' }

@@ -1,9 +1,11 @@
 from domain import permissions as p
 from domain.plan_routes import downstream_task_keys
+from domain.production_operations import QC_NODES
 from domain.production_scope import workshop_scope
 from modules.engineering.api import lock_rebuilt_product
 from modules.engineering.node_api import planning_nodes, processing_scope_key, requires_process_set
 from modules.engineering.rebuilt_planning_api import (
+    operation_neighbors,
     process_sets,
     read_published_design,
 )
@@ -88,6 +90,17 @@ def _matches_workshops(members, target, allowed):
     )
 
 
+def _main_qc_code(session, context):
+    task = context.task
+    if context.first_node_code:
+        # 配件备料只执行选中的首工序及其备料质检，不能套用整条产品路线。
+        return next((row.operation_node_code for row in context.tasks
+                     if row.department_code == "qc" and row.item_code == task.item_code), None)
+    key = context.route_id, task.node_code
+    _, after = operation_neighbors(session, {key}).get(key, ((), ()))
+    return next((code for code in sorted(after) if code in QC_NODES), None)
+
+
 def _eligible_sets(session, context, scope, *, lock=False):
     placements = planning_nodes(session, lock=lock)
     target = placements.get(context.task.operation_node_code)
@@ -95,25 +108,29 @@ def _eligible_sets(session, context, scope, *, lock=False):
         raise DomainError("operation_node_missing", "工序节点定义不存在", status_code=409)
     key = processing_scope_key(target)
     if key is None:
-        return None, []
+        return None, [], None
+    main_qc = _main_qc_code(session, context)
     variants = process_sets(session, context.product_code, context.task.department_code, scope_key=key, lock=lock)
     locations = process_locations(session, {member["process_code"] for row in variants for member in row["members"]})
     candidates = []
     for variant in variants:
+        steps = variant["members"]
+        if not steps or (steps[-1]["inspection_after"] is None) != bool(main_qc):
+            continue
         members = [locations.get(member["process_code"]) for member in variant["members"]]
         if not members or any(member is None or member.department_code != target.department_code for member in members):
             continue
         if _matches_workshops(members, target, workshop_scope(scope)):
             candidates.append(variant)
     add_process_names(session, candidates)
-    return key, candidates
+    return key, candidates, main_qc
 
 
 def process_set_options(task_id, *, scope, selected_only):
     with SessionLocal() as session:
         session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         context = api.read_schedule_context(session, task_id, scope=scope)
-        key, candidates = _eligible_sets(session, context, scope)
+        key, candidates, main_qc = _eligible_sets(session, context, scope)
         if selected_only:
             candidates = [row for row in candidates if row["id"] == context.task.process_set_id]
         department = context.task.department_code
@@ -125,6 +142,7 @@ def process_set_options(task_id, *, scope, selected_only):
                                if (kind, code) == key), None)
         return {
             "data": candidates,
+            "main_qc_code": main_qc,
             "requires_process_set": required,
             "process_set_scope": task_scope,
             "process_set_locked": required and api.process_set_locked(session, task_id),
@@ -140,13 +158,14 @@ def select_process_set(task_id, payload, *, request_id, actor):
         p.require_grant(actor.permissions, p.ROUTE_CONFIGURE)
         original = api.read_schedule_context(session, task_id, scope=actor.scope)
         lock_rebuilt_product(session, original.product_code, shared=True)
-        _, candidates = _eligible_sets(session, original, actor.scope, lock=True)
+        _, candidates, main_qc = _eligible_sets(session, original, actor.scope, lock=True)
         eligible = {route["id"] for route in candidates}
 
         def validate(context):
             if selected_id not in eligible:
+                ending = "末道工艺后应直接送主流程质检" if main_qc else "末道工艺后须配置自检或品质部检验"
                 raise DomainError(
-                    "process_set_not_eligible", "该工艺路线不适用于当前工序或车间", status_code=409,
+                    "process_set_not_eligible", f"路线不适用，请核对车间和检验设置。{ending}", status_code=409,
                     path="process_set_id",
                 )
 

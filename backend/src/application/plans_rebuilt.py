@@ -80,6 +80,7 @@ def _item_data(session, items, *, designs, kind):
 def _publish_tasks(session, kind, plan, designs):
     targets = execution_catalog(planning_nodes(session, lock=True))
     tasks = []
+    assembly = {True: [], False: []}
     for item in plan.items:
         key = _edition_key(item)
         design = designs[key]
@@ -88,14 +89,18 @@ def _publish_tasks(session, kind, plan, designs):
             actual = preparation.entry_node_code or f"preparation:{item.first_node_code}"
             if actual != item.entry_point_code or design.route_id != item.route_id:
                 raise DomainError("preparation_entry_changed", "备料入库归组已变化，请重新编辑计划", status_code=409)
-        tasks.extend({
-            "plan_type": kind, "plan_id": item.id, "product_code": key[0], "version": key[1], "edition": key[2],
-            "route_id": design.route_id, **asdict(task),
-        } for task in route.tasks)
-    assembly = [task for task in tasks if task["operation_node_code"] == "OP-ASSEMBLY"]
-    defaults = assembly_defaults(session, {task["product_code"] for task in assembly})
-    for task in assembly:
-        task["process_set_id"] = defaults[task["product_code"]]
+        for task in route.tasks:
+            row = {
+                "plan_type": kind, "plan_id": item.id, "product_code": key[0], "version": key[1], "edition": key[2],
+                "route_id": design.route_id, **asdict(task),
+            }
+            tasks.append(row)
+            if task.operation_node_code == "OP-ASSEMBLY":
+                assembly[task.key in route.main_inspection_tasks].append(row)
+    for main_qc, rows in assembly.items():
+        defaults = assembly_defaults(session, {row["product_code"] for row in rows}, main_qc=main_qc)
+        for row in rows:
+            row["process_set_id"] = defaults[row["product_code"]]
     return tasks
 
 
@@ -124,6 +129,7 @@ def create_plan(kind, payload, *, request_id, actor):
         designs = _designs(session, payload.items)
         plan = api.create_rebuilt_plan(
             session, kind, plan_no=payload.no or None, order_no=order_no, note=payload.note,
+            source_plan_no=getattr(payload, "source_plan_no", None),
             items=_item_data(session, payload.items, designs=designs, kind=kind), actor_id=actor.actor_id,
         )
         journal.record(f"{kind}_plan", plan.no)

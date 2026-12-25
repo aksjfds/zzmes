@@ -1,14 +1,25 @@
 import { service } from '@/api/request'
+import { inspectionCodes, operationName } from '@/features/process-designer'
+
+export const inspectionChoices = [
+  { value: 'self', label: '自检' },
+  ...Object.entries(inspectionCodes).map(([label, value]) => ({ value, label })),
+]
+
+export function inspectionLabel(code: string | null, mainQC?: string | null) {
+  if (code === null) return mainQC ? '主流程 · ' + operationName(mainQC) : '主流程质检'
+  return code === 'self' ? '自检' : operationName(code)
+}
 
 export type SetScope = { kind: 'department' | 'group'; code: string; label: string }
 export type ProcessSetOption = {
   id: number; set_version: string; scope_kind: SetScope['kind']; scope_code: string
-  members: { process_code: string; process_name: string; unit_price: string }[]
+  members: { process_code: string; process_name: string; unit_price: string; inspection_after: string | null }[]
 }
 export type SetProcess = {
   code: string; name: string; workshop_code: string | null; workshop_name: string; group_code: string | null
 }
-export type SetMember = { key: number; process: SetProcess; price: string }
+export type SetMember = { key: number; process: SetProcess; price: string; inspection: string }
 const path = '/products/process-sets'
 
 export type ProcessSetRecord = ProcessSetOption & { product_code: string; product_name: string }
@@ -45,10 +56,14 @@ export function memberError(member: SetMember, scope: SetScope, requirePrice: bo
   return ''
 }
 
-export async function saveSetVersion(department: string, product: string, scope: SetScope, version: string, members: SetMember[]) {
+export async function saveSetVersion(department: string, product: string, scope: SetScope, version: string,
+  members: SetMember[], endsAtMainQC: boolean) {
   const { data } = await service.post<ProcessSetOption>(path, {
     department_code: department, scope_kind: scope.kind, scope_code: scope.code, set_version: version,
-    members: members.map(member => ({ process_code: member.process.code, unit_price: member.price })),
+    members: members.map((member, index) => ({
+      process_code: member.process.code, unit_price: member.price,
+      inspection_after: endsAtMainQC && index === members.length - 1 ? null : member.inspection,
+    })),
   }, { params: { product_code: product } })
   return data
 }

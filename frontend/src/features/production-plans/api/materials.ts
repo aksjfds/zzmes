@@ -24,6 +24,7 @@ export type RequestTask = {
   item_code: string; item_name: string; operation_node_code: string; occurrence: number; due_date: string | null
 }
 export type RequestItem = {
+  issued_quantity?: number | null
   product_name: string; product_code: string; version: string; edition: string
   item_name: string; item_code: string; id: number; stock_in_warehouse_id: number; quantity: number
 }
@@ -38,6 +39,7 @@ export type MaterialRequest = {
   no: string; plan_no: string; operation_node_code: string; warehouse_code: string; target_task_id: number; move_no: string | null; items: RequestItem[]
 }
 export type QualityMaterial = {
+  repair_balance_id?: number | null
   sources?: { plan_no: string; inspection_no: string; qc_node_code: string; quantity: number }[]
   operation_node_code?: string | null
   frozen_plan_nos: string[] | null
@@ -103,7 +105,7 @@ export type FreezeMaterial = TransferMaterial & {
   completed_processes: { process_name: string }[]
 }
 export type Transfer = { task_id: number; node_code: string; item_code: string; operation_node_code: string }
-export type Bin = { code: string; name: string; department_code: string }
+export type Bin = { purpose: 'material' | 'finished' | 'scrap'; code: string; name: string; department_code: string }
 export type MaterialResult = { data: { record_no: string; state: string; quantity: number } }
 
 export function readDialogRows<T>(path: string, params: object, signal?: AbortSignal) {

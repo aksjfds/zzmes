@@ -14,6 +14,7 @@ from modules.organization.planning_catalog import (
     active_outsource_process, dispatch_workers_projection, shared_worker_scope, staff_labels_projection, staff_scope,
 )
 from modules.planning.rebuilt_handoff_queries import passed_return_steps
+from modules.planning.rebuilt_replacements import replacement_options
 from modules.planning.rebuilt_document_feed import move_received_quantity
 from modules.planning.rebuilt_plan_queries import task_plan_statement
 from modules.planning.rebuilt_read_paging import numbered_query, read_list_page
@@ -75,7 +76,7 @@ def require_execution_reader(session, actor, binding, *, for_submission=False):
             raise DomainError("inspection_not_sent", "送检单尚未发出", status_code=403)
         require_inspection_access(session, actor, inspection, None)
     else:
-        permissions = (p.REPAIR_RETURN if repair else p.GRIND_ISSUE,) if for_submission else (
+        permissions = ((p.REPAIR_RETURN,) if repair else (p.GRIND_ISSUE, p.MAIN_INSPECTION)) if for_submission else (
             p.DEPARTMENT_WORK_ORDER_VIEW, *p.DISPATCH_READ,
         )
         p.require_grant(actor.permissions, *permissions)
@@ -476,39 +477,47 @@ def _pending_repair_quantities(session, balance_id, numbers):
     return {number: int(quantity) for number, quantity in session.execute(query)}
 
 
+def _repair_can_record(row, routed):
+    return row["repair_mode"] == "direct" or (row["repair_mode"] == "process" and not routed)
+
+
 def _dispatch_targets(session, actor, rows, configuration):
-    # 查询已限定任务、工艺和工人范围。按车间检查操作权限，按任务共用路线，返修沿原送检单。
-    permitted, targets, repairs = {}, {}, {}
+    task_ids = {row["task_id"] for row in rows if not row["inspection_no"] and not row["inspection_result_no"]}
+    configs = configuration(session, task_ids) if configuration and task_ids else {}
+    permitted, repairs = {}, {}
     for row in rows:
-        permission = p.GRIND_ISSUE if row["kind"] == "assignment" else p.REPAIR_RETURN
-        if (permission not in actor.permissions or row["inspection_no"] or row["inspection_result_no"]
-                or row["repair_mode"] == "direct"):
+        process_code = row.pop("process_code")
+        row.update(can_record=False, inspection_targets=[])
+        config = configs.get(row["task_id"])
+        if not config or row["inspection_no"] or row["inspection_result_no"]:
             continue
-        task_id = row["task_id"]
-        key = task_id, row["process_workshop"]
+        if row["kind"] == "assignment":
+            row["can_record"] = config.can_record(process_code)
+            targets = config.assignment_targets(process_code)
+            if not targets:
+                continue
+            permission = p.MAIN_INSPECTION if targets[0].inspection_type == "main" else p.GRIND_ISSUE
+        else:
+            row["can_record"] = _repair_can_record(row, bool(config.members))
+            if row["repair_mode"] == "direct":
+                continue
+            permission = p.REPAIR_RETURN
+        if permission not in actor.permissions:
+            continue
+        key = config.task.department_code, config.task.operation_node_code, row["process_workshop"], permission
         if key not in permitted:
             try:
-                require_task_access(session, actor, found(session, OperationTask, task_id), permission,
-                                    workshop_code=row["process_workshop"])
+                require_task_access(session, actor, config.task, permission, workshop_code=row["process_workshop"])
                 permitted[key] = True
             except DomainError:
                 permitted[key] = False
-        if not permitted[key]:
-            continue
-        if task_id not in targets:
-            try:
-                config = configuration(session, task_id)
-                targets[task_id] = [dict(qc_task_id=t.qc_task_id, inspection_type=t.inspection_type,
-                                         qc_node_code=t.qc_node_code, workshop_code=t.workshop_code)
-                                    for t in config.inspection_targets if t.inspection_type == "process"]
-            except DomainError:
-                targets[task_id] = None
-        if targets[task_id] is None:
-            continue
-        if row["kind"] == "assignment":
-            row["inspection_targets"] = targets[task_id]
-        else:
-            repairs[row["no"]] = row
+        if permitted[key]:
+            if row["kind"] == "assignment":
+                row["inspection_targets"] = [dict(qc_task_id=t.qc_task_id, inspection_type=t.inspection_type,
+                                                  qc_node_code=t.qc_node_code, workshop_code=t.workshop_code)
+                                             for t in targets]
+            else:
+                repairs[row["no"]] = row
     _attach_recheck_targets(session, repairs)
 
 
@@ -542,7 +551,7 @@ def list_dispatch_executions(session, actor, *, worker_code, balance_id, pending
     )).outerjoin(Inspection, Inspection.processing_record_no == jobs.c.processing_record_no).outerjoin(
         InspectionResult, InspectionResult.processing_record_no == jobs.c.processing_record_no,
     )
-    if not actor.permissions.intersection((p.GRIND_ASSIGN, p.GRIND_ISSUE, p.GRIND_RESULT)):
+    if not actor.permissions.intersection((p.GRIND_ASSIGN, p.GRIND_ISSUE, p.MAIN_INSPECTION, p.GRIND_RESULT)):
         facts = facts.where(or_(jobs.c.kind == "repair", _repair_available(balance_id)))
     if balance_id is not None:
         p.require_grant(actor.permissions, p.MATERIAL_VIEW)
@@ -555,13 +564,12 @@ def list_dispatch_executions(session, actor, *, worker_code, balance_id, pending
     query = select(*(data.c[key] for key in (
         "kind", "no", "task_id", "operation_node_code", "plan_no", "item_code", "item_name", "worker_name",
         "process_name", "pay_type", "quantity", "created_at", "processing_record_no", "inspection_no",
-        "inspection_sent", "inspection_result_no", "can_repair", "repair_mode", "process_workshop",
+        "inspection_sent", "inspection_result_no", "can_repair", "repair_mode", "process_workshop", "process_code",
     )))
     rows, following, total = read_list_page(session, query, ("created_at", "kind", "no"), descending=True,
                                             page_number=page_number, cursor=cursor, limit=limit)
+    _dispatch_targets(session, actor, rows, configuration)
     if balance_id is not None:
-        if configuration:
-            _dispatch_targets(session, actor, rows, configuration)
         pending_rows = [row for row in rows if row["can_repair"]]
         if pending_rows:
             quantities = _pending_repair_quantities(session, balance_id, [r["inspection_result_no"] for r in pending_rows])
@@ -635,7 +643,8 @@ def _attach_active_repairs(session, actor, rows):
         job = {key: row.pop("active_" + key) for key in _REPAIR_FIELDS}
         if job["no"] is None:
             continue
-        job.update(kind="repair", quantity=int(row["quantity"]))
+        job.update(kind="repair", quantity=int(row["quantity"]), inspection_targets=[],
+                   can_record=not job["inspection_no"] and _repair_can_record(job, row["process_set_id"] is not None))
         row["active_repair"] = job
         if p.REPAIR_RETURN in actor.permissions and not job["inspection_no"] and job["repair_mode"] != "direct":
             rechecks[job["no"]] = job
@@ -725,7 +734,7 @@ def list_dispatch_materials(session, actor, *, keyword, workshop_code, cursor, p
         statuses = []
         if actor.permissions.intersection((p.REPAIR_ASSIGN, p.STAMP_REINSPECT)):
             statuses.append("pending_repair")
-        if actor.permissions.intersection((p.GRIND_ISSUE, p.GRIND_RESULT, p.REPAIR_RETURN, p.REPAIR_RESULT)):
+        if actor.permissions.intersection((p.GRIND_ISSUE, p.MAIN_INSPECTION, p.GRIND_RESULT, p.REPAIR_RETURN, p.REPAIR_RESULT)):
             statuses.extend(("processing", "pending_transfer", "pending_inspection"))
         query = query.where(or_(balance.work_status.in_(statuses), ready_for_main))
     if p.MATERIAL_VIEW not in actor.permissions or workshop_code is not None:
@@ -956,13 +965,14 @@ def _staff_name(staff, code):
 def repair_source_options(session, actor, result_no):
     execution, = result_executions(session, [result_no])
     assignment, task = execution.assignment, execution.task
-    worker_name = process_name = fixed = None
+    worker_name = process_name = fixed = group_code = None
     if assignment:
         require_assignment_access(session, actor, task, assignment, p.REPAIR_ASSIGN)
-        worker_name, process_name = session.execute(select(
+        processes = staff_labels_projection("processes")
+        worker_name, process_name, group_code = session.execute(select(
             _staff_name(staff_labels_projection("workers"), assignment.worker_code),
-            _staff_name(staff_labels_projection("processes"), assignment.process_code),
-        )).one()
+            processes.c.name, processes.c.group_code,
+        ).where(processes.c.code == assignment.process_code)).one()
     else:
         require_task_access(session, actor, task, p.REPAIR_ASSIGN)
         if task.department_code == "outsource":
@@ -970,6 +980,8 @@ def repair_source_options(session, actor, result_no):
     return {
         "outsource_process": fixed,
         "data": _source_rows(session, repair_receipt_sources(session, execution.result)),
+        "replacement_options": replacement_options(session, task),
+        "original_process_group_code": group_code,
         "original_worker_code": assignment.worker_code if assignment else None,
         "original_worker_name": worker_name, "original_process_name": process_name,
     }

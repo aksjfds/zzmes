@@ -12,6 +12,12 @@ MaterialDocumentStatus = Literal["pending", "confirmed", "cancelled"]
 MaterialDocumentKind = Literal["requisition", "operation_transfer", "warehouse_in", "scrap_in", "inspection", "return_transfer"]
 
 
+class WarehouseTransferInput(PlanContract):
+    stock_in_warehouse_id: RowId
+    target_warehouse_code: CatalogCode
+    quantity: Quantity
+
+
 class RequestItemInput(PlanContract):
     stock_in_warehouse_id: RowId
     quantity: Quantity
@@ -23,12 +29,20 @@ class CreateMaterialRequestInput(PlanContract):
     items: list[RequestItemInput] = Field(min_length=1, max_length=200)
 
 
+class OutboundItemInput(PlanContract):
+    request_item_id: RowId
+    quantity: Quantity
+
+
 class OutboundHandoffInput(PlanContract):
     request_no: BusinessNo
+    items: list[OutboundItemInput] | None = Field(default=None, min_length=1, max_length=200)
 
 
 class InboundHandoffInput(PlanContract):
-    result_no: BusinessNo
+    result_no: BusinessNo | None = None
+    repair_balance_id: RowId | None = None
+    repair_quantity: Quantity | None = None
     additional_result_nos: list[BusinessNo] = Field(default_factory=list)
     result_type: Literal["passed", "scrap"]
     warehouse_code: CatalogCode
@@ -36,6 +50,13 @@ class InboundHandoffInput(PlanContract):
 
     @model_validator(mode="after")
     def unique_results(self):
+        if self.repair_balance_id is not None:
+            if (self.result_type != "scrap" or self.result_no or self.additional_result_nos
+                    or self.entry_point_code or self.repair_quantity is None):
+                raise ValueError("更换的旧件只能按实际报废数量单独入库")
+            return self
+        if self.result_no is None or self.repair_quantity is not None:
+            raise ValueError("请选择检验结果")
         numbers = [self.result_no, *self.additional_result_nos]
         if len(numbers) != len(set(numbers)):
             raise ValueError("同一检验结果不能重复入库")
@@ -74,7 +95,7 @@ class MaterialDocumentActionInput(PlanContract):
 
 
 class MaterialOperationData(PlanContract):
-    record_kind: Literal["manual_stock", "purchase_receipt", "material_request", "material_move", "inspection", "sales_shipment"]
+    record_kind: Literal["manual_stock", "warehouse_transfer", "purchase_receipt", "material_request", "material_move", "inspection", "sales_shipment"]
     record_no: str
     quantity: int
     state: str
@@ -85,6 +106,7 @@ class MaterialOperationEnvelope(PlanContract):
 
 
 class BinRow(PlanContract):
+    purpose: Literal["finished", "scrap", "material"]
     code: str
     name: str
     department_code: str
@@ -170,6 +192,7 @@ class MaterialSourceList(PlanContract):
 
 
 class RequestItemRow(PlanContract):
+    issued_quantity: int | None = None
     product_name: str
     version: str
     edition: str

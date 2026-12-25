@@ -20,17 +20,17 @@ from modules.planning.rebuilt_stock_progress import (
 )
 
 
-def manual_stock_lines():
+def warehouse_credit_lines(*kinds):
     line, balance = OperationLedgerLine, StockInWarehouse
     return select(
-        line.ledger_no, balance.stock_id, balance.warehouse_code, line.quantity_delta,
+        OperationLedger.action_kind, line.ledger_no, balance.stock_id, balance.warehouse_code, line.quantity_delta,
     ).join_from(line, balance, balance.id == line.stock_in_warehouse_id).join(
         OperationLedger, OperationLedger.no == line.ledger_no,
-    ).where(OperationLedger.action_kind == "manual_stock", line.quantity_delta > 0).subquery()
+    ).where(OperationLedger.action_kind.in_(kinds), line.quantity_delta > 0).subquery()
 
 
 def manual_stock_bin(session, number):
-    lines = manual_stock_lines()
+    lines = warehouse_credit_lines("manual_stock")
     return session.execute(select(WarehouseBin).join_from(
         WarehouseBin, lines, lines.c.warehouse_code == WarehouseBin.code,
     ).where(lines.c.ledger_no == number)).scalar_one()

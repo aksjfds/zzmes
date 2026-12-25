@@ -1,5 +1,6 @@
 """Compose rebuilt customer orders, the customer directory and fulfillment totals."""
 
+from application.rebuilt_operations import execute_operation
 from modules.customer_orders.api import (
     change_order_status,
     update_draft,
@@ -13,7 +14,7 @@ from modules.sales.rebuilt_customer_api import (
     customer_names_by_codes,
     missing_customer_codes,
 )
-from schemas.customer_orders import OrderDraftUpdate, OrderRevision, RebuiltOrderCreate, RebuiltOrderFilters
+from schemas.customer_orders import OrderDraftUpdate, OrderRevision, RebuiltOrderCreate, RebuiltOrderEnvelope, RebuiltOrderFilters
 
 from database import SessionLocal
 
@@ -38,14 +39,22 @@ def get_order(order_no: str):
         return _include_customer_and_delivery(session, [order])[0]
 
 
-def save_order(payload: RebuiltOrderCreate | OrderDraftUpdate, *, actor_user_id: int):
+def create_order(payload: RebuiltOrderCreate, *, actor, request_id):
+    def perform(session, journal):
+        if missing_customer_codes(session, {payload.customer_code}):
+            raise DomainError('customer_not_found', '所选客户不存在，请重新选择', path='customer_code')
+        order = create_rebuilt_order(session, payload, actor_user_id=actor.actor_id)
+        journal.record('customer_order', order['no'])
+        return {'data': _include_customer_and_delivery(session, [order])[0]}
+
+    return execute_operation(request_id, actor, 'order_create', payload, RebuiltOrderEnvelope, perform)
+
+
+def save_order(payload: OrderDraftUpdate):
     with SessionLocal.begin() as session:
         if missing_customer_codes(session, {payload.customer_code}):
             raise DomainError('customer_not_found', '所选客户不存在，请重新选择', path='customer_code')
-        if isinstance(payload, OrderDraftUpdate):
-            order = update_draft(session, payload)
-        else:
-            order = create_rebuilt_order(session, payload, actor_user_id=actor_user_id)
+        order = update_draft(session, payload)
         return _include_customer_and_delivery(session, [order])[0]
 
 

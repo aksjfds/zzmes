@@ -7,6 +7,7 @@ from domain.errors import DomainViolation
 from sqlalchemy import select, tuple_, update
 
 from modules.customer_orders.rebuilt_order_api import lock_order_reference, order_statuses
+from modules.engineering.rebuilt_planning_api import process_set_members_projection
 from modules.errors import DomainError
 from modules.planning.persistence_rebuilt_execution import (
     Assignment, Inspection, InspectionResult, OperationTask, ProcessingRecord, QualityAssignment, Repair,
@@ -62,14 +63,10 @@ def _deny():
 
 
 def _require_actor(actor, ledger):
-    if p.LEDGER_REVERSE not in actor.permissions:
+    if not p.may_reverse(actor, ledger.actor_id):
         _deny()
     role = "business" if ledger.action_kind == "sales_shipment_create" else "production"
     if actor.actor_role != role or actor.department_code != ledger.department_code:
-        _deny()
-    if actor.position not in {"clerk", "supervisor"}:
-        _deny()
-    if actor.position != "supervisor" and ledger.actor_id != actor.actor_id:
         _deny()
 
 
@@ -85,7 +82,7 @@ def _check_orders(session, numbers, lock):
 def _page_plan_tasks(session, ledgers):
     # Read the authorized page in the active snapshot. Never reuse this for a locked reversal.
     keys = {(row.record_kind, row.record_no) for row in ledgers
-            if row.record_kind != "sales_shipment" and row.action_kind != "manual_stock"}
+            if row.record_kind != "sales_shipment" and row.action_kind not in {"manual_stock", "warehouse_transfer"}}
     if not keys:
         return {}
     links = record_tasks().c
@@ -157,7 +154,20 @@ def _check_result(session, number):
         _blocked(f"请先撤回返修单 {repair}")
 
 
-def _check_execution(session, actor, ledger, lock):
+def _completion_checks(session, numbers):
+    if not numbers:
+        return {}
+    members = process_set_members_projection()
+    query = select(ProcessingRecord.no, members.c.inspection_after).join_from(
+        ProcessingRecord, Assignment, Assignment.no == ProcessingRecord.assignment_no,
+    ).join(members, (members.c.process_set_id == Assignment.process_set_id)
+           & (members.c.process_code == Assignment.process_code)).where(
+        ProcessingRecord.no.in_(numbers), ProcessingRecord.repair_no.is_(None),
+    )
+    return dict(session.execute(query).all())
+
+
+def _check_execution(session, actor, ledger, lock, completion_checks):
     kind = ledger.action_kind
     key = "result_no" if ledger.record_kind == "inspection_result" else ledger.record_kind + "_no"
     binding = discover_execution(session, **{key: ledger.record_no})
@@ -170,8 +180,18 @@ def _check_execution(session, actor, ledger, lock):
         require_inspection_access(session, actor, inspection, permission)
     elif repair or assignment:
         send = p.REPAIR_RETURN if repair else p.GRIND_ISSUE
+        if (kind == "inspection_send" and not repair
+                and found(session, Inspection, binding.inspection_no).inspection_type == "main"):
+            send = p.MAIN_INSPECTION
         record = p.REPAIR_RESULT if repair else p.GRIND_RESULT
-        if kind == "execution_complete":
+        if kind == "execution_complete" and not repair and assignment.process_set_id is not None:
+            if completion_checks is None:
+                completion_checks = _completion_checks(session, {ledger.record_no})
+            if ledger.record_no not in completion_checks:
+                _blocked("未找到派工工艺的检验配置")
+            check = completion_checks[ledger.record_no]
+            p.require_grant(actor.permissions, {None: p.MAIN_INSPECTION, "self": record}.get(check, send))
+        elif kind == "execution_complete":
             p.require_grant(actor.permissions, send, record)
         permission = {
             "assignment_create": p.GRIND_ASSIGN, "repair_create": p.REPAIR_ASSIGN,
@@ -241,28 +261,33 @@ def _check_handoff(session, actor, ledger):
 
 def validate_page_reversals(session, actor, ledgers):
     ledgers = [row for row in ledgers if row.action_kind in _CREATIONS or row.action_kind in _MILESTONES
-               or row.action_kind in {"stamp_input", "purchase_receipt", "manual_stock"}]
+               or row.action_kind in {"stamp_input", "purchase_receipt", "manual_stock", "warehouse_transfer"}]
     tasks = _page_plan_tasks(session, ledgers)
+    checks = _completion_checks(session, {row.record_no for row in ledgers if row.action_kind == "execution_complete"})
     for ledger in ledgers:
         try:
-            validate_reversal(session, actor, ledger, page_tasks=tasks)
+            validate_reversal(session, actor, ledger, page_tasks=tasks, completion_checks=checks)
         except DomainError:
             continue
         yield ledger.no
 
 
-def validate_reversal(session, actor, ledger, *, lock=False, page_tasks=None):
+def validate_reversal(session, actor, ledger, *, lock=False, page_tasks=None, completion_checks=None):
     kind = ledger.action_kind
     if kind == "document_send":
         _blocked("发出后请在物料交接中取消未接收的单据")
     if kind == "sales_shipment_dispatch":
         _blocked("发货登记不能撤回")
-    if kind not in _CREATIONS and kind not in _MILESTONES and kind not in {"stamp_input", "purchase_receipt", "manual_stock"}:
+    if kind not in _CREATIONS and kind not in _MILESTONES and kind not in {"stamp_input", "purchase_receipt", "manual_stock", "warehouse_transfer"}:
         _blocked("此操作不支持撤回")
     _require_actor(actor, ledger)
     try:
         if ledger.record_kind == "sales_shipment":
             return _check_sales(session, actor, ledger, lock)
+        if kind == "warehouse_transfer":
+            if actor.department_code != "warehouse" or p.WAREHOUSE_TRANSFER not in actor.permissions:
+                _deny()
+            return
         if kind == "manual_stock":
             location = manual_stock_bin(session, ledger.record_no)
             require_warehouse_access(session, actor, location.code, p.WAREHOUSE_MANUAL)
@@ -293,14 +318,14 @@ def validate_reversal(session, actor, ledger, *, lock=False, page_tasks=None):
         elif ledger.record_kind == "material_move":
             _check_handoff(session, actor, ledger)
         else:
-            _check_execution(session, actor, ledger, lock)
+            _check_execution(session, actor, ledger, lock, completion_checks)
     except DomainViolation as error:
         raise DomainError(error.code, error.message, status_code=error.status_code) from error
 
 
 def mark_reversed(session, ledger, reversal_no):
     kind = ledger.action_kind
-    if kind in {"stamp_input", "purchase_receipt", "manual_stock"}:
+    if kind in {"stamp_input", "purchase_receipt", "manual_stock", "warehouse_transfer"}:
         return
     if kind in _MILESTONES:
         model, prefix = _MILESTONES[kind]

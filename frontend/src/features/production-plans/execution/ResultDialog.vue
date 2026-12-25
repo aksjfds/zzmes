@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { assignmentLabel } from '../api/operations'
 import { operationName } from '@/features/process-designer'
 import { DialogSection, DialogSummary, DetailDialog } from '@/shared/dialog'
 import { formatBusinessDateTime } from '@/shared/format/dateTime'
@@ -36,7 +37,7 @@ function resultInfo(item: Result) {
   if (item.process_name) info.工艺 = item.process_name
   if (item.worker_name) info[props.material.operation_node_code === 'OP-OUTSOURCE' ? '加工商' : '工人'] = item.worker_name
   if (item.actual_work_hours != null) info.实际工时 = Number(item.actual_work_hours) + ' 小时'
-  if (item.assignment_no) info.派工单 = item.assignment_no
+  if (item.assignment_no) info[assignmentLabel(props.material.operation_node_code)] = item.assignment_no
   if (item.repair_no) info.返修单 = item.repair_no
   info.结果单 = item.no
   return info

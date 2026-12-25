@@ -86,7 +86,8 @@ def _plan_item(item, completed_quantity):
         "edition": item.edition, "quantity": item.quantity, "completed_quantity": completed_quantity,
     }
     if isinstance(item, ProductionPlanItem):
-        return {**result, "order_item_id": item.order_item_id, "frozen": item.frozen}
+        return {**result, "order_item_id": item.order_item_id, "frozen": item.frozen,
+                "source_plan_item_id": item.source_plan_item_id}
     return {**result, **{key: getattr(item, key) for key in (
         "item_kind", "part_code", "route_id", "first_node_code", "entry_point_code", "entry_node_code", "qc_node_code",
     )}}
@@ -98,9 +99,19 @@ def _serialize_plans(session, kind, plans):
     statuses = order_statuses(session, {plan.order_no for plan in plans}) if kind == "production" else {}
     item_model = PLAN_MODELS[kind][1]
     groups = {plan.no: [] for plan in plans}
-    items = list(session.scalars(select(item_model).where(
+    statement = select(item_model)
+    if kind == "production":
+        statement = statement.add_columns(select(ProductionPlan.no).where(
+            ProductionPlan.source_plan_no == item_model.plan_no,
+        ).exists())
+    parents = set()
+    items = []
+    for row in session.execute(statement.where(
         item_model.plan_no.in_(groups),
-    ).order_by(item_model.plan_no, item_model.id)))
+    ).order_by(item_model.plan_no, item_model.id)):
+        items.append(row[0])
+        if kind == "production" and row[1]:
+            parents.add(row[0].plan_no)
     counts = _completion_counts(session, kind, {item.id for item in items})
     for item in items:
         groups[item.plan_no].append(_plan_item(item, counts.get(item.id, 0)))
@@ -110,7 +121,8 @@ def _serialize_plans(session, kind, plans):
     )
     return [{
         "kind": kind, **{key: getattr(plan, key) for key in fields}, "items": groups[plan.no],
-        **({"order_no": plan.order_no, "order_status": statuses[plan.order_no]} if kind == "production" else {}),
+        **({"order_no": plan.order_no, "order_status": statuses[plan.order_no],
+            "source_plan_no": plan.source_plan_no, "has_supplements": plan.no in parents} if kind == "production" else {}),
     } for plan in plans]
 
 
@@ -163,6 +175,7 @@ def list_rebuilt_plans(session, kind: PlanKind, *, page_number=None, order_no=No
         ).exists()]
         if kind == "production":
             matches.append(ProductionPlan.order_no.icontains(term, autoescape=True))
+            matches.append(ProductionPlan.source_plan_no.icontains(term, autoescape=True))
         query = query.where(or_(*matches))
     query, total = numbered_query(session, query, (model.no,), page_number, limit, has_cursor=before_no is not None)
     if before_no is not None:
@@ -217,6 +230,7 @@ def _task_process_sets(session, set_ids, scope):
     processes = staff_labels_projection("processes")
     query = select(
         members.c.id, members.c.set_version, func.array_agg(aggregate_order_by(processes.c.name, members.c.step_no)),
+        func.array_agg(aggregate_order_by(members.c.inspection_after, members.c.step_no)),
     ).join_from(members, processes, processes.c.code == members.c.process_code).where(
         members.c.id.in_(set_ids),
     ).group_by(members.c.id, members.c.set_version)
@@ -224,10 +238,16 @@ def _task_process_sets(session, set_ids, scope):
     if allowed is not None:
         # 与配置弹窗一致，不能将部分可见的工艺展示为完整路线。
         query = query.having(func.bool_and(func.coalesce(process_scope(processes.c, allowed), False)))
-    return {
-        key: {"set_version": version, "process_names": names}
-        for key, version, names in session.execute(query)
-    }
+    result = {}
+    labels = {"self": "自检", "OP-QC-LINE": "线检"}
+    for key, version, names, inspections in session.execute(query):
+        route = []
+        for name, inspection in zip(names, inspections, strict=True):
+            route.append(name)
+            if inspection:
+                route.append(labels.get(inspection, inspection.removeprefix("OP-QC-")))
+        result[key] = {"set_version": version, "process_names": names, "route_names": route}
+    return result
 
 
 def task_neighbors(session, task_ids):

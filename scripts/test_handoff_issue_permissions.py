@@ -50,6 +50,10 @@ class IssuePermissions(TestCase):
             for department, required, handler, args, kwargs in (*cases, *options):
                 for disabled in [None, *sorted(grants)]:
                     permissions = {required} if disabled is None else grants - {disabled}
+                    # Assignment submissions share a route. The selected QC decides the final grant.
+                    shared = args == ("assignment", "job")
+                    if shared and disabled == required:
+                        permissions.discard(p.MAIN_INSPECTION)
                     user = dict(id=1, role="production", position="supervisor",
                                 department_code=department, permissions=permissions)
                     with self.subTest(route=handler.__name__, required=required, disabled=disabled):
@@ -65,6 +69,8 @@ class IssuePermissions(TestCase):
                             call, = stock.method_calls + production.method_calls
                             actor = call.args[1] if handler is workshop.stamp_targets else call.kwargs["actor"]
                             self.assertEqual(actor.permissions, permissions)
+                if args == ("assignment", "job"):
+                    handler(*args, user={**user, "permissions": {p.MAIN_INSPECTION}}, **kwargs)
 
 
 if __name__ == "__main__":

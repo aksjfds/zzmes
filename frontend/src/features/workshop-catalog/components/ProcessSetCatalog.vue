@@ -8,7 +8,7 @@ import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
 import DataTableCard from '@/shared/layout/DataTableCard.vue'
 import ResizableTable from '@/shared/table/ResizableTable.vue'
 import TableIdentity from '@/shared/table/TableIdentity.vue'
-import { queryProcessSets, type ProcessSetRecord, type SetScope } from '../processSets'
+import { inspectionLabel, queryProcessSets, type ProcessSetRecord, type SetScope } from '../processSets'
 import ProcessSetCreator from './ProcessSetCreator.vue'
 
 const props = defineProps<{ departmentCode: string; scopes: SetScope[]; canView: boolean; canCreate: boolean; refreshVersion?: number }>()
@@ -29,7 +29,7 @@ function scopeLabel(row: ProcessSetRecord) {
 }
 
 function processNames(row: ProcessSetRecord) {
-  return row.members.map(member => member.process_name).join(' → ')
+  return row.members.flatMap(member => [member.process_name, inspectionLabel(member.inspection_after)]).join(' → ')
 }
 
 async function load(pageNumber: number, signal = startRequest()) {
@@ -96,7 +96,7 @@ function created() {
         <template #default="{ row }">{{ scopeLabel(row) }}</template>
       </ElTableColumn>
       <ElTableColumn prop="set_version" label="路线版本" min-width="110" />
-      <ElTableColumn label="加工工艺" min-width="230">
+      <ElTableColumn label="工艺与检验" min-width="270">
         <template #default="{ row }">{{ processNames(row) }}</template>
       </ElTableColumn>
       <ElTableColumn label="操作" fixed="right" width="90" class-name="table-actions" :show-overflow-tooltip="false">
@@ -113,6 +113,9 @@ function created() {
       <ElTableColumn type="index" label="步骤" width="65" />
       <ElTableColumn prop="process_code" label="工艺编号" min-width="130" />
       <ElTableColumn prop="process_name" label="工艺名称" min-width="150" />
+      <ElTableColumn label="工艺后检验" min-width="125">
+        <template #default="{ row }">{{ inspectionLabel(row.inspection_after) }}</template>
+      </ElTableColumn>
       <ElTableColumn prop="unit_price" label="加工单价" align="right" min-width="120" />
     </DialogTable>
   </DetailDialog>

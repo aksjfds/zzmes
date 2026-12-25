@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { PracticeApi } from '@/api/practice'
+import type { RequestProgress } from '../practice/request'
 import RefreshButton from '@/shared/layout/RefreshButton.vue'
 import { quantityIssue } from '@/shared/feedback/quantityMessage'
 import DataTableCard from '@/shared/layout/DataTableCard.vue'
@@ -12,7 +14,7 @@ import { showActionError, warnInput } from '@/shared/feedback/actionMessage'
 import { departmentNames } from '@/features/production-departments'
 import { operationName } from '@/features/process-designer'
 import { formatBusinessDateTime } from '@/shared/format/dateTime'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch, watchEffect } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { useCommand } from '@/api/command'
@@ -25,36 +27,42 @@ import { localFilter } from '@/shared/table/localFilter'
 import ResizableTable from '@/shared/table/ResizableTable.vue'
 import PageControls from './PageControls.vue'
 
-const props = defineProps<{ processing: boolean }>()
+const props = defineProps<{ processing: boolean; practice?: PracticeApi; practiceReady?: boolean; practiceDone?: boolean }>()
+const emit = defineEmits<{ progress: [RequestProgress]; completed: [] }>()
+const practice = props.practice
+const source = { localOnly: !!practice }
+const read = practice ? practice.read : readRows
+const lookup = practice ? practice.read : readDialogRows
 const auth = useAuthStore()
-const submit = useCommand()
+const submit = practice ? practice.submit : useCommand()
 const stamp = auth.user?.department_code === 'stamp'
 const canView = auth.hasPermission('material-request:view')
 const canIssue = auth.hasPermission('material-request:ticket')
 const canCreate = !props.processing && auth.hasPermission('material-request:create')
-const canCancel = canCreate && canView && auth.hasPermission('ledger:view') && auth.hasPermission('ledger:reverse')
+const canCancel = canCreate && canView && auth.hasPermission('ledger:view') && auth.hasPermission(['ledger:reverse', 'ledger:reverse-others'])
 const confirmAction = useConfirm()
 const pending = ref(!canView)
 const page = usePage((cursor, page_number) => canView || canIssue
-  ? readRows<MaterialRequest>('/material-requests', { before_no: cursor, page_number, pending_only: pending.value })
-  : Promise.resolve({ data: [] }), [pending], 50, 'requests')
+  ? read<MaterialRequest>('/material-requests', { before_no: cursor, page_number, pending_only: pending.value })
+  : Promise.resolve({ data: [] }), [pending], 50, 'requests', source)
 const { rows, loading } = page
 const dialog = ref(false)
 const busy = ref(false)
 const error = ref('')
 const request = ref<MaterialRequest>()
+const issueQuantities = ref<Record<number, number | undefined>>({})
 const warehouse = ref('')
 const keyword = ref('')
 const target = ref<RequestTask>()
 const task = computed(() => target.value?.id)
 const binPage = usePage<Bin>(() => dialog.value && task.value && !request.value
-  ? readRows<Bin>('/warehouse-stock/bins')
-  : Promise.resolve({ data: [] }), [dialog, task])
+  ? read<Bin>('/warehouse-stock/bins')
+  : Promise.resolve({ data: [] }), [dialog, task], 50, undefined, source)
 type RequestStock = WarehouseStock & { request_remaining: number }
 const quantities = reactive(new Map<number, { stock: RequestStock; quantity?: number }>())
 const targets = usePage(cursor => dialog.value && !request.value
-  ? readDialogRows<RequestTask>('/material-requests/task-options', { keyword: keyword.value, after_id: cursor })
-  : Promise.resolve({ data: [] }), [dialog, keyword])
+  ? lookup<RequestTask>('/material-requests/task-options', { keyword: keyword.value, after_id: cursor })
+  : Promise.resolve({ data: [] }), [dialog, keyword], 50, undefined, source)
 
 function taskOperation(row: RequestTask) {
   return operationName(row.operation_node_code) + (row.occurrence > 1 ? '（第' + row.occurrence + '次）' : '')
@@ -92,8 +100,8 @@ function changeQuantity(id: number, value?: number) {
 }
 
 const stock = usePage<RequestStock>(cursor => task.value && warehouse.value && dialog.value && !request.value
-  ? readDialogRows<RequestStock>('/material-requests/stock-options', { task_id: task.value, warehouse_code: warehouse.value, after_id: cursor })
-  : Promise.resolve({ data: [] }), [task, warehouse, dialog])
+  ? lookup<RequestStock>('/material-requests/stock-options', { task_id: task.value, warehouse_code: warehouse.value, after_id: cursor })
+  : Promise.resolve({ data: [] }), [task, warehouse, dialog], 50, undefined, source)
 const stockRows = computed(() => stamp ? stock.rows.value.filter(row => row.freeze_task_id === task.value) : stock.rows.value)
 const hasReturns = computed(() => stockRows.value.some(row => row.freeze_task_id != null))
 watch(stockRows, rows => {
@@ -120,9 +128,17 @@ const quantityError = computed(() => {
 const ready = computed(() => task.value && warehouse.value && !stock.loading.value && !stock.error.value
   && quantities.size > 0 && !quantityError.value)
 
+if (practice) watchEffect(() => {
+  emit('progress', {
+    open: dialog.value, task: task.value, warehouse: warehouse.value, selected: quantities.size === 1,
+    quantity: quantities.values().next().value?.quantity,
+  })
+})
+
 function open(row?: MaterialRequest) {
   if (busy.value) return
   request.value = row
+  issueQuantities.value = Object.fromEntries((row?.items ?? []).map(item => [item.id, item.quantity]))
   error.value = ''
   quantities.clear()
   keyword.value = ''
@@ -148,19 +164,32 @@ async function cancelRequest(row: MaterialRequest) {
   }
 }
 
+function validIssue(row: MaterialRequest) {
+  error.value = ''
+  for (const item of row.items) {
+    const issue = quantityIssue('发料数', issueQuantities.value[item.id], 1, item.quantity)
+    if (issue) {
+      error.value = warnInput(row.items.length > 1 ? item.item_code + '：' + issue : issue)
+      return false
+    }
+  }
+  return true
+}
+
 function preview() {
   const row = request.value
-  if (!row || !canIssue || !row.can_issue || row.frozen) return false
+  if (!row || !canIssue || !row.can_issue || row.frozen || !validIssue(row)) return false
   return handoffPreview('requisition', row.items.map(item => ({
-    ...item, plan_no: row.plan_no, source: row.warehouse_name,
+    ...item, quantity: issueQuantities.value[item.id]!, plan_no: row.plan_no, source: row.warehouse_name,
     destination: requestDepartment(row) + ' · ' + operationName(row.operation_node_code),
   })), [['领料申请单', row.no]])
 }
 
 async function save() {
+  if (practice && !props.practiceReady) return
   if (busy.value) return
   const row = request.value
-  if (row && (!canIssue || !row.can_issue || row.frozen)) return
+  if (row && (!canIssue || !row.can_issue || row.frozen || !validIssue(row))) return
   if (!row && !ready.value) {
     error.value = warnInput(!task.value ? '请选择工序任务' : !warehouse.value ? '请选择仓位'
       : stock.loading.value ? '库存正在加载，请稍候' : stock.error.value || quantityError.value || '请选择物料')
@@ -171,10 +200,19 @@ async function save() {
     return
   }
   const items = Array.from(quantities, ([stock_in_warehouse_id, line]) => ({ stock_in_warehouse_id, quantity: line.quantity }))
-  const payload = row ? { request_no: row.no } : { warehouse_code: warehouse.value, target_task_id: task.value, items }
+  const payload = row ? {
+    request_no: row.no,
+    items: row.items.map(item => ({ request_item_id: item.id, quantity: issueQuantities.value[item.id] })),
+  } : { warehouse_code: warehouse.value, target_task_id: task.value, items }
   busy.value = true
   try {
     const result = await submit<MaterialResult>('post', row ? '/material-documents/outbound' : '/material-requests', payload)
+    if (practice) {
+      dialog.value = false
+      await page.goTo(1)
+      emit('completed')
+      return
+    }
     ElMessage.success(row ? '发料单 ' + result.data.record_no + ' 已发出' : '已提交领料申请 ' + result.data.record_no)
     dialog.value = false
     await page.refresh()
@@ -195,6 +233,7 @@ const visibleRows = computed(() => localFilter(
     stateColor: row.move_state ? stateColors[row.move_state] : 'warning',
     operation: operationName(row.operation_node_code),
     productCount: new Set(row.items.map(item => JSON.stringify([item.product_code, item.version, item.edition]))).size,
+    issued: row.move_no ? row.items.reduce((sum, item) => sum + BigInt(item.issued_quantity ?? item.quantity), 0n) : null,
     quantity: row.items.reduce((total, item) => total + BigInt(item.quantity), 0n),
   })),
   requestKeyword.value,
@@ -205,18 +244,18 @@ const visibleRows = computed(() => localFilter(
 <template>
   <DataTableCard v-if="!canView && !canIssue && canCreate">
     <template #title>领料申请</template>
-    <template #actions><ElButton type="primary" :loading="busy" @click="open()">申请领料</ElButton></template>
+    <template #actions><ElButton type="primary" :loading="busy" :data-practice="practice && 'create'" :disabled="practiceDone" @click="open()">申请领料</ElButton></template>
   </DataTableCard>
   <PagedTableCard v-else-if="canView || canIssue" :page="page" :title="processing ? '领料处理' : '领料申请'" v-model:search="requestKeyword"
     :search-placeholder="processing ? '本页搜单号、部门或物料' : '本页搜单号、工序或物料'">
-    <template #actions><ElButton v-if="canCreate" type="primary" :loading="busy" @click="open()">申请领料</ElButton></template>
+    <template #actions><ElButton v-if="canCreate" type="primary" :loading="busy" :data-practice="practice && 'create'" :disabled="practiceDone" @click="open()">申请领料</ElButton></template>
     <template #filters>
       <ElSelect v-if="canView" v-model="pending" aria-label="开单状态">
         <ElOption :value="false" label="全部状态" />
         <ElOption :value="true" label="待开单" />
       </ElSelect>
     </template>
-    <ResizableTable :width-key="processing ? 'materials.issues' : 'materials.requests'" :data="visibleRows" v-loading="loading" row-key="no"
+    <ResizableTable :width-key="practice ? 'practice.requests' : processing ? 'materials.issues' : 'materials.requests'" :data="visibleRows" v-loading="loading" row-key="no"
       :empty-text="requestKeyword.trim() ? '本页无匹配申请' : pending ? '暂无待开单申请' : '暂无领料申请'">
       <ElTableColumn label="申请单号" min-width="130">
         <template #default="{ row }">
@@ -242,6 +281,9 @@ const visibleRows = computed(() => localFilter(
       </ElTableColumn>
       <ElTableColumn label="申请数" class-name="data-metric" align="right" min-width="110">
         <template #default="{ row }">{{ row.quantity.toLocaleString('zh-CN') }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="发料数" class-name="data-metric" align="right" min-width="100">
+        <template #default="{ row }">{{ row.issued?.toLocaleString('zh-CN') ?? '—' }}</template>
       </ElTableColumn>
       <ElTableColumn prop="warehouse_name" label="仓位" min-width="120" />
       <ElTableColumn label="申请时间" width="165">
@@ -275,7 +317,8 @@ const visibleRows = computed(() => localFilter(
       <ElTableColumn label="物料" min-width="155" align="center">
         <template #default="{ row }"><TableIdentity :primary="row.item_name" :secondary="row.item_code" /></template>
       </ElTableColumn>
-      <ElTableColumn prop="quantity" label="申请数量（件）" width="135" align="right" />
+      <ElTableColumn prop="quantity" label="申请数" width="100" align="right" />
+      <ElTableColumn v-if="selected.move_no" prop="issued_quantity" label="发料数" width="100" align="right" />
     </DialogTable>
   </DetailDialog>
   <ComplexFormDialog v-model="dialog" :preview="request ? preview : undefined" :title="request ? '创建发料单 · ' + request.no : '申请领料'" size="lg" :busy="busy">
@@ -285,7 +328,7 @@ const visibleRows = computed(() => localFilter(
         <DialogSection title="领料信息">
           <DialogFieldGrid>
             <ElFormItem label="工序任务" required>
-              <ElSelect :model-value="target" style="width: 100%" value-key="id" fit-input-width clearable filterable remote
+              <ElSelect :data-practice="practice && 'task'" :model-value="target" style="width: 100%" value-key="id" fit-input-width clearable filterable remote
                 :remote-method="(text: string) => keyword = text.trim()" :loading="targets.loading.value"
                 placeholder="计划号、厂编或物料" @change="chooseTarget">
                 <ElOption v-for="row in targets.rows.value" :key="row.id" :value="row" :disabled="row.frozen" :label="targetLabel(row)" class="task-option">
@@ -306,7 +349,7 @@ const visibleRows = computed(() => localFilter(
               </ElSelect>
             </ElFormItem>
             <ElFormItem label="来源仓位" required>
-              <ElSelect :model-value="warehouse" clearable filterable :disabled="!task || stamp" :loading="binPage.loading.value"
+              <ElSelect :data-practice="practice && 'bin'" :model-value="warehouse" clearable filterable :disabled="!task || stamp" :loading="binPage.loading.value"
                 :placeholder="task ? '选择仓位' : '请先选择工序任务'" @change="chooseWarehouse">
                 <ElOption v-for="bin in binPage.rows.value" :key="bin.code" :value="bin.code" :label="bin.name + ' · ' + bin.code" />
               </ElSelect>
@@ -319,7 +362,7 @@ const visibleRows = computed(() => localFilter(
             empty-text="该仓位暂无可领物料">
             <ElTableColumn label="选择" width="64" align="center">
               <template #default="{ row }">
-                <ElCheckbox :model-value="quantities.has(row.stock_in_warehouse_id)" :aria-label="'选择' + row.item_name"
+                <ElCheckbox :data-practice="practice && 'item'" :model-value="quantities.has(row.stock_in_warehouse_id)" :aria-label="'选择' + row.item_name"
                   :disabled="requestLimit(row) <= 0 && !quantities.has(row.stock_in_warehouse_id)"
                   @change="selectMaterial(row, !!$event)" />
               </template>
@@ -339,7 +382,7 @@ const visibleRows = computed(() => localFilter(
               <template #default="{ row }">{{ requestLimit(row) }}</template>
             </ElTableColumn>
             <ElTableColumn label="申请数" width="170"><template #default="{ row }">
-              <DialogQuantity v-if="quantities.has(row.stock_in_warehouse_id)" label="申请数" :model-value="quantities.get(row.stock_in_warehouse_id)?.quantity"
+              <DialogQuantity :data-practice="practice && 'quantity'" v-if="quantities.has(row.stock_in_warehouse_id)" label="申请数" :model-value="quantities.get(row.stock_in_warehouse_id)?.quantity"
                 :min="1" :max="requestLimit(row)" style="width: 100%"
                 @update:model-value="changeQuantity(row.stock_in_warehouse_id, $event)" />
               <span v-else class="erp-muted">—</span>
@@ -360,10 +403,15 @@ const visibleRows = computed(() => localFilter(
         <ElTableColumn label="物料" min-width="150">
           <template #default="{ row }"><TableIdentity :primary="row.item_name" :secondary="row.item_code" /></template>
         </ElTableColumn>
-        <ElTableColumn prop="quantity" label="数量" width="100" align="right" />
+        <ElTableColumn prop="quantity" label="申请数" width="100" align="right" />
+        <ElTableColumn label="发料数" width="170">
+          <template #default="{ row }">
+            <DialogQuantity v-model="issueQuantities[row.id]" label="发料数" :max="row.quantity" @update:model-value="error = ''" />
+          </template>
+        </ElTableColumn>
       </DialogTable>
     </ElForm>
-    <template #footer><ElButton type="primary" :loading="busy" :disabled="!request && !ready" @click="save">{{ request ? '确认发出' : '提交申请' }}</ElButton></template>
+    <template #footer><ElButton type="primary" :loading="busy" :data-practice="practice && 'submit'" :disabled="(!request && !ready) || (!!practice && !practiceReady)" @click="save">{{ request ? '确认发出' : '提交申请' }}</ElButton></template>
   </ComplexFormDialog>
 </template>
 

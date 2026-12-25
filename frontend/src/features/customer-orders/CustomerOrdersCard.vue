@@ -56,7 +56,11 @@ async function changeStatus(order: CustomerOrder, action: OrderAction) {
 }
 const focusedOrderNo = ref<string>()
 const card = ref<{ $el: HTMLElement }>()
-const emit = defineEmits<{ loaded: [orders: CustomerOrder[]]; changed: [] }>()
+const emit = defineEmits<{ loaded: [orders: CustomerOrder[]]; changed: []; created: [] }>()
+function orderSaved(created: boolean) {
+  if (created) emit('created')
+  void load()
+}
 const auth = useAuthStore()
 const rows = ref<CustomerOrder[]>([]), page = ref(1), total = ref(0), keyword = ref('')
 const term = useSearchTerm(keyword)
@@ -138,7 +142,7 @@ onBeforeUnmount(() => { active = false; revision++ })
                     <TableIdentity :primary="row.customer_product_code" :secondary="row.note" />
                   </template>
                 </ElTableColumn>
-                <ElTableColumn v-if="$slots['product-plans']" label="生产计划" min-width="160">
+                <ElTableColumn v-if="$slots['product-plans']" label="生产计划" min-width="245">
                   <template #default="{ row }">
                     <slot name="product-plans" :order="order" :product="row" />
                   </template>
@@ -185,7 +189,7 @@ onBeforeUnmount(() => { active = false; revision++ })
       <ElPagination v-model:current-page="page" :total="Math.min(total, 5000)" @current-change="load" :page-size="50" layout="prev, pager, next, total" />
       <p v-if="total > 5000">共 {{ total }} 条，仅显示前 100 页，请缩小范围。</p>
     </DataTableCard>
-    <CustomerOrderCreateDialog v-model="editing" :draft="draft" @saved="load" />
+    <CustomerOrderCreateDialog v-model="editing" :draft="draft" @saved="orderSaved" />
 </template>
 
 <style scoped>

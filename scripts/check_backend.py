@@ -484,6 +484,7 @@ def application_check() -> list[str]:
             "/warehouse-stock/editions": {"get"},
             "/warehouse-stock/entry-options": {"get"},
             "/warehouse-stock/entries": {"post"},
+            "/warehouse-stock/transfers": {"post"},
             "/warehouse-stock/purchases": {"post"},
             "/warehouse-stock/bins": {"get"},
             "/material-requests": {"get", "post"},

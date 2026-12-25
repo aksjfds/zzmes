@@ -17,6 +17,8 @@ HISTORY_VIEW = 'handoff:history'
 HANDOFF_CREATE = 'handoff:create'
 HANDOFF_CONFIRM = 'handoff:confirm'
 HANDOFF_CANCEL = 'handoff:cancel'
+HANDOFF_CANCEL_OTHERS = 'handoff:cancel-others'
+HANDOFF_CANCEL_INCOMING = 'handoff:cancel-incoming'
 HANDOFF_RECEIVE = 'handoff:receive'
 DOCUMENT_PRINT = 'document:print'
 LEDGER_VIEW = 'ledger:view'
@@ -54,6 +56,7 @@ GRIND_ISSUE = 'grinding:assignment-issue'
 GRIND_WORKER_MANAGE = 'grinding:workers:manage'
 GRIND_PROCESS_MANAGE = 'grinding:processes:manage'
 
+WAREHOUSE_TRANSFER = 'warehouse:transfer'
 WAREHOUSE_MANUAL = 'warehouse:manual-stock'
 WAREHOUSE_SALE_CONFIRM = 'warehouse:sales-confirm'
 WAREHOUSE_SALE_CANCEL = 'warehouse:sales-cancel'
@@ -112,6 +115,7 @@ ORDER_CANCEL = 'order:cancel'
 SALES_STOCK = 'sales:stock'
 SALES_RECORDS = 'sales:records'
 SALES_LEDGER = 'sales:ledger'
+SALES_LEDGER_OTHERS = 'sales:ledger-others'
 DOCUMENT_MATERIAL = 'material:document'
 STOCK_SUMMARY = 'stock:summary'
 WORKER_ADD = 'grinding:workers:add'
@@ -119,6 +123,12 @@ PROCESS_ADD = 'grinding:processes:add'
 WORKER_VIEW = 'grinding:workers:view'
 PROCESS_VIEW = 'grinding:processes:view'
 LEDGER_REVERSE = 'ledger:reverse'
+LEDGER_REVERSE_OTHERS = 'ledger:reverse-others'
+
+
+def may_reverse(actor, owner_id):
+    permission = LEDGER_REVERSE if owner_id == actor.actor_id else LEDGER_REVERSE_OTHERS
+    return permission in actor.permissions
 
 REVOKE_PERMISSIONS = {
     'receipt': 'revoke:receipt', 'issue': 'revoke:issue', 'assignment': 'revoke:grinding-assignment',

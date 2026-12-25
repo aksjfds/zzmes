@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { assignmentLabel } from '../api/operations'
 import { computed } from 'vue'
 import { formatFactoryCode } from '@/shared/format/factoryCode'
 import { departmentNames } from '@/features/production-departments'
@@ -41,7 +42,7 @@ const sheet = computed<PrintSheet>(() => {
   dimension('计划号', doc.lines.map(line => line.plan_no))
   if (kind === 'inspection' && doc.inspection_type === 'freeze') fields.push(['用途', '冻结转仓'])
   if (doc.request_no) fields.push(['领料申请单', doc.request_no])
-  if (doc.assignment_no) fields.push(['派工单', doc.assignment_no])
+  if (doc.assignment_no) fields.push([assignmentLabel(doc.from_department_code), doc.assignment_no])
   if (doc.process_name && kind !== 'return_transfer') fields.push(['工艺', doc.process_name])
   if (doc.worker_name) fields.push([doc.from_department_code === 'outsource' ? '加工商' : '工人', doc.worker_name])
   if (kind === 'operation_transfer' && doc.receiver_name) fields.push(['接收人', doc.receiver_name])

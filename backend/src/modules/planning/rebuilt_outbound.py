@@ -87,23 +87,42 @@ def create_material_request(session, journal, actor, payload, policy):
     return material_outcome("material_request", number, sum(item.quantity for item in payload.items), "pending")
 
 
-def create_outbound_handoff(session, journal, actor, payload, validate_route):
+def create_outbound_handoff(session, journal, actor, payload, policy):
     request = found(session, MaterialRequest, payload.request_no)
     source_bin = require_warehouse_access(session, actor, request.warehouse_code, p.REQUEST_TICKET)
     require_warehouse_purpose(source_bin.code, "material")
     if session.scalar(select(MaterialMove.no).where(MaterialMove.request_no == request.no)):
-        raise DomainError("request_already_ticketed", "本申请已整单生成交接", status_code=409)
+        raise DomainError("request_already_ticketed", "该申请已发料，请勿重复开单", status_code=409)
     items = request_items(session, request.no)
+    quantities = {item.id: item.quantity for item in items}
+    if payload.items is not None:
+        actual = {item.request_item_id: item.quantity for item in payload.items}
+        if len(actual) != len(payload.items) or actual.keys() != quantities.keys():
+            raise DomainError("request_items_invalid", "发料明细与申请不符，请刷新后重试")
+        for key, quantity in actual.items():
+            if quantity > quantities[key]:
+                raise DomainError("issue_quantity_exceeded", f"发料数不能超过申请数 {quantities[key]} 件")
+        quantities = actual
     stocks = warehouse_stocks(session, [item.stock_in_warehouse_id for item in items])
     progress = read_stock_progress(session, [balance.progress_id for balance, _ in stocks.values()])
     task = found(session, OperationTask, request.target_task_id)
+    # 少发后可能已有新申请。旧单取消再开时，只允许发出任务剩余额度。
+    available = remaining_request_quantities(session, task, policy, issued_only=True)
     specs = {}
     for item in items:
         balance, stock = stocks[item.stock_in_warehouse_id]
         if balance.warehouse_code != request.warehouse_code or balance.quality_status != "passed":
             raise DomainError("request_stock_changed", "领料来源仓位或质量状态不符")
         spec = progress[balance.progress_id]
-        validate_route(stock, spec, task)
+        policy.request(stock, spec, task)
+        quantity = quantities[item.id]
+        if quantity > balance.quantity:
+            raise DomainError("issue_stock_insufficient", f"{stock.item_code} 库存仅剩 {balance.quantity} 件", status_code=409)
+        if spec.freeze_task_id is None:
+            remaining = available.get(stock.item_code, 0)
+            if quantity > remaining:
+                raise DomainError("issue_task_exceeded", f"{stock.item_code} 还可发料 {remaining} 件", status_code=409)
+            available[stock.item_code] = remaining - quantity
         specs[item.id] = replace(spec, freeze_task_id=None) if spec.freeze_task_id is not None else entering_production(spec)
     progress_ids = reuse_stock_progress(session, specs.values())
     number = f"PICK-{journal.no}"
@@ -117,7 +136,7 @@ def create_outbound_handoff(session, journal, actor, payload, validate_route):
         target_stock_id=stocks[item.stock_in_warehouse_id][0].stock_id,
         source_stock_in_warehouse_id=item.stock_in_warehouse_id, target_task_id=task.id,
         target_progress_id=progress_ids[specs[item.id]],
-        quantity=item.quantity, request_item_id=item.id,
+        quantity=quantities[item.id], request_item_id=item.id,
     ) for item in items]
     session.add_all(lines)
     session.flush()

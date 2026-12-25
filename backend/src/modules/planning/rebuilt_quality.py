@@ -90,6 +90,10 @@ def _result_targets(session, sources, allocations, assignment, task, config, ins
     specs = read_stock_progress(session, {source.balance.progress_id for source in sources})
     independent = inspection is not None and inspection.qc_task_id != task.id
     qc_task = found(session, OperationTask, inspection.qc_task_id) if independent else None
+    # 直送主流程的最后一道工艺与 QC 同时合格。返修复检也归原路线末工艺。
+    process_code = assignment.process_code if not independent else (
+        config.members[-1] if config.members and inspection.processing_record_no else None
+    )
     target_specs, positions = {}, {}
     by_source = {source.source_ledger_line_id: source for source in sources}
     for source in sources:
@@ -100,7 +104,7 @@ def _result_targets(session, sources, allocations, assignment, task, config, ins
             if not allocations[source.source_ledger_line_id][kind]:
                 continue
             spec = passed_progress(
-                original, task_id=task.id, node_code=task.node_code, process_code=None if independent else assignment.process_code,
+                original, task_id=task.id, node_code=task.node_code, process_code=process_code,
                 members=config.members, independent_qc=independent,
                 qc_node_code=qc_task.node_code if qc_task else None, requires_main_qc=config.main_qc_required,
             ) if kind == "passed" else original
@@ -141,6 +145,9 @@ def record_direct_result(session, journal, actor, binding, config, payload):
         targets = inspection_targets(session, binding, config)
         if not binding.assignment_no or any(target.inspection_type != "process" for target in targets):
             raise DomainError("inspection_required", "返修料须送回原质检工序复检")
+    assignment, _, _ = execution_rows(session, binding)
+    if not config.can_record(assignment.process_code):
+        raise DomainError("inspection_required", "此工艺须按路线送检，不能自检录入")
     permission = p.REPAIR_RESULT if binding.repair_no else p.GRIND_RESULT
     record, sources = submission_sources(session, actor, binding, config, payload, permission)
     return _write_result(session, journal, actor, binding, config, payload, record, sources, None, None)

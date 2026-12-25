@@ -225,11 +225,13 @@ def read_published_design(session, key):
 
 
 def process_set_members_projection():
-    return select(ProcessSetMember.process_set_id, ProcessSetMember.process_code, ProcessSetMember.step_no).subquery()
+    return select(ProcessSetMember.process_set_id, ProcessSetMember.process_code, ProcessSetMember.step_no,
+                  ProcessSetMember.inspection_after).subquery()
 
 
 def process_set_summary_projection():
-    return select(ProcessSet.id, ProcessSet.set_version, ProcessSetMember.process_code, ProcessSetMember.step_no).join(
+    return select(ProcessSet.id, ProcessSet.set_version, ProcessSetMember.process_code, ProcessSetMember.step_no,
+                  ProcessSetMember.inspection_after).join(
         ProcessSetMember, ProcessSetMember.process_set_id == ProcessSet.id,
     ).subquery()
 
@@ -246,20 +248,20 @@ def process_sets(session, product_code, department_code, *, scope_key=None, lock
     return _process_set_rows(session, list(session.scalars(statement)))
 
 
-def process_codes_by_set(session, ids):
+def process_steps_by_set(session, ids):
     """按路线归属和步骤顺序读取已选工艺，避免加载同产品的其他路线。"""
     if not ids:
         return {}
     member = ProcessSetMember
     rows = session.execute(select(
-        ProcessSet.id, ProcessSet.product_code, ProcessSet.department_code, member.process_code,
+        ProcessSet.id, ProcessSet.product_code, ProcessSet.department_code, member.process_code, member.inspection_after,
     ).join(member, member.process_set_id == ProcessSet.id).where(
         ProcessSet.id.in_(ids),
     ).order_by(ProcessSet.id, member.step_no))
-    codes = defaultdict(list)
-    for set_id, product, department, code in rows:
-        codes[set_id, product, department].append(code)
-    return {key: tuple(values) for key, values in codes.items()}
+    steps = defaultdict(dict)
+    for set_id, product, department, code, inspection in rows:
+        steps[set_id, product, department][code] = inspection
+    return dict(steps)
 
 
 def _process_set_rows(session, records):
@@ -271,6 +273,7 @@ def _process_set_rows(session, records):
     ).order_by(ProcessSetMember.process_set_id, ProcessSetMember.step_no)):
         members[member.process_set_id].append({
             "process_code": member.process_code, "unit_price": member.unit_price,
+            "inspection_after": member.inspection_after,
         })
     return [{
         "id": row.id, "set_version": row.set_version, "scope_kind": row.scope_kind,
@@ -309,11 +312,11 @@ def list_process_sets(session, department, scopes, processes, *, keyword, before
     return {"data": data, "next_before_id": data[-1]["id"] if len(rows) > limit else None}
 
 
-def assembly_defaults(session, products):
-    """Reuse the same immutable assembly version for every task of a product."""
+def assembly_defaults(session, products, *, main_qc):
+    """不同版号的装配后继可能不同，两种结尾各自复用不可变的默认路线。"""
     if not products:
         return {}
-    version = "默认组装"
+    version = "默认组装" if main_qc else "默认组装（自检）"
 
     def existing():
         return dict(session.execute(select(ProcessSet.product_code, ProcessSet.id).where(
@@ -331,7 +334,8 @@ def assembly_defaults(session, products):
         )).all())
         if created:
             session.execute(insert(ProcessSetMember).values([
-                dict(process_set_id=key, process_code="P-ASSEMBLY-01", unit_price=0, step_no=1)
+                dict(process_set_id=key, process_code="P-ASSEMBLY-01", unit_price=0, step_no=1,
+                     inspection_after=None if main_qc else "self")
                 for key in created.values()
             ]))
         routes.update(created)
@@ -341,7 +345,7 @@ def assembly_defaults(session, products):
 
 
 def create_process_set(session, product_code, payload):
-    if payload.scope_code == "G-ASSEMBLY" and payload.set_version == "默认组装":
+    if payload.scope_code == "G-ASSEMBLY" and payload.set_version in {"默认组装", "默认组装（自检）"}:
         raise DomainError("process_set_reserved", "默认组装为系统版本，请填写其他版本名", path="set_version")
     set_id = session.scalar(insert(ProcessSet).values(
         product_code=product_code, department_code=payload.department_code, scope_kind=payload.scope_kind,
@@ -349,8 +353,7 @@ def create_process_set(session, product_code, payload):
     ).on_conflict_do_nothing().returning(ProcessSet.id))
     if set_id is None:
         raise DomainError("process_set_version_exists", "该范围已配置此版本，请创建新版本", status_code=409)
-    members = [{"process_code": member.process_code, "unit_price": member.unit_price}
-             for member in payload.members]
+    members = [member.model_dump() for member in payload.members]
     session.add_all(
         ProcessSetMember(process_set_id=set_id, step_no=step, **member)
         for step, member in enumerate(members, start=1)

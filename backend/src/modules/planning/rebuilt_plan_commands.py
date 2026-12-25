@@ -151,6 +151,7 @@ def get_plan_snapshot(session: Session, kind: PlanKind, plan_no: str, *, lock: b
 
 def _new_header(
     session: Session, kind: PlanKind, requested: str | None, order_no: str | None, note: str, actor_id: int,
+    source_plan_no: str | None,
 ) -> Plan:
     model, _, prefix = PLAN_MODELS[kind]
     number = (requested or "").strip()
@@ -159,6 +160,7 @@ def _new_header(
         if not order_no:
             raise DomainError("plan_order_required", "生产计划必须关联客户订单", path="order_no")
         values["order_no"] = order_no
+        values["source_plan_no"] = source_plan_no
     elif order_no is not None:
         raise DomainError("stocking_order_forbidden", "备料计划不能关联客户订单", path="order_no")
     for _ in range(1 if number else 8):
@@ -184,6 +186,30 @@ def _check_plan_item_keys(kind: PlanKind, items: Sequence[dict]) -> None:
         raise DomainError("duplicate_plan_item", "计划明细有重复的生产对象", path="items")
 
 
+def _check_source(session: Session, order_no: str | None, source_no: str | None, items: Sequence[dict]) -> None:
+    ids = [item.get("source_plan_item_id") for item in items]
+    if source_no is None:
+        if any(identity is not None for identity in ids):
+            raise DomainError("plan_source_required", "请从原生产计划发起补料", path="items")
+        return
+    if None in ids or len(set(ids)) != len(ids):
+        raise DomainError("plan_source_items_invalid", "请选择来源计划明细，同一明细只能选择一次", path="items")
+    source = lock_plan(session, "production", source_no)
+    if source.source_plan_no is not None or source.status not in ("published", "completed"):
+        raise DomainError("plan_source_invalid", "请选择已发布或已完成的普通生产计划", status_code=409)
+    if source.order_no != order_no:
+        raise DomainError("plan_source_order_mismatch", "补料计划须使用原计划的客户订单", path="order_no")
+    model = ProductionPlanItem
+    originals = {row.id: row for row in session.scalars(select(model).where(
+        model.plan_no == source.no, model.id.in_(ids),
+    ))}
+    for index, item in enumerate(items):
+        original = originals.get(item["source_plan_item_id"])
+        if original is None or any(item[key] != getattr(original, key)
+                                   for key in ("order_item_id", "product_code", "version", "edition")):
+            raise DomainError("plan_source_mismatch", f"第 {index + 1} 行与原计划明细不符，请重新选择", path="items")
+
+
 def _insert_items(session: Session, kind: PlanKind, plan: Plan, items: Sequence[dict]) -> None:
     model = PLAN_MODELS[kind][1]
     owner = {"plan_no": plan.no}
@@ -194,10 +220,12 @@ def _insert_items(session: Session, kind: PlanKind, plan: Plan, items: Sequence[
 
 def create_rebuilt_plan(
     session: Session, kind: PlanKind, *, plan_no: str | None, order_no: str | None, note: str,
-    items: Sequence[dict], actor_id: int,
+    items: Sequence[dict], actor_id: int, source_plan_no: str | None = None,
 ) -> PlanSnapshot:
     _check_plan_item_keys(kind, items)
-    plan = _new_header(session, kind, plan_no, order_no, note, actor_id)
+    if kind == "production":
+        _check_source(session, order_no, source_plan_no, items)
+    plan = _new_header(session, kind, plan_no, order_no, note, actor_id, source_plan_no)
     _insert_items(session, kind, plan, items)
     session.flush()
     return _snapshot(session, kind, plan)
@@ -211,6 +239,8 @@ def edit_rebuilt_plan(
     if plan.status != "draft":
         raise DomainError("plan_edit_requires_draft", "只有草稿计划可以编辑", status_code=409)
     _check_plan_item_keys(kind, items)
+    if isinstance(plan, ProductionPlan):
+        _check_source(session, plan.order_no, plan.source_plan_no, items)
     model = PLAN_MODELS[kind][1]
     session.execute(delete(model).where(model.plan_no == plan_no))
     _insert_items(session, kind, plan, items)
@@ -240,6 +270,10 @@ def _has_material_history(session: Session, kind: PlanKind, plan_no: str) -> boo
 
 
 def _withdraw(session: Session, kind: PlanKind, plan: Plan) -> None:
+    if kind == "production" and session.scalar(select(ProductionPlan.no).where(
+        ProductionPlan.source_plan_no == plan.no,
+    ).limit(1)) is not None:
+        raise DomainError("plan_has_supplements", "已有补料计划引用原明细，不能撤回发布", status_code=409)
     if _has_material_history(session, kind, plan.no):
         raise DomainError("plan_material_history", "计划已有物料操作，不能撤回发布", status_code=409)
     if kind == "production" and session.scalar(select(ProductionPlanItem.id).where(

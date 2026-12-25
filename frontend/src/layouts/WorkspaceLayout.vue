@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { showActionError } from '@/shared/feedback/actionMessage'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -8,7 +8,8 @@ import {
   DEPARTMENT_WORKSPACE_PERMISSIONS, PROGRESS_VIEW_PERMISSIONS, WORKSHOP_CATALOG_PERMISSIONS,
 } from '@/permission/constants'
 import { getDefaultDashboardPath } from '@/permission/defaultRoute'
-import { useHandoffScanner } from '@/features/production-plans'
+import { lessonsFor, LessonPractice } from '@/features/practice'
+import { RequestPractice, useHandoffScanner } from '@/features/production-plans'
 import { DetailDialog } from '@/shared/dialog'
 import AppIcon from '@/shared/icons/AppIcon.vue'
 
@@ -16,6 +17,11 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const scanNotice = useHandoffScanner()
+const practice = ref('')
+const attempt = ref(0)
+const lessons = computed(() => lessonsFor(auth.user))
+const activeLesson = computed(() => lessons.value.find(item => item.id === practice.value))
+watch([() => auth.user, () => route.fullPath, lessons], () => { practice.value = '' })
 const leaving = ref(false)
 const sidebarCollapsed = ref(false)
 const links = computed(() => {
@@ -63,7 +69,9 @@ async function logout() {
 </script>
 
 <template>
-  <div class="workspace" :class="{ 'is-sidebar-collapsed': sidebarCollapsed }">
+  <RequestPractice v-if="activeLesson?.title === '申请领料'" :key="attempt" @restart="attempt++" @exit="practice = ''" />
+  <LessonPractice v-else-if="activeLesson" :lesson="activeLesson" :key="attempt" @restart="attempt++" @exit="practice = ''" />
+  <div class="workspace" :inert="!!activeLesson" :class="{ 'is-sidebar-collapsed': sidebarCollapsed }">
     <DetailDialog v-if="scanNotice" class="scan-notice" title="扫码提示" size="xs" @close="scanNotice = ''">
       <ElAlert :title="scanNotice" type="warning" show-icon :closable="false" />
     </DetailDialog>
@@ -83,7 +91,17 @@ async function logout() {
     <div class="workspace-body">
       <header class="workspace-topbar">
         <div class="workspace-context"><ElButton text class="sidebar-toggle" :aria-expanded="!sidebarCollapsed" aria-controls="workspace-sidebar" :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'" :title="sidebarCollapsed ? '展开侧栏' : '收起侧栏'" @click="sidebarCollapsed = !sidebarCollapsed"><AppIcon name="arrow" :class="{ 'points-left': !sidebarCollapsed }" /></ElButton><span>{{ auth.user?.role === 'business' ? '业务部' : '工作台' }}</span><AppIcon name="arrow" /><strong>{{ current?.label || '访问权限' }}</strong></div>
-        <div class="workspace-account"><span class="user-avatar" aria-hidden="true">{{ auth.user?.name?.slice(0, 1) || '用' }}</span><span class="user-name">{{ auth.user?.name || auth.user?.username }}</span><ElButton text :loading="leaving" @click="logout"><AppIcon name="logout" /><span>退出</span></ElButton></div>
+        <div class="workspace-account">
+          <ElDropdown v-if="lessons.length" trigger="click" :max-height="420" @command="practice = $event">
+            <ElButton text type="primary">操作引导</ElButton>
+            <template #dropdown><ElDropdownMenu>
+              <ElDropdownItem v-for="(item,i) in lessons" :key="item.id" :command="item.id"
+                :divided="i > 0 && item.tab !== lessons[i-1]?.tab">
+                <span class="lesson-tab">{{ item.tab }}</span><span>{{ item.title }}</span>
+              </ElDropdownItem>
+            </ElDropdownMenu></template>
+          </ElDropdown>
+          <span class="user-avatar" aria-hidden="true">{{ auth.user?.name?.slice(0, 1) || '用' }}</span><span class="user-name">{{ auth.user?.name || auth.user?.username }}</span><ElButton text :loading="leaving" @click="logout"><AppIcon name="logout" /><span>退出</span></ElButton></div>
       </header>
       <div id="workspace-content" class="workspace-content" tabindex="-1"><slot /></div>
     </div>
@@ -91,6 +109,7 @@ async function logout() {
 </template>
 
 <style scoped>
+.lesson-tab { color: var(--erp-text-muted); min-width: 84px; font-size: 12px; margin-right: 12px; }
 .workspace { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: 100dvh; }
 .workspace.is-sidebar-collapsed { grid-template-columns: 72px minmax(0, 1fr); }
 .is-sidebar-collapsed .workspace-sidebar { padding-inline: 12px; }

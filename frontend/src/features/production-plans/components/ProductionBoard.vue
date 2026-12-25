@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { useSearchTerm } from '@/shared/table/useSearchTerm'
 import QuantityPair from '@/shared/table/QuantityPair.vue'
-import ReferenceLinks from '@/shared/table/ReferenceLinks.vue'
 import { orderStatusLabels } from '@/features/customer-orders'
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -51,13 +50,15 @@ function showPlan(planNo: string) {
               <ElTable :data="order.lines" row-key="order_line_no">
                 <ElTableColumn prop="order_line_no" label="订单行" width="90" />
                 <ElTableColumn prop="customer_product_code" label="客编" min-width="160" />
-                <ElTableColumn label="生产计划" min-width="160">
+                <ElTableColumn label="生产计划" min-width="210">
                   <template #default="{ row }">
-                    <ReferenceLinks v-if="row.plan_nos.length && auth.hasPermission('plan:progress')" :numbers="row.plan_nos" @select="showPlan" />
-                    <template v-else-if="row.plan_nos.length">
-                      <div v-for="no in row.plan_nos" :key="no">{{ no }}</div>
-                    </template>
-                    <span v-else>—</span>
+                    <div v-for="no in row.plan_nos" :key="no" class="order-plan">
+                      <ElButton v-if="auth.hasPermission('plan:progress')" link type="primary" @click="showPlan(no)">{{ no }}</ElButton>
+                      <span v-else>{{ no }}</span>
+                      <span>{{ row.plan_quantities[no].toLocaleString('zh-CN') }} 件</span>
+                      <ElTag v-if="row.source_plan_nos?.[no]" size="small" type="info">补料</ElTag>
+                    </div>
+                    <span v-if="!row.plan_nos.length">—</span>
                   </template>
                 </ElTableColumn>
                 <ElTableColumn label="已发货 / 订单数" min-width="160" align="right">
@@ -98,6 +99,8 @@ function showPlan(planNo: string) {
 </template>
 
 <style scoped>
+.order-plan { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.order-plan + .order-plan { margin-top: 4px; }
 .order-lines { padding: 12px 20px; }
 article { margin-bottom: 18px; border: 1px solid var(--erp-border); border-radius: 10px; overflow: hidden; }
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; background: var(--erp-surface-muted); padding: 14px 18px; overflow-wrap: anywhere; }

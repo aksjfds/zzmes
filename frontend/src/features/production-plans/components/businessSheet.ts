@@ -3,7 +3,7 @@ import { departmentNames } from '@/features/production-departments'
 import { formatFactoryCode, hasProductEdition } from '@/shared/format/factoryCode'
 import { maxQrTextBytes } from '@/shared/printing/qrCode'
 import type { Field, PrintSheet } from '@/shared/printing/sheet'
-import { documentKinds, type DocumentData } from '../api/operations'
+import { assignmentLabel, documentKinds, type DocumentData } from '../api/operations'
 
 type Row = Record<string, unknown>
 type Body = Pick<PrintSheet, 'fields' | 'columns' | 'rows' | 'signatures'>
@@ -23,13 +23,21 @@ function planSheet({ header, sections, kind }: DocumentData): Body {
   const production = kind === 'production_plan'
   const status: Field = ['状态', statuses[text(header.status)] || text(header.status)]
   return {
-    fields: production ? [['客户单号', text(header.order_no)], status] : [status, ['制单人', text(header.creator_name)]],
+    fields: production
+      ? header.source_plan_no ? [['客户单号', text(header.order_no)], ['来源计划', text(header.source_plan_no)], status]
+        : [['客户单号', text(header.order_no)], status]
+      : [status, ['制单人', text(header.creator_name)]],
     columns: production ? ['厂编', '品名', '计划数量'] : [...material, '类型', '备料数量'],
     rows: (sections.items ?? []).map(item => production
       ? [factory(item), text(item.product_name), text(item.quantity)]
       : [...materialCells(item), item.item_kind === 'part' ? '配件' : '成品', text(item.quantity)]),
     signatures: ['制单人', '审核人'],
   }
+}
+
+export function assignmentTitle({ header, context }: DocumentData) {
+  const tasks = context.tasks as Row[] | undefined
+  return assignmentLabel(tasks?.find(task => task.id === header.task_id)?.department_code)
 }
 
 function executionSheet({ kind, header, context, sections }: DocumentData): Body {
@@ -79,14 +87,14 @@ function executionSheet({ kind, header, context, sections }: DocumentData): Body
   const row = [...cells, process, worker, text(header.quantity ?? execution.quantity)]
   const fields: Field[] = [plan]
   if (kind === 'processing_record') {
-    fields.push(header.repair_no ? ['返修单', text(header.repair_no)] : ['派工单', text(header.assignment_no)], ['工序', step])
+    fields.push(header.repair_no ? ['返修单', text(header.repair_no)] : [assignmentLabel(task?.department_code), text(header.assignment_no)], ['工序', step])
     return {
       fields, columns: [...columns, '加工数量', '工时（小时）'],
       rows: [[...row, text(header.actual_work_hours)]], signatures: ['加工人', '记录人'],
     }
   }
   if (kind === 'repair') {
-    if (header.assignment_no) fields.push(['原派工单', text(header.assignment_no)])
+    if (header.assignment_no) fields.push(['原' + assignmentLabel(task?.department_code), text(header.assignment_no)])
     fields.push(['检验结果单', text(header.source_inspection_result_no)])
   } else fields.push(['工序', step])
   return {
@@ -100,7 +108,9 @@ export function businessSheet(record: DocumentData): PrintSheet {
   const code = kind + ':' + no
   const body = kind === 'production_plan' || kind === 'stocking_plan' ? planSheet(record) : executionSheet(record)
   return {
-    ...body, title: documentKinds[kind], no, createdAt: text(header.created_at), note: text(header.note),
+    ...body, title: kind === 'assignment' ? assignmentTitle(record)
+      : kind === 'production_plan' && header.source_plan_no ? '补料计划' : documentKinds[kind],
+    no, createdAt: text(header.created_at), note: text(header.note),
     qr: new TextEncoder().encode(code).length <= maxQrTextBytes ? code : undefined,
   }
 }

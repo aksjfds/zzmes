@@ -12,7 +12,7 @@ const auth = useAuthStore()
 const accessKey = computed(() => {
   const user = auth.user
   return user && JSON.stringify([user.id, user.role, user.position, user.department_code,
-    user.account_department, user.workshop_codes, user.operation_node_codes, user.permissions])
+    user.account_department, user.workshop_codes, user.operation_node_codes, user.warehouse_codes, user.permissions])
 })
 </script>
 

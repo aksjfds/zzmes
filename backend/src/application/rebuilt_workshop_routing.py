@@ -3,7 +3,7 @@
 from domain.execution_rules import InspectionTarget
 from modules.engineering.node_api import planning_nodes
 from modules.engineering.rebuilt_planning_api import (
-    process_codes_by_set,
+    process_steps_by_set,
     read_published_designs,
 )
 from modules.errors import DomainError
@@ -26,7 +26,7 @@ def execution_configurations(session, task_ids):
     editions = {i: (ctx.product_code, ctx.version, ctx.edition) for i, ctx in contexts.items()}
     designs = read_published_designs(session, set(editions.values()))
     nodes = planning_nodes(session)
-    sets = process_codes_by_set(session, {ctx.task.process_set_id for ctx in contexts.values()
+    sets = process_steps_by_set(session, {ctx.task.process_set_id for ctx in contexts.values()
                                           if ctx.task.process_set_id is not None})
     codes = {code for members in sets.values() for code in members}
     places = process_locations(session, codes, active_only=False) if codes else {}
@@ -61,11 +61,14 @@ def _configuration(context, design, route, nodes, sets, places):
     actual_qc = {(row.node_code, row.item_code): row.operation_node_code for row in main_qc}
     if actual_qc != expected_qc or len(main_qc) != len(expected_qc):
         raise DomainError("execution_qc_task_missing", "主流程质检任务不完整，不能跳过检验")
-    members = ()
+    members = {}
     if task.process_set_id is not None:
         members = sets.get((task.process_set_id, task.product_code, task.department_code))
         if not members:
             raise DomainError("execution_set_missing", "已选工艺路线版本不存在或为空")
+        checks = tuple(members.values())
+        if None in checks[:-1] or (checks[-1] is None) != bool(main_qc):
+            raise DomainError("route_inspection_invalid", "工艺路线的检验配置与主流程不符，请重新配置工艺")
         if any(code not in places or places[code].department_code != task.department_code for code in members):
             raise DomainError("execution_process_missing", "路线内的工艺归属不完整")
     targets = [InspectionTarget(task.id, "process", code, place.workshop_code)
@@ -79,6 +82,6 @@ def _configuration(context, design, route, nodes, sets, places):
     components = design.assemblies.get(task.item_code, ()) if node and node.assembly_code == task.item_code else ()
     if node and node.assembly_code == task.item_code and not components:
         raise DomainError("execution_assembly_bom_missing", "组装节点缺少实际装配体BOM")
-    return ExecutionConfiguration(task, members, tuple(components), tuple(targets), bool(main_qc),
-                                  frozenset(code for code, kind in design.material_kinds.items() if kind == "part"),
+    return ExecutionConfiguration(task, tuple(members), tuple(components), tuple(targets), bool(main_qc),
+                                  inspection_after=tuple(members.values()),
                                   outsource_process=node.outsource_process if node else None)

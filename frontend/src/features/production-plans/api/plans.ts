@@ -4,10 +4,12 @@ import type { ProductEditionKey } from '@/features/process-designer'
 import type { PlanAction, PlanKind, PlanStatus, PreparationOptions, ProductionPlan, PlanItemInput } from '../domain/types'
 
 export type OrderPlanLink = ProductEditionKey & {
+  quantity: number
   frozen: boolean
   order_no: string
   order_item_id: number
   plan_no: string
+  source_plan_no?: string | null
   item_id: number
   status: PlanStatus
 }
@@ -34,14 +36,16 @@ export async function queryPlans(kind: PlanKind, keyword: string, state?: PlanSt
   })).data
 }
 
-export async function queryPlan(kind: PlanKind, plan_no: string) {
-  return (await service.get<{ data: ProductionPlan }>(path(kind) + '/detail', { params: { plan_no } })).data.data
+export async function queryPlan(kind: PlanKind, plan_no: string, dialogSignal?: AbortSignal) {
+  return (await service.get<{ data: ProductionPlan }>(path(kind) + '/detail', {
+    params: { plan_no }, dialogLookup: !!dialogSignal, signal: dialogSignal,
+  })).data.data
 }
 
 export function usePlanCommands() {
   const submit = useCommand()
   return {
-    save(kind: PlanKind, data: { no: string; note: string; items: PlanItemInput[]; order_no?: string }, plan?: ProductionPlan) {
+    save(kind: PlanKind, data: { no: string; note: string; items: PlanItemInput[]; order_no?: string; source_plan_no?: string }, plan?: ProductionPlan) {
       if (!plan) return submit('post', path(kind), data)
       return submit('put', path(kind) + '/detail', {
         items: data.items, note: data.note, expected_revision: plan.revision,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { assignmentLabel } from '../api/operations'
 import { quantityIssue, totalIssue } from '@/shared/feedback/quantityMessage'
 import { DialogFieldGrid, DialogQuantity, OperationDialog } from '@/shared/dialog'
 import { warnInput } from '@/shared/feedback/actionMessage'
@@ -68,7 +69,7 @@ function preview() {
     return false
   }
   return inspectionPreview(job.material, job.quantity, destination.qc_node_code, [
-    [job.kind === 'repair' ? '返修单' : '派工单', job.no],
+    [job.kind === 'repair' ? '返修单' : assignmentLabel(job.material.operation_node_code), job.no],
     ['工艺', job.process_name],
     [job.material.operation_node_code === 'OP-OUTSOURCE' ? '加工商' : '工人', job.worker_name],
   ])
@@ -100,7 +101,7 @@ async function submit() {
 <template>
   <OperationDialog :section="targets.length ? inspectionLabel + '信息' : '判定数量'"
     :summary="summary" :preview="targets.length ? preview : undefined" :disabled="!!inputIssue"
-    :model-value="true" :title="(qc ? '录入结果' : targets.length ? inspectionLabel : '录入')" @closed="emit('close')" :busy="saving">
+    :model-value="true" :title="(qc ? '录入结果' : targets.length ? inspectionLabel : '自检录入')" @closed="emit('close')" :busy="saving">
     <ElForm @submit.prevent @input="error = ''" @change="error = ''" :disabled="saving" label-position="top">
       <ElButton v-if="!targets.length" type="primary" plain @click="passAll">全部合格</ElButton>
       <DialogFieldGrid :class="{ results: !targets.length }">
@@ -108,9 +109,9 @@ async function submit() {
           <ElInputNumber v-model="hours" :controls="false" placeholder="小时" />
         </ElFormItem>
         <ElFormItem v-if="targets.length" :label="inspectionLabel + '任务'">
-          <ElSelect v-model="target">
+          <ElSelect v-model="target" :disabled="targets.length === 1">
             <ElOption v-for="(option, index) in targets" :key="index" :value="index"
-              :label="[index + 1, operationName(option.qc_node_code), option.workshop_code].join(' · ')" />
+              :label="targets.length === 1 ? operationName(option.qc_node_code) : [index + 1, operationName(option.qc_node_code)].join(' · ')" />
           </ElSelect>
         </ElFormItem>
         <template v-if="!targets.length">

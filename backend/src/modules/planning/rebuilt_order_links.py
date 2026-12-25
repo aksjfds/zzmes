@@ -13,8 +13,10 @@ def list_order_plan_links(session: Session, order_numbers: Collection[str]) -> d
     statement = (
         select(
             ProductionPlan.order_no, ProductionPlan.no.label('plan_no'), ProductionPlan.status,
+            ProductionPlan.source_plan_no,
             ProductionPlanItem.id.label("item_id"), ProductionPlanItem.order_item_id, ProductionPlanItem.frozen,
             ProductionPlanItem.product_code, ProductionPlanItem.version, ProductionPlanItem.edition,
+            ProductionPlanItem.quantity,
         ).select_from(ProductionPlan)
         .join(ProductionPlanItem, ProductionPlanItem.plan_no == ProductionPlan.no)
         .where(ProductionPlan.order_no.in_(sorted(set(order_numbers))))

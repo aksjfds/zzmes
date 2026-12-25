@@ -43,6 +43,7 @@ class ProcessRepair(RepairReceipt):
 
 
 class ActiveRepair(PlanContract):
+    can_record: bool
     no: str
     kind: Literal["repair"]
     repair_mode: Literal["main", "process", "direct"]
@@ -106,6 +107,7 @@ class DispatchMaterialList(PlanContract):
 
 
 class DispatchExecution(PlanContract):
+    can_record: bool
     process_workshop: str | None
     inspection_targets: list[InspectionTargetRow] | None = None
     repair_quantity: Quantity | None = None
@@ -335,7 +337,17 @@ class SourceList(PlanContract):
     converts_components: bool = False
 
 
+class ReplacementOption(PlanContract):
+    stock_id: RowId
+    item_code: str
+    item_name: str
+    available_quantity: Quantity
+    unit_usage: Quantity
+
+
 class RepairSourceList(SourceList):
+    replacement_options: list[ReplacementOption]
+    original_process_group_code: str | None
     original_worker_code: str | None
     original_worker_name: str | None
     original_process_name: str | None

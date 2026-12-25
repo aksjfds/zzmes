@@ -3,7 +3,7 @@
 from collections import defaultdict
 
 from domain import permissions as p
-from domain.material_moves import FINISHED_WAREHOUSES, handoff_state
+from domain.material_moves import FINISHED_WAREHOUSES, handoff_state, warehouse_purpose
 from sqlalchemy import and_, func, or_, select
 
 from modules.customer_orders.rebuilt_order_api import order_statuses
@@ -20,6 +20,7 @@ from modules.planning.persistence_rebuilt_execution import (
     InspectionResult,
     OperationTask,
     ProcessingRecord,
+    Repair,
 )
 from modules.planning.persistence_rebuilt_inventory import (
     MaterialMove,
@@ -27,6 +28,7 @@ from modules.planning.persistence_rebuilt_inventory import (
     MaterialRequest,
     MaterialRequestItem,
     Stock,
+    StockInDocumentItem,
     StockInOperation,
     StockInWarehouse,
     StockProgress,
@@ -48,6 +50,7 @@ from modules.planning.rebuilt_operation_access import (
 )
 from modules.planning.rebuilt_plan_queries import task_plan_statement
 from modules.planning.rebuilt_stock_keys import BalanceRef
+from modules.planning.rebuilt_warehouse_scope import allowed_bin
 from modules.planning.rebuilt_stock_progress import read_stock_progress
 
 
@@ -62,8 +65,9 @@ def list_bins(session, actor):
                             p.QC_IN, p.QC_SCRAP, p.SCRAP_IN, p.SALES_STOCK)
     bins = select(WarehouseBin).order_by(WarehouseBin.code)
     if actor.department_code == "warehouse":
-        bins = bins.where(WarehouseBin.department_code == actor.department_code)
-    return {"data": [{"code": row.code, "name": row.name, "department_code": row.department_code}
+        bins = bins.where(WarehouseBin.department_code == actor.department_code, allowed_bin(actor, WarehouseBin.code))
+    return {"data": [{"code": row.code, "name": row.name, "department_code": row.department_code,
+                      "purpose": warehouse_purpose(row.code)}
                      for row in session.scalars(bins)]}
 
 
@@ -121,6 +125,7 @@ def list_warehouse_stock(session, actor, *, page_number=None, after_id, limit, w
         labels.c.item_code == Stock.item_code,
     )).join(WarehouseBin, WarehouseBin.code == StockInWarehouse.warehouse_code).where(
         StockInWarehouse.quantity > 0,
+        allowed_bin(actor, StockInWarehouse.warehouse_code),
     )
     if task is not None:
         task_state = task_plan_statement(OperationTask.id).where(OperationTask.id == task.id).subquery()
@@ -247,6 +252,7 @@ def request_scope(session, actor):
         return False
     source = select(WarehouseBin.code).where(
         WarehouseBin.code == MaterialRequest.warehouse_code, WarehouseBin.department_code == actor.department_code,
+        allowed_bin(actor, WarehouseBin.code),
     ).exists()
     target = select(OperationTask.id).where(OperationTask.id == MaterialRequest.target_task_id,
                                              _task_scope(session, actor)).exists()
@@ -254,9 +260,8 @@ def request_scope(session, actor):
 
 
 def _cancelable_requests(session, actor, heads, targets):
-    required = {p.REQUEST_CREATE, p.LEDGER_VIEW, p.LEDGER_REVERSE}
-    if (actor.actor_role != "production" or actor.position not in {"supervisor", "clerk"}
-            or not required.issubset(actor.permissions)):
+    required = {p.REQUEST_CREATE, p.LEDGER_VIEW}
+    if actor.actor_role != "production" or not required.issubset(actor.permissions):
         return set()
     nodes = permitted_nodes(session, actor.scope)
     candidates = {}
@@ -264,7 +269,7 @@ def _cancelable_requests(session, actor, heads, targets):
         task = targets[row.target_task_id]
         if (task.department_code == actor.department_code and task.status == "published"
                 and (nodes is None or task.operation_node_code in nodes)
-                and (actor.position == "supervisor" or row.created_by == actor.actor_id)):
+                and p.may_reverse(actor, row.created_by)):
             candidates[row.no] = task.order_no
     if not candidates:
         return set()
@@ -289,19 +294,21 @@ def _request_rows(session, actor, heads):
     labels = material_labels_projection()
     lines = select(
         MaterialRequestItem, Stock.product_code, labels.c.product_name, Stock.version, Stock.edition,
-        Stock.item_code, labels.c.item_name,
+        Stock.item_code, labels.c.item_name, MaterialMoveLine.quantity,
     ).join_from(
         MaterialRequestItem, StockInWarehouse, StockInWarehouse.id == MaterialRequestItem.stock_in_warehouse_id,
-    ).join(Stock, Stock.id == StockInWarehouse.stock_id).join(labels, and_(
+    ).outerjoin(MaterialMoveLine, and_(
+        MaterialMoveLine.request_item_id == MaterialRequestItem.id, MaterialMoveLine.reversed_by.is_(None),
+    )).join(Stock, Stock.id == StockInWarehouse.stock_id).join(labels, and_(
         labels.c.product_code == Stock.product_code, labels.c.version == Stock.version,
         labels.c.item_code == Stock.item_code,
     )).where(MaterialRequestItem.request_no.in_(numbers)).order_by(MaterialRequestItem.line_no)
-    for item, product_code, product_name, version, edition, code, name in session.execute(lines):
+    for item, product_code, product_name, version, edition, code, name, issued in session.execute(lines):
         items[item.request_no].append({
             "product_name": product_name, "version": version, "edition": edition,
             "product_code": product_code, "item_code": code, "item_name": name,
             "id": item.id, "line_no": item.line_no, "stock_in_warehouse_id": item.stock_in_warehouse_id,
-            "quantity": item.quantity,
+            "quantity": item.quantity, "issued_quantity": issued,
         })
     moves = select(MaterialMove.request_no, MaterialMove.no, MaterialMove.received_at).where(
         MaterialMove.request_no.in_(numbers),
@@ -341,7 +348,8 @@ def list_requests(session, actor, *, page_number=None, before_no, limit, pending
             WarehouseBin.department_code == actor.department_code,
         )
         if actor.department_code == "warehouse":
-            query = query.where(OperationTask.department_code != actor.department_code)
+            query = query.where(OperationTask.department_code != actor.department_code,
+                                allowed_bin(actor, MaterialRequest.warehouse_code))
     else:
         query = select(MaterialRequest).where(request_scope(session, actor))
     if pending_only:
@@ -354,12 +362,42 @@ def list_requests(session, actor, *, page_number=None, before_no, limit, pending
             "total": total, "next_before_no": rows[limit - 1].no if len(rows) > limit else None}
 
 
+def repair_scrap_sender(session, actor):
+    shops = covered_workshop_codes(session, actor.scope)
+    processes = staff_labels_projection("processes")
+    return select(StockInDocumentItem.id).select_from(StockInDocumentItem).join(
+        OperationLedgerLine, OperationLedgerLine.id == StockInDocumentItem.source_ledger_line_id,
+    ).join(Repair, Repair.created_ledger_no == OperationLedgerLine.ledger_no).join(
+        OperationTask, OperationTask.id == Repair.task_id,
+    ).join(processes, processes.c.code == Repair.process_code).where(
+        StockInDocumentItem.move_line_id == MaterialMoveLine.id,
+        OperationTask.department_code == "assembly", _task_scope(session, actor),
+        shared_worker_scope(actor.department_code, shops, Repair.process_code, Repair.worker_code),
+        staff_scope(processes.c, actor.department_code, shops),
+    ).correlate(MaterialMoveLine).exists()
+
+
 def handoff_scope(session, actor, *, side=None):
     if actor.actor_role == "planner":
         return True
     if actor.actor_role != "production":
         return False
     line = MaterialMoveLine
+    if actor.department_code == "warehouse":
+        # Require access to every line before returning the complete document.
+        source = select(StockInWarehouse.id).join(
+            WarehouseBin, WarehouseBin.code == StockInWarehouse.warehouse_code,
+        ).where(StockInWarehouse.id == line.source_stock_in_warehouse_id,
+                WarehouseBin.department_code == "warehouse", allowed_bin(actor, WarehouseBin.code)).correlate(line).exists()
+        target = select(WarehouseBin.code).where(
+            WarehouseBin.code == line.target_warehouse_code, WarehouseBin.department_code == "warehouse",
+            allowed_bin(actor, WarehouseBin.code),
+        ).correlate(line).exists()
+        lines = select(line.id).where(line.move_no == MaterialMove.no).correlate(MaterialMove)
+        sender = and_(MaterialMove.from_department_code == "warehouse", ~lines.where(~source).exists())
+        receiver = and_(MaterialMove.sent_at.is_not(None), MaterialMove.to_department_code == "warehouse",
+                        ~lines.where(~target).exists())
+        return and_(lines.exists(), {"sender": sender, "receiver": receiver, None: or_(sender, receiver)}[side])
     target_task = select(OperationTask.id).where(OperationTask.id == line.target_task_id,
                                                 _task_scope(session, actor)).exists()
     target_bin = select(WarehouseBin.code).where(
@@ -394,6 +432,9 @@ def handoff_scope(session, actor, *, side=None):
                     and_(Assignment.task_id == OperationTask.id,
                          shared_worker_scope(actor.department_code, shops, Assignment.process_code, Assignment.worker_code),
                          staff_scope(processes.c, actor.department_code, shops)))).exists()
+    if actor.department_code == "assembly":
+        source_operation = or_(source_operation, and_(MaterialMove.move_type == "scrap_in",
+                                                      repair_scrap_sender(session, actor)))
     sender = and_(MaterialMove.from_department_code == actor.department_code, or_(source_operation, source_bin))
     receiver = and_(MaterialMove.sent_at.is_not(None), MaterialMove.to_department_code == actor.department_code,
                     or_(target_task, target_bin))

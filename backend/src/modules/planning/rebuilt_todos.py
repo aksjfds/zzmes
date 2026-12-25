@@ -16,7 +16,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import aliased
 
 from modules.customer_orders.rebuilt_order_api import order_dates_projection
-from modules.engineering.rebuilt_planning_api import route_edge_references
+from modules.engineering.rebuilt_planning_api import process_set_members_projection, route_edge_references
 from modules.errors import DomainError
 from modules.planning.rebuilt_document_feed import returned_quantity
 from modules.planning.rebuilt_read_paging import read_list_page
@@ -42,6 +42,7 @@ from modules.planning.persistence_rebuilt_ledger import OperationLedgerLine
 from modules.planning.rebuilt_plan_queries import task_plan_statement
 from modules.planning.rebuilt_progress_facts import dispatch_facts
 from modules.planning.rebuilt_record_scope import handoff_visibility, inspection_visibility, record_visibility
+from modules.planning.rebuilt_warehouse_scope import allowed_bin
 from modules.planning.rebuilt_shipment_queries import shipment_visibility
 
 
@@ -88,6 +89,7 @@ def _requests(session, actor, tasks):
         WarehouseBin, WarehouseBin.code == request.warehouse_code,
     ).where(
         WarehouseBin.department_code == actor.department_code, tasks.c.status == "published", ~tasks.c.frozen,
+        allowed_bin(actor, WarehouseBin.code),
         ~select(MaterialMove.no).where(MaterialMove.request_no == request.no).exists(),
     )]
 
@@ -124,15 +126,23 @@ def _completed_material(facts, actor):
 
 def _execution(session, actor, tasks):
     facts = dispatch_facts()
+    steps = process_set_members_projection()
+    unrouted = OperationTask.process_set_id.is_(None)
+    self_check = steps.c.inspection_after == "self"
+    process_check = steps.c.inspection_after != "self"
+    main_check = and_(steps.c.process_set_id.is_not(None), steps.c.inspection_after.is_(None))
     queries = []
     direct = select(Repair.no).join(
         InspectionResult, InspectionResult.no == Repair.source_inspection_result_no,
     ).where(Repair.no == facts.c.record_no, InspectionResult.inspection_no.is_(None)).exists()
     submit = or_(
-        and_(facts.c.record_kind == "assignment", p.GRIND_RESULT in actor.permissions
-             or p.GRIND_ISSUE in actor.permissions),
+        and_(facts.c.record_kind == "assignment", or_(
+            and_(or_(unrouted, self_check), p.GRIND_RESULT in actor.permissions),
+            and_(or_(unrouted, process_check), p.GRIND_ISSUE in actor.permissions),
+            and_(main_check, p.MAIN_INSPECTION in actor.permissions),
+        )),
         and_(facts.c.record_kind == "repair", or_(
-            and_(facts.c.assignment_no.is_not(None), p.REPAIR_RESULT in actor.permissions),
+            and_(facts.c.assignment_no.is_not(None), or_(unrouted, direct), p.REPAIR_RESULT in actor.permissions),
             and_(~direct, p.REPAIR_RETURN in actor.permissions),
         )),
     )
@@ -140,7 +150,9 @@ def _execution(session, actor, tasks):
         case((facts.c.record_kind == "repair", "submit_repair"), else_="submit_assignment").label("action"),
         facts.c.record_kind, facts.c.record_no, facts.c.quantity, facts.c.created_at.label("occurred_at"),
         facts.c.task_id,
-    ).where(facts.c.inspection_no.is_(None), facts.c.inspection_result_no.is_(None), submit,
+    ).join(OperationTask, OperationTask.id == facts.c.task_id).outerjoin(steps, and_(
+        steps.c.process_set_id == OperationTask.process_set_id, steps.c.process_code == facts.c.process_code,
+    )).where(facts.c.inspection_no.is_(None), facts.c.inspection_result_no.is_(None), submit,
             record_visibility(session, actor, facts.c.record_kind, facts.c.record_no))
     queries.append(query)
     if actor.department_code == "qc" and p.QC_ASSIGN in actor.permissions:

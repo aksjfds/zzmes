@@ -10,6 +10,7 @@ from modules.identity.api import (
     update_account_permissions,
     update_account_state,
 )
+from modules.planning.api import warehouse_choices
 from schemas.user import (
     AccountDirectory,
     AccountPermissionsUpdate,
@@ -26,12 +27,12 @@ AdministratorWrite = Annotated[dict, Depends(require_any_permission(ADMIN_ACCOUN
 
 @router.get('', response_model=AccountDirectory)
 def directory(_: Administrator):
-    return account_directory()
+    return account_directory(warehouse_choices)
 
 
 @router.post('', status_code=201, response_model=ManagedAccount)
-def create(payload: DepartmentAccountCreate, _: AdministratorWrite):
-    return create_account(payload)
+def create(payload: DepartmentAccountCreate, operator: AdministratorWrite):
+    return create_account(payload, operator['id'], warehouse_choices)
 
 
 @router.put('/{account_id}', response_model=ManagedAccount)
@@ -45,5 +46,5 @@ def state(account_id: int, payload: AccountStateUpdate, _: AdministratorWrite):
 
 
 @router.put('/{account_id}/permissions', response_model=ManagedAccount)
-def permissions(account_id: int, payload: AccountPermissionsUpdate, _: AdministratorWrite):
-    return update_account_permissions(account_id, payload)
+def permissions(account_id: int, payload: AccountPermissionsUpdate, operator: AdministratorWrite):
+    return update_account_permissions(account_id, payload, operator['id'], warehouse_choices)

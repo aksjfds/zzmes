@@ -18,10 +18,10 @@ from modules.organization.planning_catalog import (
 from modules.planning.persistence_rebuilt_execution import (
     Assignment,
     AssignmentItem,
+    Inspection,
     InspectionResult,
     OperationTask,
     Repair,
-    RepairItem,
     RepairSource,
 )
 from modules.planning.persistence_rebuilt_inventory import (
@@ -40,6 +40,7 @@ from modules.planning.rebuilt_execution_facts import (
 )
 from modules.planning.rebuilt_execution_materials import move_sources
 from modules.planning.rebuilt_material_facts import fifo_groups
+from modules.planning.rebuilt_replacements import record_replacements, replacement_sources
 from modules.planning.rebuilt_operation_access import (
     require_assignment_access,
     require_task_access,
@@ -172,6 +173,8 @@ def repair_receipt_sources(session, result):
 def create_repair(session, journal, actor, binding, config, payload):
     result = found(session, InspectionResult, binding.result_no)
     assignment, _, task = execution_rows(session, binding)
+    if assignment and result.inspection_no and found(session, Inspection, result.inspection_no).inspection_type == "main":
+        assignment = None
     if assignment:
         require_assignment_access(session, actor, task, assignment, p.REPAIR_ASSIGN)
         if payload.process_code and payload.process_code != assignment.process_code:
@@ -192,19 +195,10 @@ def create_repair(session, journal, actor, binding, config, payload):
         if (balance.department_code != task.department_code or balance.work_status != "pending_repair"
                 or balance.processing_worker_code is not None or balance.inspection_worker_code is not None):
             raise DomainError("repair_source_not_ready", "返修料尚未接收或已被使用")
-    extra_stocks = stock_rows(session, [item.stock_id for item in payload.extra_items])
-    for item in payload.extra_items:
-        stock = extra_stocks.get(item.stock_id)
-        if stock is None or (stock.product_code, stock.version, stock.edition) != (
-            task.product_code, task.version, task.edition,
-        ):
-            raise DomainError("repair_extra_item_invalid", "额外配件须属于本产品版本版号")
-        # Actual part membership is supplied from the protected engineering configuration.
-        if stock.item_code not in config.part_codes:
-            raise DomainError("repair_extra_item_invalid", "返修额外投入只能记录实际配件")
+    replacements = replacement_sources(session, task, config, payload)
     number = f"R-{journal.no}"
     journal.record("repair", number)
-    session.add(Repair(no=number, **fact_values(journal, actor), assignment_no=binding.assignment_no,
+    session.add(Repair(no=number, **fact_values(journal, actor), assignment_no=assignment.no if assignment else None,
                        task_id=task.id, output_stock_id=result.stock_id, process_code=process_code,
                        source_inspection_result_no=result.no, worker_code=payload.worker_code, quantity=quantity))
     session.flush()
@@ -214,9 +208,10 @@ def create_repair(session, journal, actor, binding, config, payload):
     session.add_all([RepairSource(repair_no=number, line_no=index, source_stock_in_operation_id=balance_id,
                                  quantity=quantity)
                      for index, (balance_id, quantity) in enumerate(sorted(per_balance.items()), 1)])
-    session.add_all([RepairItem(repair_no=number, line_no=index, stock_id=item.stock_id, quantity=item.quantity)
-                     for index, item in enumerate(payload.extra_items, 1)])
+    record_replacements(session, number, replacements)
     targets = [operation_key(source.balance, processing_worker_code=payload.worker_code, work_status="processing") for source in sources]
-    lines, _ = move_sources(sources, targets)
+    targets.extend(operation_key(source.balance, work_status="pending_scrap", quality_status="scrap")
+                   for source in replacements)
+    lines, _ = move_sources((*sources, *replacements), targets)
     journal.post(PostingBatch(materials=lines))
     return outcome("repair", number, task.id, quantity)
