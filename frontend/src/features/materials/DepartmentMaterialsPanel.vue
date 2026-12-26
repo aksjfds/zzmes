@@ -46,7 +46,7 @@ type Material = TransferMaterial & {
   document_no: string | null; work_status: string | null; quality_status: string; quantity: number
   completed_processes: { process_name: string }[]
 }
-type MaterialSummary = Pick<Material, 'id' | 'item_code' | 'item_name' | 'product_name' | 'product_code' | 'version' | 'edition' | 'quantity'>
+type MaterialSummary = Pick<Material, 'id' | 'item_code' | 'item_name' | 'product_name' | 'product_code' | 'finishing_code' | 'version' | 'quantity'>
 const props = defineProps<{ departmentCode: string }>()
 const isWarehouse = props.departmentCode === 'warehouse'
 const auth = useAuthStore()
@@ -128,7 +128,7 @@ watch(location, () => {
   keyword.value = ''
 })
 const visibleRows = computed(() => localFilter(rows.value, keyword.value, [
-  'plan_no', 'product_code', 'product_name', 'version', 'edition', 'item_code', 'item_name', 'document_no', 'warehouse_name', 'warehouse_code',
+  'plan_no', 'product_code', 'product_name', 'finishing_code', 'version', 'item_code', 'item_name', 'document_no', 'warehouse_name', 'warehouse_code',
   'source_warehouse_name', 'target_warehouse_name',
 ]))
 </script>

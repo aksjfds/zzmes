@@ -1,7 +1,7 @@
 import type { ProductionOperation } from '@/features/organization'
 import { outsourceNodeLabel, outsourceProcessOf } from '@/shared/outsourcing/processes'
 import { PROCESS_FLOW_SCHEMA_VERSION, type FlowNode, type InspectionType } from '@/shared/process-flow/types'
-import type { ProcessFlow, ProductEditionDetail, ProductRoute, RouteNode } from './types'
+import type { ProcessFlow, ProductVersionDetail, ProductRoute, RouteNode } from './types'
 
 export const inspectionCodes: Record<InspectionType, string> = {
   IQC: 'OP-QC-IQC', IPQC: 'OP-QC-IPQC', FQC: 'OP-QC-FQC', OQC: 'OP-QC-OQC', 线检: 'OP-QC-LINE',
@@ -70,7 +70,7 @@ function canvasNode(node: RouteNode, names: Map<string, string>): FlowNode {
   }
 }
 
-export function toCanvas(product: ProductEditionDetail): ProcessFlow {
+export function toCanvas(product: ProductVersionDetail): ProcessFlow {
   const names = new Map(product.bom_items.map(item => [item.part_code, item.part_name]))
   return {
     schema_version: PROCESS_FLOW_SCHEMA_VERSION,

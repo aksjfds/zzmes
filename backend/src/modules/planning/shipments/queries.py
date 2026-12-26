@@ -57,7 +57,7 @@ def shipment_rows(session, heads):
     lines = defaultdict(list)
     query = shipment_line_query(order_numbers).where(SalesShipmentLine.shipment_no.in_([head.no for head in heads]))
     fields = ("id", "line_no", "order_item_id", "order_line_no", "customer_product_code", "warehouse_name",
-              "product_code", "version", "edition", "stock_in_warehouse_id", "quantity")
+              "product_code", "finishing_code", "version", "stock_in_warehouse_id", "quantity")
     for row in session.execute(query).mappings():
         lines[row["shipment_no"]].append({field: row[field] for field in fields})
     return [{**{field: getattr(head, field) for field in (

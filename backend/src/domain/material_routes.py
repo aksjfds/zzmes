@@ -79,7 +79,7 @@ class MaterialRoutes:
                 key = entry.entry_point_code, item_code
                 if key in self.outgoing:
                     return key
-        raise DomainViolation("material_entry_mismatch", "该物料不属于所选版号的入库点", "entry_point_code",
+        raise DomainViolation("material_entry_mismatch", "该物料不属于所选版本的入库点", "entry_point_code",
                               entry.entry_point_code, status_code=409)
 
     def eligible_stock_tasks(self, entry: MaterialEntry, item_code: str) -> frozenset[RouteKey]:

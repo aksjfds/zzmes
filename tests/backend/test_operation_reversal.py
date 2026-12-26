@@ -976,7 +976,7 @@ def check_shipment(session, task_id):
     items = lock_order_items(session, order.order_no, [item_id])
     item = items[item_id]
     qty = item.quantity - item.delivered_quantity
-    key = task.product_code, task.version, task.edition
+    key = task.product_code, task.finishing_code, task.version
     kinds = {key: read_published_design(session, key).material_kinds}
 
     first_qty = max(1, qty // 2)

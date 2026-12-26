@@ -6,12 +6,13 @@ from domain.outsourcing import OutsourceProcess
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ProductCode = Annotated[str, Field(min_length=1, max_length=200)]
-Version = Annotated[str, Field(min_length=1, max_length=100)]
-Edition = Annotated[str, Field(pattern=r'^[0-9]{2,}$', max_length=100)]
+FinishingName = Annotated[str, Field(min_length=1, max_length=100)]
+FinishingCode = Annotated[str, Field(min_length=1, max_length=100)]
+Version = Annotated[str, Field(pattern=r'^[0-9]{2,}$', max_length=100)]
 ElementCode = Annotated[str, Field(min_length=1, max_length=100)]
 AssemblyCode = Annotated[str, Field(min_length=1, max_length=256)]
 ProductName = Annotated[str, Field(min_length=1, max_length=200)]
-EditionState = Literal['draft', 'published']
+VersionState = Literal['draft', 'published']
 UsageQuantity = Annotated[int, Field(strict=True, gt=0, le=9007199254740991)]
 
 
@@ -86,7 +87,8 @@ class ProductMappingPayload(EngineeringContract):
 class CustomerCodeMatchResponse(ProductMappingPayload):
     product_code: ProductCode
     product_name: ProductName
-    version: Version
+    finishing_code: FinishingCode
+    finishing_name: FinishingName
 
 
 class EngineeringCustomerCodeSearchEnvelope(EngineeringContract):
@@ -100,26 +102,29 @@ class RevisionPayload(EngineeringContract):
 class CreateProductPayload(EngineeringContract):
     product_code: ProductCode
     product_name: ProductName
-    version: Version
-    edition: Edition = '01'
+    finishing_code: FinishingCode
+    finishing_name: FinishingName
+    version: Version = '01'
     bom_items: list[BomItemPayload] = Field(min_length=1, max_length=1000)
     customer_codes: list[ProductMappingPayload] = Field(default_factory=list, max_length=1000)
 
 
 class UpdateProductPayload(RevisionPayload):
     product_name: ProductName
+    finishing_name: FinishingName
+
+
+class CreateFinishingPayload(RevisionPayload):
+    finishing_code: FinishingCode
+    finishing_name: FinishingName
+    version: Version = '01'
+    source_finishing_code: FinishingCode
+    source_version: Version
 
 
 class CreateVersionPayload(RevisionPayload):
     version: Version
-    edition: Edition = '01'
-    source_version: Version
-    source_edition: Edition
-
-
-class CreateEditionPayload(RevisionPayload):
-    edition: Edition
-    source_edition: Edition | None = None
+    source_version: Version | None = None
 
 
 class ReplaceBomPayload(RevisionPayload):
@@ -140,11 +145,12 @@ class AssemblyLabelUpdate(EngineeringContract):
     assembly_code: AssemblyCode
     new_assembly_code: AssemblyCode | None = None
     assembly_name: str | None = Field(default=None, min_length=1, max_length=500)
+    remark: str | None = Field(default=None, max_length=1000)
 
     @model_validator(mode='after')
     def require_label_change(self):
-        if self.new_assembly_code is None and self.assembly_name is None:
-            raise ValueError('请填写装配体厂编或名称')
+        if self.new_assembly_code is None and self.assembly_name is None and 'remark' not in self.model_fields_set:
+            raise ValueError('请填写装配体厂编、名称或备注')
         return self
 
 
@@ -152,22 +158,23 @@ class UpdateAssemblyLabelsPayload(RevisionPayload):
     items: list[AssemblyLabelUpdate] = Field(min_length=1, max_length=500)
 
 
-class PublishEditionPayload(RevisionPayload):
+class PublishVersionPayload(RevisionPayload):
     pass
 
 
-class EditionSummaryResponse(EngineeringContract):
+class VersionSummaryResponse(EngineeringContract):
     product_code: ProductCode
+    finishing_code: FinishingCode
+    finishing_name: FinishingName
     version: Version
-    edition: Edition
-    state: EditionState
+    state: VersionState
 
 
-class EditionsEnvelope(EngineeringContract):
-    data: list[EditionSummaryResponse]
+class VersionsEnvelope(EngineeringContract):
+    data: list[VersionSummaryResponse]
 
 
-class ProductSummaryResponse(EditionSummaryResponse):
+class ProductSummaryResponse(VersionSummaryResponse):
     product_name: ProductName
     revision: int
     created_at: datetime
@@ -182,6 +189,7 @@ class AssemblyChildResponse(EngineeringContract):
 
 
 class AssemblyBomResponse(AssemblyLabelPayload):
+    remark: str | None = None
     components: list[AssemblyChildResponse]
 
 

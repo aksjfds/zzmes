@@ -4,10 +4,10 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Protocol
 
-from domain.edition_routes import (
+from domain.version_routes import (
     ENTRY_NODES,
     AssemblyChild,
-    validate_edition_route,
+    validate_version_route,
 )
 from domain.errors import DomainViolation
 from domain.production_operations import QC_NODES
@@ -110,7 +110,7 @@ def _quantity(quantity: int, *, node_code: str | None = None) -> int:
 
 
 def _validated_graph(design: RouteDesign, targets: TargetRegistry) -> _Graph:
-    assemblies = validate_edition_route(
+    assemblies = validate_version_route(
         design.nodes,
         design.edges,
         part_quantities=design.part_quantities,
@@ -122,15 +122,15 @@ def _validated_graph(design: RouteDesign, targets: TargetRegistry) -> _Graph:
         for number, children in design.assemblies.items()
     }
     if assemblies != saved_assemblies:
-        raise DomainViolation("plan_assembly_bom_mismatch", "所选版号的流程与版本装配体 BOM 不一致", "edition")
+        raise DomainViolation("plan_assembly_bom_mismatch", "所选版本的流程与该表面效果的装配体 BOM 不一致", "version")
     for kind, materials in (("part", design.part_quantities), ("assembly", assemblies)):
         if missing := sorted(number for number in materials if design.material_kinds.get(number) != kind):
-            raise DomainViolation("plan_material_missing", "所选版本缺少有效的物料档案", "edition", missing[0])
+            raise DomainViolation("plan_material_missing", "所选版本缺少有效的物料档案", "version", missing[0])
 
     nodes = {node.code: node for node in design.nodes}
     for node in nodes.values():
         if node.operation_node_code in ENTRY_NODES and design.entry_points.get(node.code) != node.operation_node_code:
-            raise DomainViolation("plan_entry_point_missing", "所选版号缺少正式入库点", "edition", node.code)
+            raise DomainViolation("plan_entry_point_missing", "所选版本缺少正式入库点", "version", node.code)
     edges = defaultdict(set)
     for edge in design.edges:
         edges[edge.source_node_code].add(edge.target_node_code)
@@ -140,7 +140,7 @@ def _validated_graph(design: RouteDesign, targets: TargetRegistry) -> _Graph:
 def _work_task(node: RouteNode, material: str, quantity: int, targets: TargetRegistry, item_kind: str) -> TaskSpec:
     operation = node.operation_node_code
     if operation is None or operation in ENTRY_NODES:
-        raise DomainViolation("plan_operation_invalid", "该路线节点无法生成工序任务", "edition", node.code)
+        raise DomainViolation("plan_operation_invalid", "该路线节点无法生成工序任务", "version", node.code)
     target = targets[operation]
     return TaskSpec(node.code, operation, target.department_code, material, item_kind,
                     _quantity(quantity, node_code=node.code))
@@ -183,15 +183,15 @@ def complete_product_materials(design: RouteDesign, material_numbers: Iterable[s
 
 def _require_finished_output(design: RouteDesign, graph: _Graph, states: Mapping[RouteKey, tuple[RouteKey, ...]]) -> None:
     if tuple(design.material_kinds.values()).count("finished") != 1:
-        raise DomainViolation("plan_finished_material_missing", "所选版本缺少成品档案", "edition")
+        raise DomainViolation("plan_finished_material_missing", "所选版本缺少成品档案", "version")
     terminals = [(node_code, material) for node_code, material in states if graph.nodes[node_code].operation_node_code == "OP-FINISHED"]
     if not terminals:
-        raise DomainViolation("plan_finished_entry_missing", "成品生产需要一条可到达的成品入库路线", "edition")
+        raise DomainViolation("plan_finished_entry_missing", "成品生产需要一条可到达的成品入库路线", "version")
     complete = complete_product_materials(design, (material for _, material in terminals))
     for node_code, material in terminals:
         if material not in complete or design.material_kinds.get(material) != 'assembly':
             raise DomainViolation("plan_finished_material_incomplete", "送成品入库的最终装配体必须覆盖全部配件 BOM",
-                                  "edition", node_code)
+                                  "version", node_code)
 
 
 def _task_successors(

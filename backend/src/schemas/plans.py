@@ -6,11 +6,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from schemas.customer_orders import OrderStatus
 from schemas.engineering import (
-    Edition,
+    Version,
     ElementCode,
     ProductCode,
     RouteScopeChoice,
-    Version,
+    FinishingCode,
 )
 
 PlanKind = Literal["production", "stocking"]
@@ -26,13 +26,13 @@ class PlanContract(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
-class EditionSelection(PlanContract):
+class VersionSelection(PlanContract):
     product_code: ProductCode
+    finishing_code: FinishingCode
     version: Version
-    edition: Edition
 
 
-class PlanItemInput(EditionSelection):
+class PlanItemInput(VersionSelection):
     quantity: Quantity
 
 
@@ -178,7 +178,7 @@ class PlanListEnvelope(PlanContract):
     next_before_no: str | None
 
 
-class OrderPlanLink(EditionSelection):
+class OrderPlanLink(VersionSelection):
     source_plan_no: str | None = None
     quantity: int
     frozen: bool
@@ -224,7 +224,7 @@ class TaskProcessSet(PlanContract):
     process_names: list[str]
 
 
-class OperationTaskData(EditionSelection):
+class OperationTaskData(VersionSelection):
     upstream: list[str]
     downstream: list[str]
     supports_process_set: bool

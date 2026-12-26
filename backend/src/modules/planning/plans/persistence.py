@@ -120,28 +120,28 @@ class ProductionPlanItem(Base):
             name="fk_production_plan_item_order_item_id_order_no",
         ),
         ForeignKeyConstraint(
-            ["product_code","version","edition"],
-            ["product_edition.product_code","product_edition.version","product_edition.edition"],
-            name="fk_production_plan_item_product_code_version_edition",
+            ["product_code","finishing_code","version"],
+            ["product_version.product_code","product_version.finishing_code","product_version.version"],
+            name="fk_production_plan_item_product_code_finishing_code_version",
         ),
         UniqueConstraint(
             "id",
             "product_code",
+            "finishing_code",
             "version",
-            "edition",
-            name="uq_production_plan_item_id_product_code_version_edition",
+            name="uq_production_plan_item_id_product_code_finishing_code_version",
         ),
         UniqueConstraint(
             "plan_no",
             "order_item_id",
             "product_code",
+            "finishing_code",
             "version",
-            "edition",
             name="uq_production_plan_item_plan_no_order_item_id_product__c0c73bcc",
         ),
         CheckConstraint("quantity BETWEEN 1 AND 9007199254740991", name="ck_production_plan_item_quantity_6"),
         Index("idx_production_plan_item_order_item_id_order_no", "order_item_id", "order_no"),
-        Index("idx_production_plan_item_product_code_version_edition", "product_code", "version", "edition"),
+        Index("idx_production_plan_item_product_code_finishing_code_version", "product_code", "finishing_code", "version"),
         Index("idx_production_plan_item_plan_no_id", "plan_no", "id"),
     )
 
@@ -150,8 +150,8 @@ class ProductionPlanItem(Base):
     order_no: Mapped[str] = mapped_column(Text, nullable=False)
     order_item_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     product_code: Mapped[str] = mapped_column(Text, nullable=False)
+    finishing_code: Mapped[str] = mapped_column(Text, nullable=False)
     version: Mapped[str] = mapped_column(Text, nullable=False)
-    edition: Mapped[str] = mapped_column(Text, nullable=False)
     quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
     frozen: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("FALSE"))
     source_plan_item_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
@@ -236,19 +236,19 @@ class StockingPlanItem(Base):
     __table_args__ = (
         ForeignKeyConstraint(["plan_no"], ["stocking_plan.no"], name="fk_stocking_plan_item_plan_no"),
         ForeignKeyConstraint(
-            ["product_code","version","edition"],
-            ["product_edition.product_code","product_edition.version","product_edition.edition"],
-            name="fk_stocking_plan_item_product_code_version_edition",
+            ["product_code","finishing_code","version"],
+            ["product_version.product_code","product_version.finishing_code","product_version.version"],
+            name="fk_stocking_plan_item_product_code_finishing_code_version",
         ),
         ForeignKeyConstraint(
-            ["route_id","product_code","version","edition"],
-            ["product_route.id","product_route.product_code","product_route.version","product_route.edition"],
-            name="fk_stocking_plan_item_route_id_product_code_version_edition",
+            ["route_id","product_code","finishing_code","version"],
+            ["product_route.id","product_route.product_code","product_route.finishing_code","product_route.version"],
+            name="fk_stocking_plan_item_route_id_product_finishing_version",
         ),
         ForeignKeyConstraint(
-            ["product_code","version","part_code"],
-            ["product_part_bom.product_code","product_part_bom.version","product_part_bom.part_code"],
-            name="fk_stocking_plan_item_product_code_version_part_code",
+            ["product_code","finishing_code","part_code"],
+            ["product_part_bom.product_code","product_part_bom.finishing_code","product_part_bom.part_code"],
+            name="fk_stocking_plan_item_product_code_finishing_code_part_code",
         ),
         ForeignKeyConstraint(
             ["route_id","first_node_code"],
@@ -268,17 +268,17 @@ class StockingPlanItem(Base):
         UniqueConstraint(
             "id",
             "product_code",
+            "finishing_code",
             "version",
-            "edition",
-            name="uq_stocking_plan_item_id_product_code_version_edition",
+            name="uq_stocking_plan_item_id_product_code_finishing_code_version",
         ),
         UniqueConstraint(
             "plan_no",
             "product_code",
+            "finishing_code",
             "version",
-            "edition",
             "part_code",
-            name="uq_stocking_plan_item_plan_no_product_code_version_edi_497dd4a8",
+            name="uq_stocking_plan_item_plan_product_finishing_version_part",
             postgresql_nulls_not_distinct=True,
         ),
         CheckConstraint("quantity BETWEEN 1 AND 9007199254740991", name="ck_stocking_plan_item_quantity_10"),
@@ -290,7 +290,7 @@ class StockingPlanItem(Base):
             "IS NULL AND qc_node_code IS NOT NULL)))",
             name="ck_stocking_plan_item_item_kind_11",
         ),
-        Index("idx_stocking_plan_item_product_code_version_edition", "product_code", "version", "edition"),
+        Index("idx_stocking_plan_item_product_code_finishing_code_version", "product_code", "finishing_code", "version"),
         Index("idx_stocking_plan_item_route_id_first_node_code", "route_id", "first_node_code"),
         Index("idx_stocking_plan_item_route_id_entry_node_code", "route_id", "entry_node_code"),
         Index(
@@ -303,8 +303,8 @@ class StockingPlanItem(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, nullable=False)
     plan_no: Mapped[str] = mapped_column(Text, nullable=False)
     product_code: Mapped[str] = mapped_column(Text, nullable=False)
+    finishing_code: Mapped[str] = mapped_column(Text, nullable=False)
     version: Mapped[str] = mapped_column(Text, nullable=False)
-    edition: Mapped[str] = mapped_column(Text, nullable=False)
     item_kind: Mapped[str] = mapped_column(Text, nullable=False)
     part_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     route_id: Mapped[int] = mapped_column(BigInteger, nullable=False)

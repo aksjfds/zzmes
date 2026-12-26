@@ -64,7 +64,7 @@ const ledgerRows = computed(() => rows.value.map(row => {
   const products = new Map<string, LedgerRow['materials'][number]>()
   const materials = new Map<string, LedgerRow['materials'][number]>()
   for (const item of row.materials) {
-    products.set(JSON.stringify([item.product_code, item.version, item.edition]), item)
+    products.set(JSON.stringify([item.product_code, item.finishing_code, item.version]), item)
     materials.set(JSON.stringify([item.product_code, item.item_code]), item)
   }
   return {

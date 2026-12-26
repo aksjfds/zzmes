@@ -54,8 +54,8 @@ class ScheduleContext:
     plan_id: int
     item_kind: str
     product_code: str
+    finishing_code: str
     version: str
-    edition: str
     route_id: int
     quantity: int
     part_code: str | None
@@ -94,8 +94,8 @@ def _context(plan: Plan, item, task: OperationTask, tasks: tuple[OperationTask, 
         plan_id=item.id,
         item_kind="finished" if stocking is None else stocking.item_kind,
         product_code=item.product_code,
+        finishing_code=item.finishing_code,
         version=item.version,
-        edition=item.edition,
         route_id=task.route_id,
         quantity=item.quantity,
         part_code=stocking.part_code if stocking else None,
@@ -125,7 +125,7 @@ def _read_context(
 
     statement = select(OperationTask).where(
         OperationTask.plan_type == kind, OperationTask.plan_id == item.id, OperationTask.route_id == route_id, OperationTask.product_code == item.product_code,
-        OperationTask.version == item.version, OperationTask.edition == item.edition,
+        OperationTask.finishing_code == item.finishing_code, OperationTask.version == item.version,
     ).order_by(OperationTask.id)
     statement = filter_task_scope(statement, scope=scope, allowed_nodes=targets)
     if lock:
@@ -161,7 +161,7 @@ def read_schedule_contexts(session: Session, task_ids, *, scope=None):
             plan, plan.no == item.plan_no,
         ).where(
             task.plan_type == kind, tuple_(task.plan_id, task.route_id).in_(pairs),
-            task.product_code == item.product_code, task.version == item.version, task.edition == item.edition,
+            task.product_code == item.product_code, task.finishing_code == item.finishing_code, task.version == item.version,
         ).order_by(task.id)
         groups = defaultdict(list)
         for header, detail, row in session.execute(filter_task_scope(query, scope=scope, allowed_nodes=targets)):

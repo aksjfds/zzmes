@@ -13,7 +13,7 @@ declare module 'axios' {
 
 const fieldNames = new Map(Object.entries({
   customer_code: '客户', customer_product_code: '客编', product_code: '厂编', product_name: '品名',
-  part_code: '配件厂编', part_name: '配件名称', usage_quantity: '用量', version: '版本', edition: '版号',
+  part_code: '配件厂编', part_name: '配件名称', usage_quantity: '用量', finishing_code: '表面效果编号', finishing_name: '表面效果', version: '版本',
   no: '单号', order_date: '下单日期', delivery_date: '交货日期', upstream_no: '上游单号', note: '备注',
   quantity: '数量', received: '接收数量', accepted: '实收数量', returned: '退货数量',
   passed_quantity: '合格数量', repair_quantity: '返修数量', lost_quantity: '遗失数量', scrap_quantity: '报废数量',

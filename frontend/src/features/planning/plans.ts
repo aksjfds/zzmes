@@ -1,9 +1,9 @@
 import { service } from '@/shared/api/request'
 import { useCommand } from '@/shared/api/command'
-import type { ProductEditionKey } from '@/features/engineering'
+import type { ProductVersionKey } from '@/features/engineering'
 import type { PlanAction, PlanKind, PlanStatus, PreparationOptions, ProductionPlan, PlanItemInput } from './types'
 
-export type OrderPlanLink = ProductEditionKey & {
+export type OrderPlanLink = ProductVersionKey & {
   quantity: number
   frozen: boolean
   order_no: string
@@ -20,9 +20,9 @@ export async function queryOrderPlanLinks(order_nos: string[], signal: AbortSign
   })).data.data
 }
 
-export async function queryPreparationParts({ product_code, version, edition }: ProductEditionKey, part_code: string) {
+export async function queryPreparationParts({ product_code, finishing_code, version }: ProductVersionKey, part_code: string) {
   return (await service.get<PreparationOptions>('/stocking-plans/preparation-options', {
-    params: { product_code, version, edition, part_code },
+    params: { product_code, finishing_code, version, part_code },
   })).data
 }
 

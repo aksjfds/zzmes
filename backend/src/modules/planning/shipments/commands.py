@@ -32,11 +32,11 @@ from modules.planning.materials.facts import (
 class ShipmentBinding:
     order_no: str
     item_ids: tuple[int, ...]
-    editions: frozenset[tuple[str, str, str]]
+    versions: frozenset[tuple[str, str, str]]
 
     @property
     def product_codes(self):
-        return tuple(sorted({key[0] for key in self.editions}))
+        return tuple(sorted({key[0] for key in self.versions}))
 
 
 def require_sales_access(actor, *permissions):
@@ -55,7 +55,7 @@ def discover_shipment(session, number):
     head = found(session, SalesShipment, number)
     lines = shipment_lines(session, number)
     return ShipmentBinding(head.order_no, tuple(sorted({line.order_item_id for line in lines})),
-                           frozenset((line.product_code, line.version, line.edition) for line in lines))
+                           frozenset((line.product_code, line.finishing_code, line.version) for line in lines))
 
 
 def _require_sale_stock(balance, stock, material_kind):
@@ -75,7 +75,7 @@ def validate_sale_lines(lines, stocks, order_items, material_kinds):
             raise DomainError("sales_line_duplicate", "同一订单明细使用同一笔库存时，请合并为一行")
         seen.add(pair)
         balance, stock = stocks[line.stock_in_warehouse_id]
-        key = stock.product_code, stock.version, stock.edition
+        key = stock.product_code, stock.finishing_code, stock.version
         _require_sale_stock(balance, stock, material_kinds[key].get(stock.item_code))
         if products.setdefault(line.order_item_id, stock.product_code) != stock.product_code:
             raise DomainError("sales_item_product_mixed", "同一订单明细只能划拨同一厂编的成品")
@@ -109,7 +109,7 @@ def create_sales_shipment(session, journal, actor, payload, order, items, materi
         session.add(SalesShipmentLine(
             shipment_no=number, line_no=index, order_item_id=line.order_item_id,
             stock_in_warehouse_id=line.stock_in_warehouse_id, quantity=line.quantity,
-            product_code=stock.product_code, version=stock.version, edition=stock.edition,
+            product_code=stock.product_code, finishing_code=stock.finishing_code, version=stock.version,
         ))
     session.flush()
     return material_outcome("sales_shipment", number, sum(totals.values()), "pending")

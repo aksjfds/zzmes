@@ -23,8 +23,8 @@ def execution_configurations(session, task_ids):
     contexts = read_schedule_contexts(session, task_ids)
     if not contexts:
         return {}
-    editions = {i: (ctx.product_code, ctx.version, ctx.edition) for i, ctx in contexts.items()}
-    designs = read_published_designs(session, set(editions.values()))
+    versions = {i: (ctx.product_code, ctx.finishing_code, ctx.version) for i, ctx in contexts.items()}
+    designs = read_published_designs(session, set(versions.values()))
     nodes = planning_nodes(session)
     sets = process_steps_by_set(session, {ctx.task.process_set_id for ctx in contexts.values()
                                           if ctx.task.process_set_id is not None})
@@ -34,9 +34,9 @@ def execution_configurations(session, task_ids):
     routes = {}
     result = {}
     for task_id, context in contexts.items():
-        design = designs[editions[task_id]]
+        design = designs[versions[task_id]]
         if design.route_id != context.route_id:
-            raise DomainError("execution_route_changed", "任务与工程版号路线不一致", status_code=409)
+            raise DomainError("execution_route_changed", "任务与工程版本路线不一致", status_code=409)
         key = context.plan_type, context.plan_id, context.route_id
         if key not in routes:
             routes[key], _ = route_for_item(context, design, catalog, stored=True)
@@ -48,7 +48,7 @@ def _configuration(context, design, route, nodes, sets, places):
     row = context.task
     task = TaskReference(
         id=row.id, plan_type=context.plan_type, plan_id=context.plan_id, plan_no=context.plan_no,
-        product_code=context.product_code, version=context.version, edition=context.edition,
+        product_code=context.product_code, finishing_code=context.finishing_code, version=context.version,
         route_id=context.route_id, node_code=row.node_code, preparation_qc_node_code=row.preparation_qc_node_code,
         operation_node_code=row.operation_node_code, department_code=row.department_code,
         task_quantity=row.task_quantity, item_kind=row.item_kind, item_code=row.item_code, process_set_id=row.process_set_id,

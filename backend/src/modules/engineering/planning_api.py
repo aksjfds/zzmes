@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from domain.edition_routes import AssemblyChild
+from domain.version_routes import AssemblyChild
 from domain.material_routes import MaterialEntry
 from domain.plan_routes import RouteDesign
 from domain.production_operations import ENTRY_NODES, QC_NODES
@@ -17,7 +17,8 @@ from modules.engineering.persistence import (
     Product,
     ProductAssembly,
     ProductAssemblyBom,
-    ProductEdition,
+    ProductVersion,
+    ProductFinishing,
     ProductMapping,
     ProductMaterial,
     ProductOperationNode,
@@ -28,7 +29,8 @@ from modules.engineering.persistence import (
     ProductRouteNode,
 )
 from modules.engineering.queries import (
-    get_edition_route,
+    finishing_join,
+    get_version_route,
     read_route_graph,
 )
 from modules.errors import DomainError
@@ -55,18 +57,21 @@ def part_names_by_codes(session, keys: set[tuple[str, str]]) -> dict[tuple[str, 
     return {(product, code): name for product, code, name in session.execute(query)}
 
 
-def material_labels_projection():
+def material_labels_projection(*, include_finishing_name=False):
     material = ProductMaterial
-    return select(
-        material.product_code, material.version, material.item_code, material.item_kind,
+    query = select(
+        material.product_code, material.finishing_code, material.item_code, material.item_kind,
         Product.product_name,
         func.coalesce(ProductPart.part_name, ProductAssembly.assembly_name, Product.product_name).label("item_name"),
     ).select_from(material).join(Product, Product.code == material.product_code).outerjoin(ProductPart, and_(
         ProductPart.product_code == material.product_code, ProductPart.code == material.part_code,
     )).outerjoin(ProductAssembly, and_(
-        ProductAssembly.product_code == material.product_code, ProductAssembly.version == material.version,
+        ProductAssembly.product_code == material.product_code, ProductAssembly.finishing_code == material.finishing_code,
         ProductAssembly.code == material.assembly_code,
-    )).subquery()
+    ))
+    if include_finishing_name:
+        query = query.add_columns(ProductFinishing.finishing_name).join(ProductFinishing, finishing_join(material))
+    return query.subquery()
 
 
 def machining_operation_names(session, keys):
@@ -88,21 +93,21 @@ def assembly_nodes_projection():
 
 
 def assembly_components(session, keys):
-    """Direct children of the requested assembly versions, including nested assemblies."""
+    """Direct children of the requested assembly finishings, including nested assemblies."""
     bom, parent = ProductAssemblyBom, ProductAssembly
     child = ProductAssembly.__table__.alias("child")
     labels = material_labels_projection()
     code = func.coalesce(bom.part_code, child.c.code)
     query = select(
-        parent.product_code, parent.version, parent.code, code, labels.c.item_name, bom.usage_quantity,
+        parent.product_code, parent.finishing_code, parent.code, code, labels.c.item_name, bom.usage_quantity,
     ).select_from(parent).join(bom, bom.assembly_id == parent.id).outerjoin(
         child, child.c.id == bom.child_assembly_id,
     ).join(labels, and_(
-        labels.c.product_code == parent.product_code, labels.c.version == parent.version, labels.c.item_code == code,
-    )).where(tuple_(parent.product_code, parent.version, parent.code).in_(keys)).order_by(code)
+        labels.c.product_code == parent.product_code, labels.c.finishing_code == parent.finishing_code, labels.c.item_code == code,
+    )).where(tuple_(parent.product_code, parent.finishing_code, parent.code).in_(keys)).order_by(code)
     result = defaultdict(list)
-    for product, version, target, item, name, usage in session.execute(query):
-        result[product, version, target].append((item, name, usage))
+    for product, finishing_code, target, item, name, usage in session.execute(query):
+        result[product, finishing_code, target].append((item, name, usage))
     return result
 
 
@@ -114,16 +119,16 @@ def part_first_operations():
 
 
 def published_next_operations(session, product_code, operations):
-    route, edition, edge = ProductRoute, ProductEdition, ProductRouteEdge
+    route, version, edge = ProductRoute, ProductVersion, ProductRouteEdge
     node, target = ProductRouteNode, aliased(ProductRouteNode)
-    query = select(target.operation_node_code).select_from(route).join(edition, and_(
-        edition.product_code == route.product_code, edition.version == route.version, edition.edition == route.edition,
+    query = select(target.operation_node_code).select_from(route).join(version, and_(
+        version.product_code == route.product_code, version.finishing_code == route.finishing_code, version.version == route.version,
     )).join(node, node.route_id == route.id).join(edge, and_(
         edge.route_id == route.id, edge.source_node_code == node.code,
     )).join(target, and_(
         target.route_id == route.id, target.code == edge.target_node_code,
     )).where(
-        route.product_code == product_code, edition.state == "published",
+        route.product_code == product_code, version.state == "published",
         node.operation_node_code.in_(operations), target.operation_node_code.is_not(None),
     ).distinct().order_by(target.operation_node_code)
     return list(session.scalars(query))
@@ -153,28 +158,32 @@ def route_edge_references():
 
 
 def customer_product_mappings(session, customer_code, codes):
-    return {row.customer_product_code: (row.product_code, row.version)
+    return {row.customer_product_code: (row.product_code, row.finishing_code)
             for row in session.scalars(select(ProductMapping).where(
                 ProductMapping.customer_code == customer_code, ProductMapping.customer_product_code.in_(set(codes)),
             ))}
 
 
-def search_published_editions(session, keyword, limit):
-    edition = ProductEdition
-    query = select(edition.product_code, edition.version, edition.edition, Product.product_name).join_from(
-        edition, Product, Product.code == edition.product_code,
-    ).where(edition.state == "published")
+def search_published_versions(session, keyword, limit):
+    version = ProductVersion
+    query = select(
+        version.product_code, version.finishing_code, version.version, Product.product_name,
+        ProductFinishing.finishing_name,
+    ).join_from(version, Product, Product.code == version.product_code).join(
+        ProductFinishing, finishing_join(version),
+    ).where(version.state == "published")
     if term := keyword.strip():
-        factory = edition.product_code + "-" + edition.version + edition.edition
-        query = query.where(or_(factory.icontains(term, autoescape=True), Product.product_name.icontains(term, autoescape=True)))
-    query = query.order_by(edition.product_code, edition.version.desc(), edition.edition.desc()).limit(limit)
+        factory = version.product_code + "-" + version.finishing_code + version.version
+        query = query.where(or_(factory.icontains(term, autoescape=True), Product.product_name.icontains(term, autoescape=True),
+                               ProductFinishing.finishing_name.icontains(term, autoescape=True)))
+    query = query.order_by(version.product_code, version.finishing_code.desc(), version.version.desc()).limit(limit)
     return [dict(row) for row in session.execute(query).mappings()]
 
 
-def published_editions(product_code, version):
-    return select(ProductEdition.edition).where(
-        ProductEdition.product_code == product_code, ProductEdition.version == version,
-        ProductEdition.state == "published",
+def published_versions(product_code, finishing_code):
+    return select(ProductVersion.version).where(
+        ProductVersion.product_code == product_code, ProductVersion.finishing_code == finishing_code,
+        ProductVersion.state == "published",
     )
 
 
@@ -182,40 +191,40 @@ def read_published_designs(session, keys):
     keys = set(keys)
     if not keys:
         return {}
-    headers = list(session.execute(select(ProductEdition, ProductRoute).outerjoin(ProductRoute, and_(
-        ProductRoute.product_code == ProductEdition.product_code, ProductRoute.version == ProductEdition.version,
-        ProductRoute.edition == ProductEdition.edition,
-    )).where(tuple_(ProductEdition.product_code, ProductEdition.version, ProductEdition.edition).in_(sorted(keys)))))
-    if {(row.product_code, row.version, row.edition) for row, _ in headers} != keys:
-        raise DomainError("edition_not_found", "工程版号不存在", status_code=404)
+    headers = list(session.execute(select(ProductVersion, ProductRoute).outerjoin(ProductRoute, and_(
+        ProductRoute.product_code == ProductVersion.product_code, ProductRoute.finishing_code == ProductVersion.finishing_code,
+        ProductRoute.version == ProductVersion.version,
+    )).where(tuple_(ProductVersion.product_code, ProductVersion.finishing_code, ProductVersion.version).in_(sorted(keys)))))
+    if {(row.product_code, row.finishing_code, row.version) for row, _ in headers} != keys:
+        raise DomainError("version_not_found", "工程版本不存在", status_code=404)
     if any(row.state != "published" for row, _ in headers):
-        raise DomainError("plan_edition_not_published", "请选择已发布的工程版号", status_code=409, path="edition")
+        raise DomainError("plan_version_not_published", "请选择已发布的工程版本", status_code=409, path="version")
     if any(route is None for _, route in headers):
-        raise DomainError("edition_route_missing", "该版号缺少工艺路线", status_code=409)
+        raise DomainError("version_route_missing", "该版本缺少工艺路线", status_code=409)
     route_ids = {route.id for _, route in headers}
-    versions = sorted({key[:2] for key in keys})
+    finishings = sorted({key[:2] for key in keys})
     assemblies = list(session.scalars(select(ProductAssembly).where(
-        tuple_(ProductAssembly.product_code, ProductAssembly.version).in_(versions),
+        tuple_(ProductAssembly.product_code, ProductAssembly.finishing_code).in_(finishings),
     )))
     assembly_codes = {row.id: row.code for row in assemblies}
-    boms = {(row.product_code, row.version): {} for row in assemblies}
+    boms = {(row.product_code, row.finishing_code): {} for row in assemblies}
     for row in assemblies:
-        boms[row.product_code, row.version][row.code] = []
+        boms[row.product_code, row.finishing_code][row.code] = []
     for row in session.scalars(select(ProductAssemblyBom).where(
-        tuple_(ProductAssemblyBom.product_code, ProductAssemblyBom.version).in_(versions),
+        tuple_(ProductAssemblyBom.product_code, ProductAssemblyBom.finishing_code).in_(finishings),
     )):
         code = row.part_code if row.child_kind == "part" else assembly_codes[row.child_assembly_id]
-        boms[row.product_code, row.version][assembly_codes[row.assembly_id]].append(
+        boms[row.product_code, row.finishing_code][assembly_codes[row.assembly_id]].append(
             AssemblyChild(row.child_kind, code, row.usage_quantity))
     parts, materials, nodes, edges = defaultdict(dict), defaultdict(dict), defaultdict(list), defaultdict(list)
     for row in session.scalars(select(ProductPartBom).where(
-        tuple_(ProductPartBom.product_code, ProductPartBom.version).in_(versions),
+        tuple_(ProductPartBom.product_code, ProductPartBom.finishing_code).in_(finishings),
     )):
-        parts[row.product_code, row.version][row.part_code] = row.usage_quantity
+        parts[row.product_code, row.finishing_code][row.part_code] = row.usage_quantity
     for row in session.scalars(select(ProductMaterial).where(
-        tuple_(ProductMaterial.product_code, ProductMaterial.version).in_(versions),
+        tuple_(ProductMaterial.product_code, ProductMaterial.finishing_code).in_(finishings),
     )):
-        materials[row.product_code, row.version][row.item_code] = row.item_kind
+        materials[row.product_code, row.finishing_code][row.item_code] = row.item_kind
     for row in session.scalars(select(ProductRouteNode).where(ProductRouteNode.route_id.in_(route_ids)).order_by(ProductRouteNode.code)):
         nodes[row.route_id].append({
             **{field: getattr(row, field) for field in ("code", "node_kind", "part_code", "operation_node_code", "outsource_process", "x", "y", "display")},
@@ -224,8 +233,8 @@ def read_published_designs(session, keys):
     for row in session.scalars(select(ProductRouteEdge).where(ProductRouteEdge.route_id.in_(route_ids)).order_by(ProductRouteEdge.code)):
         edges[row.route_id].append({field: getattr(row, field) for field in ("code", "source_node_code", "target_node_code", "display")})
     result = {}
-    for edition, route in headers:
-        key = edition.product_code, edition.version, edition.edition
+    for version, route in headers:
+        key = version.product_code, version.finishing_code, version.version
         graph = RouteGraphPayload.model_validate({"nodes": nodes[route.id], "edges": edges[route.id]})
         result[key] = RouteDesign(
             route_id=route.id, nodes=tuple(graph.nodes), edges=tuple(graph.edges),
@@ -334,7 +343,7 @@ def list_process_sets(session, department, scopes, processes, *, task_sets, keyw
 
 
 def assembly_defaults(session, products, *, main_qc):
-    """不同版号的装配后继可能不同，两种结尾各自复用不可变的默认路线。"""
+    """不同版本的装配后继可能不同，两种结尾各自复用不可变的默认路线。"""
     if not products:
         return {}
     version = "默认组装" if main_qc else "默认组装（自检）"
@@ -426,8 +435,8 @@ def _save_members(session, set_id, payload):
 
 
 def read_material_entries(session, key):
-    """Read formal receiving nodes directly from the edition graph, without another catalog."""
-    route = get_edition_route(session, key)
+    """Read formal receiving nodes directly from the version graph, without another catalog."""
+    route = get_version_route(session, key)
     graph = read_route_graph(session, route)
     return {node.code: MaterialEntry(
         node.code, "finished" if node.operation_node_code == "OP-FINISHED" else "warehouse",

@@ -4,15 +4,15 @@ import { DialogSummary, useDialogRequest } from '@/shared/dialog'
 import { onMounted, ref } from 'vue'
 import {
   ProductDesignPreview,
-  queryProductEdition,
-  type ProductEditionKey,
-  type ProductEditionDetail,
+  queryProductVersion,
+  type ProductVersionKey,
+  type ProductVersionDetail,
 } from '@/features/engineering'
 import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
 import { getApiErrorDetail } from '@/shared/api/request'
 
-const props = defineProps<{ item: ProductEditionKey }>()
-const design = ref<ProductEditionDetail>()
+const props = defineProps<{ item: ProductVersionKey }>()
+const design = ref<ProductVersionDetail>()
 const loading = ref(false)
 const error = ref('')
 const start = useDialogRequest()
@@ -21,7 +21,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const result = await queryProductEdition(props.item, signal, 'dialog')
+    const result = await queryProductVersion(props.item, signal, 'dialog')
     if (!signal.aborted) design.value = result
   } catch (cause) {
     if (!signal.aborted) error.value = getApiErrorDetail(cause)?.message || '计划产品设计加载失败'

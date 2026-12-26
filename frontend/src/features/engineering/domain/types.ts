@@ -12,6 +12,7 @@ export type BomItem = {
 export type AssemblyBomItem = {
   assembly_code: string
   assembly_name: string
+  remark: string | null
   components: { kind: 'part' | 'assembly'; item_code: string; usage_quantity: number }[]
 }
 
@@ -19,15 +20,17 @@ export type AssemblyBomLabelUpdate = {
   assembly_code: string
   new_assembly_code?: string
   assembly_name?: string
+  remark?: string | null
 }
 
-export type ProductEditionKey = { product_code: string; version: string; edition: string }
-export type ProductEdition = ProductEditionKey & { state: 'draft' | 'published' }
+export type ProductFinishing = { finishing_code: string; finishing_name: string }
+export type ProductVersionKey = { product_code: string; finishing_code: string; version: string }
+export type ProductVersion = ProductVersionKey & { finishing_name: string; state: 'draft' | 'published' }
 export type CustomerMapping = { customer_code: string; customer_product_code: string }
 
-export type ProductChoice = CustomerMapping & { product_code: string; product_name: string; version: string }
+export type ProductChoice = CustomerMapping & { product_code: string; product_name: string; finishing_code: string; finishing_name: string }
 
-export type ProductSummary = ProductEdition & {
+export type ProductSummary = ProductVersion & {
   product_name: string
   revision: number
   customer_codes: CustomerMapping[]
@@ -67,21 +70,22 @@ export type ProductRoute = {
   }[]
 }
 
-export type CreateProductPayload = ProductEditionKey & {
+export type CreateProductPayload = ProductVersionKey & {
+  finishing_name: string
   product_name: string
   customer_codes: CustomerMapping[]
   bom_items: BomItem[]
 }
 
-export type ProductEditionDetail = ProductSummary & {
+export type ProductVersionDetail = ProductSummary & {
   draft_error?: string | null
   bom_items: BomItem[]
   assembly_bom_items: AssemblyBomItem[]
   route: ProductRoute
 }
 
-export function productEditionKey({ product_code, version, edition }: ProductEditionKey) {
-  return JSON.stringify([product_code, version, edition])
+export function productVersionKey({ product_code, finishing_code, version }: ProductVersionKey) {
+  return JSON.stringify([product_code, finishing_code, version])
 }
 
 export const productVersionStatusLabels = { draft: '草稿', published: '已发布' } as const

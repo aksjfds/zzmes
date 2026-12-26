@@ -12,8 +12,8 @@ export type ShipmentLine = {
   order_item_id: number
   stock_in_warehouse_id: number
   product_code: string
+  finishing_code: string
   version: string
-  edition: string
   quantity: number
 }
 export const shipmentStateLabels = { pending: '待出库', confirmed: '已出库' } as const

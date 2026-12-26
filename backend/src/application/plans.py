@@ -23,12 +23,12 @@ from application.operation_transaction import execute_operation
 from core.database import SessionLocal
 
 
-def _edition_key(item):
-    return item.product_code, item.version, item.edition
+def _version_key(item):
+    return item.product_code, item.finishing_code, item.version
 
 
 def _designs(session, items):
-    keys = {_edition_key(item) for item in items}
+    keys = {_version_key(item) for item in items}
     for product_code in sorted({key[0] for key in keys}):
         lock_rebuilt_product(session, product_code, shared=True)
     return read_published_designs(session, keys)
@@ -63,7 +63,7 @@ def _item_data(session, items, *, designs, kind):
     targets = execution_catalog(planning_nodes(session, lock=True))
     records = []
     for item in items:
-        design = designs[_edition_key(item)]
+        design = designs[_version_key(item)]
         _, preparation = route_for_item(item, design, targets, stored=False)
         values = item.model_dump()
         if kind == "stocking":
@@ -82,7 +82,7 @@ def _publish_tasks(session, kind, plan, designs):
     tasks = []
     assembly = {True: [], False: []}
     for item in plan.items:
-        key = _edition_key(item)
+        key = _version_key(item)
         design = designs[key]
         route, preparation = route_for_item(item, design, targets, stored=True)
         if preparation is not None:
@@ -91,7 +91,7 @@ def _publish_tasks(session, kind, plan, designs):
                 raise DomainError("preparation_entry_changed", "备料入库归组已变化，请重新编辑计划", status_code=409)
         for task in route.tasks:
             row = {
-                "plan_type": kind, "plan_id": item.id, "product_code": key[0], "version": key[1], "edition": key[2],
+                "plan_type": kind, "plan_id": item.id, "product_code": key[0], "finishing_code": key[1], "version": key[2],
                 "route_id": design.route_id, **asdict(task),
             }
             tasks.append(row)

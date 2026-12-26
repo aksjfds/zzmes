@@ -28,14 +28,14 @@ class OperationTask(Base):
         CheckConstraint("plan_type IN ('production', 'stocking')", name="ck_operation_task_plan_type_1"),
         CheckConstraint("plan_id > 0", name="ck_operation_task_plan_id_2"),
         ForeignKeyConstraint(
-            ["product_code","version","edition"],
-            ["product_edition.product_code","product_edition.version","product_edition.edition"],
-            name="fk_operation_task_product_code_version_edition",
+            ["product_code","finishing_code","version"],
+            ["product_version.product_code","product_version.finishing_code","product_version.version"],
+            name="fk_operation_task_product_code_finishing_code_version",
         ),
         ForeignKeyConstraint(
-            ["route_id","product_code","version","edition"],
-            ["product_route.id","product_route.product_code","product_route.version","product_route.edition"],
-            name="fk_operation_task_route_id_product_code_version_edition",
+            ["route_id","product_code","finishing_code","version"],
+            ["product_route.id","product_route.product_code","product_route.finishing_code","product_route.version"],
+            name="fk_operation_task_route_id_product_code_finishing_code_version",
         ),
         ForeignKeyConstraint(
             ["route_id","node_code","operation_node_code"],
@@ -53,14 +53,14 @@ class OperationTask(Base):
             name="fk_operation_task_preparation_qc_node_code",
         ),
         ForeignKeyConstraint(
-            ["product_code","version","item_code","item_kind"],
+            ["product_code","finishing_code","item_code","item_kind"],
             [
                 "product_material.product_code",
-                "product_material.version",
+                "product_material.finishing_code",
                 "product_material.item_code",
                 "product_material.item_kind",
             ],
-            name="fk_operation_task_product_code_version_item_code_item_kind",
+            name="fk_operation_task_product_finishing_item_code_item_kind",
         ),
         ForeignKeyConstraint(
             ["process_set_id","product_code"],
@@ -70,9 +70,9 @@ class OperationTask(Base):
         UniqueConstraint(
             "id",
             "product_code",
+            "finishing_code",
             "version",
-            "edition",
-            name="uq_operation_task_id_product_code_version_edition",
+            name="uq_operation_task_id_product_code_finishing_code_version",
         ),
         UniqueConstraint("id", "process_set_id", name="uq_operation_task_id_process_set_id"),
         UniqueConstraint(
@@ -123,8 +123,8 @@ class OperationTask(Base):
     plan_type: Mapped[str] = mapped_column(Text, nullable=False)
     plan_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     product_code: Mapped[str] = mapped_column(Text, nullable=False)
+    finishing_code: Mapped[str] = mapped_column(Text, nullable=False)
     version: Mapped[str] = mapped_column(Text, nullable=False)
-    edition: Mapped[str] = mapped_column(Text, nullable=False)
     route_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     node_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     preparation_qc_node_code: Mapped[str | None] = mapped_column(Text, nullable=True)

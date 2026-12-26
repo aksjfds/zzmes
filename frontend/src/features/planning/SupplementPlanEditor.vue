@@ -70,8 +70,8 @@ async function save() {
       error.value = warnInput(`第 ${index + 1} 行 ${formatFactoryCode(line)}，${issue}`)
       return
     }
-    const { product_code, version, edition, order_item_id } = line
-    items.push({ source_plan_item_id: line.id, order_item_id, product_code, version, edition, quantity })
+    const { product_code, finishing_code, version, order_item_id } = line
+    items.push({ source_plan_item_id: line.id, order_item_id, product_code, finishing_code, version, quantity })
   }
   saving.value = true
   error.value = ''

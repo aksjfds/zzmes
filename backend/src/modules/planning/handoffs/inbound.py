@@ -241,7 +241,7 @@ def create_inbound_handoff(session, journal, actor, binding, payload, inbound_po
                 raise DomainError("freeze_warehouse_required", "冻结转仓合格物料只能进入半成品仓")
             require_warehouse_purpose(destination.code, purpose)
             amounts.append((item_code, spec))
-        identities.append(StockIdentity(stock.product_code, stock.version, stock.edition, amounts[-1][0]))
+        identities.append(StockIdentity(stock.product_code, stock.finishing_code, stock.version, amounts[-1][0]))
     target_ids = ensure_stock_identities(session, identities)
     for identity, (_, spec) in zip(identities, amounts, strict=True):
         specs.append(replace(spec, stock_id=target_ids[identity]))

@@ -44,8 +44,8 @@ class OperationFeedFilters(PlanContract):
 class OperationMaterial(PlanContract):
     plan_no: str | None
     product_code: str
+    finishing_code: str
     version: str
-    edition: str
     product_name: str | None
     item_code: str
     item_name: str | None

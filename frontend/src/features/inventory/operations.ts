@@ -71,7 +71,7 @@ export type LedgerRow = Operation & {
   move_type: string | null
   materials: {
     plan_no: string | null
-    product_code: string; version: string; edition: string; product_name: string | null
+    product_code: string; finishing_code: string; version: string; product_name: string | null
     item_code: string; item_name: string | null; quantity: number | null
   }[]
 }

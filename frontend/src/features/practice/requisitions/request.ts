@@ -6,7 +6,7 @@ export function requestScenario(department: string, operation: string) {
   const semi = reclaim || department === 'assembly' || department === 'outsource'
   const bins = [{ code: 'WH-01', name: '胚料仓' }, { code: 'WH-03', name: '半成品仓' }]
   const bin = bins[semi ? 1 : 0]!
-  const product = { product_code: 'Z8739', version: 'B', edition: '01', product_name: '金属扣' }
+  const product = { product_code: 'Z8739', finishing_code: 'B', version: '01', product_name: '金属扣' }
   const item = { item_code: 'Z8739-01', item_name: '主体' }
   const task: RequestTask = {
     ...product, ...item, id: 1, plan_no: 'P-001', operation_node_code: operation,

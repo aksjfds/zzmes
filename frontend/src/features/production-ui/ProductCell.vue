@@ -2,7 +2,7 @@
 import { formatFactoryCode } from '@/shared/format/factoryCode'
 import TableIdentity from '@/shared/table/TableIdentity.vue'
 
-defineProps<{ product: { product_code: string; version: string; edition: string; product_name?: string | null } }>()
+defineProps<{ product: { product_code: string; finishing_code: string; version: string; product_name?: string | null } }>()
 </script>
 
 <template>

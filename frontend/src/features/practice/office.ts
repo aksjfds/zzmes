@@ -13,8 +13,8 @@ export function products({ add }: Context) {
   const tab = '工程资料'
   const record = { 厂编: product, 品名: '金属扣', 状态: '草稿' }
   add(engineering.add, { title: '新建工程产品', tab, action: '新建产品', header: true, record: { 项目: '金属扣样品' },
-    fields: [input('厂编','Z8739'), input('产品名称','金属扣'), input('版本','B'), input('版号','01')], outcome: 'Z8739-B01 已保存为草稿。' })
-  add(engineering.edit, { title: '编辑产品', tab, action: '编辑', record, fields: [input('产品名称','方形金属扣')], outcome: '品名已更新。' })
+    fields: [input('厂编','Z8739'), input('产品名称','金属扣'), input('表面效果编号','B'), input('表面效果','哑光黑'), input('版本','01')], outcome: 'Z8739-B01 已保存为草稿。' })
+  add(engineering.edit, { title: '编辑产品', tab, action: '编辑资料', record, fields: [input('产品名称','方形金属扣'), input('表面效果','哑光黑')], outcome: '基础信息已更新。' })
   add(engineering.codes, { title: '维护客编', tab, action: '编辑客编', record, fields: [customer(), input('客编','CL-01')], outcome: '已保存客户与厂编的对应关系。' })
   add(engineering.customerAdd, { title: '新增客户', tab, action: '新增客户', record, fields: [input('客户名称','Celine')], outcome: '可在编辑客编时选择该客户。' })
   add(engineering.bom, { title: '维护配件', tab: '配件', action: '编辑配件', record,
@@ -23,10 +23,11 @@ export function products({ add }: Context) {
     fields: [pick('配件','过桥','主体'), input('用量',2)], outcome: '每套需要 2 个过桥，装配 30 套需投入 60 个。' })
   add(engineering.flowEdit, { title: '配置工艺流程图', tab: '流程图', action: '编辑', record,
     fields: [{ label: '连接节点', value: '冲压 → 线检 → 入库', widget: 'graph' }], confirm: '保存草稿', outcome: '主体路线已保存，发布前请核对质检和入库节点。' })
-  for (const [permission, label, value] of [[engineering.version,'版本','C'],[engineering.edition,'版号','02']] as const)
-    add(permission, { title: '新建' + label, tab: '版本', action: '新建' + label, record: { ...record, 状态: '已发布' },
-      fields: [input(label, value)], outcome: '新' + label + '已生成草稿，发布前可继续编辑。' })
-  add(engineering.versionPublish, { title: '发布工程产品', tab: '版本', action: '发布', record: { ...record, 流程图: '校验通过' },
+  add(engineering.finishing, { title: '新建表面效果', tab: '表面效果与版本', action: '新建表面效果', record: { ...record, 状态: '已发布' },
+    fields: [input('表面效果编号','C'), input('表面效果','亮银'), input('新版本','01')], outcome: 'Z8739-C01 已保存为草稿。' })
+  add(engineering.version, { title: '新建版本', tab: '表面效果与版本', action: '新建版本', record: { ...record, 状态: '已发布' },
+    fields: [input('新版本','02')], outcome: 'Z8739-B02 已保存为草稿。' })
+  add(engineering.versionPublish, { title: '发布工程产品', tab: '表面效果与版本', action: '发布', record: { ...record, 流程图: '校验通过' },
     fields: [], confirm: '确认发布', outcome: 'Z8739-B01 已发布，可用于计划。' })
 }
 

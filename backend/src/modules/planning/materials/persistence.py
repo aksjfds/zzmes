@@ -41,36 +41,36 @@ class Stock(Base):
     __tablename__ = "stock"
     __table_args__ = (
         ForeignKeyConstraint(
-            ["product_code","version","edition"],
-            ["product_edition.product_code","product_edition.version","product_edition.edition"],
-            name="fk_stock_product_code_version_edition",
+            ["product_code","finishing_code","version"],
+            ["product_version.product_code","product_version.finishing_code","product_version.version"],
+            name="fk_stock_product_code_finishing_code_version",
         ),
         ForeignKeyConstraint(
-            ["product_code","version","item_code"],
-            ["product_material.product_code","product_material.version","product_material.item_code"],
-            name="fk_stock_product_code_version_item_code",
+            ["product_code","finishing_code","item_code"],
+            ["product_material.product_code","product_material.finishing_code","product_material.item_code"],
+            name="fk_stock_product_code_finishing_code_item_code",
         ),
         UniqueConstraint(
             "product_code",
+            "finishing_code",
             "version",
-            "edition",
             "item_code",
-            name="uq_stock_product_code_version_edition_item_code",
+            name="uq_stock_product_code_finishing_code_version_item_code",
         ),
         UniqueConstraint(
             "id",
             "product_code",
+            "finishing_code",
             "version",
-            "edition",
-            name="uq_stock_id_product_code_version_edition",
+            name="uq_stock_id_product_code_finishing_code_version",
         ),
         CheckConstraint("quantity BETWEEN 0 AND 9007199254740991", name="ck_stock_quantity_5"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, nullable=False)
     product_code: Mapped[str] = mapped_column(Text, nullable=False)
+    finishing_code: Mapped[str] = mapped_column(Text, nullable=False)
     version: Mapped[str] = mapped_column(Text, nullable=False)
-    edition: Mapped[str] = mapped_column(Text, nullable=False)
     item_code: Mapped[str] = mapped_column(Text, nullable=False)
     quantity: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
 
@@ -764,9 +764,9 @@ class SalesShipmentLine(Base):
             name="fk_sales_shipment_line_product",
         ),
         ForeignKeyConstraint(
-            ["product_code", "version", "edition"],
-            ["product_edition.product_code", "product_edition.version", "product_edition.edition"],
-            name="fk_sales_shipment_line_edition",
+            ["product_code", "finishing_code", "version"],
+            ["product_version.product_code", "product_version.finishing_code", "product_version.version"],
+            name="fk_sales_shipment_line_version",
         ),
         ForeignKeyConstraint(
             ["stock_in_warehouse_id"],
@@ -791,8 +791,8 @@ class SalesShipmentLine(Base):
     line_no: Mapped[int] = mapped_column(Integer, nullable=False)
     order_item_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     product_code: Mapped[str] = mapped_column(Text, nullable=False)
+    finishing_code: Mapped[str] = mapped_column(Text, nullable=False)
     version: Mapped[str] = mapped_column(Text, nullable=False)
-    edition: Mapped[str] = mapped_column(Text, nullable=False)
     stock_in_warehouse_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
 

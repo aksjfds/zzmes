@@ -44,7 +44,7 @@ def _document_summary(session, ledger):
         query = select(labels.c.item_name, lines.c.quantity_delta.label("quantity")).join_from(
             task, lines, lines.c.task_id == task.id,
         ).join(labels, and_(
-            labels.c.product_code == task.product_code, labels.c.version == task.version, labels.c.item_code == task.item_code,
+            labels.c.product_code == task.product_code, labels.c.finishing_code == task.finishing_code, labels.c.item_code == task.item_code,
         )).where(lines.c.ledger_no == ledger.no)
         return dict(session.execute(query).mappings().one())
     if ledger.record_kind in {"manual_stock", "warehouse_transfer"}:
@@ -67,7 +67,7 @@ def _document_summary(session, ledger):
         func.count(func.distinct(items.c.stock_id)), func.min(func.coalesce(labels.c.item_name, Stock.item_code)),
         func.sum(items.c.quantity),
     ).select_from(items).join(Stock, Stock.id == items.c.stock_id).outerjoin(labels, and_(
-        labels.c.product_code == Stock.product_code, labels.c.version == Stock.version, labels.c.item_code == Stock.item_code,
+        labels.c.product_code == Stock.product_code, labels.c.finishing_code == Stock.finishing_code, labels.c.item_code == Stock.item_code,
     ))
     count, name, quantity = session.execute(totals).one()
     return {"item_name": name if count == 1 else f"{count} 种物料", "quantity": quantity}
@@ -92,7 +92,7 @@ def _execution_summary(session, ledger):
     query = select(
         labels.c.item_name, quantity.label("quantity"), workers.c.name.label("worker_name"), processes.c.name.label("process_name"),
     ).select_from(task).join(jobs, jobs.c.task_id == task.id).join(Stock, Stock.id == jobs.c.output_stock_id).join(labels, and_(
-        labels.c.product_code == task.product_code, labels.c.version == task.version, labels.c.item_code == Stock.item_code,
+        labels.c.product_code == task.product_code, labels.c.finishing_code == task.finishing_code, labels.c.item_code == Stock.item_code,
     )).outerjoin(workers, workers.c.code == jobs.c.worker_code).outerjoin(
         processes, processes.c.code == jobs.c.process_code,
     ).where(fields[ledger.record_kind] == ledger.record_no)

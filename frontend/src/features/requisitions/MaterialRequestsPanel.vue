@@ -237,12 +237,12 @@ const visibleRows = computed(() => localFilter(
     stateLabel: row.move_state ? stateLabels[row.move_state] : props.processing ? '待开单' : '待处理',
     stateColor: row.move_state ? stateColors[row.move_state] : 'warning',
     operation: operationName(row.operation_node_code),
-    productCount: new Set(row.items.map(item => JSON.stringify([item.product_code, item.version, item.edition]))).size,
+    productCount: new Set(row.items.map(item => JSON.stringify([item.product_code, item.finishing_code, item.version]))).size,
     issued: row.move_no ? row.items.reduce((sum, item) => sum + BigInt(item.issued_quantity ?? item.quantity), 0n) : null,
     quantity: row.items.reduce((total, item) => total + BigInt(item.quantity), 0n),
   })),
   requestKeyword.value,
-  ['no', 'plan_no', 'operation', 'item_code', 'item_name', 'product_code', 'product_name', 'version', 'edition',
+  ['no', 'plan_no', 'operation', 'item_code', 'item_name', 'product_code', 'product_name', 'finishing_code', 'version',
     'move_no', 'department', 'warehouse_name', 'warehouse_code'],
 ))
 </script>

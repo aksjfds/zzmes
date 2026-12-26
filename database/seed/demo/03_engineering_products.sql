@@ -3,48 +3,48 @@
 INSERT INTO product (code, product_name, revision, created_at, updated_at) VALUES
     ('Z8739', '三配件装配搭扣', 6, '2026-12-15 06:47:21.554402+00', '2026-12-15 07:02:23.496058+00');
 
-INSERT INTO product_version (product_code, version) VALUES
-    ('Z8739', 'B');
+INSERT INTO product_finishing (product_code, finishing_code, finishing_name) VALUES
+    ('Z8739', 'B', '哑光黑');
 
-INSERT INTO product_edition (product_code, version, edition, state) VALUES
+INSERT INTO product_version (product_code, finishing_code, version, state) VALUES
     ('Z8739', 'B', '01', 'published');
 
-INSERT INTO product_mapping (product_code, version, customer_code, customer_product_code) VALUES
+INSERT INTO product_mapping (product_code, finishing_code, customer_code, customer_product_code) VALUES
     ('Z8739', 'B', 'CUS-01', 'CHG3H88F730');
 
 INSERT INTO product_part (product_code, code, part_name) VALUES
     ('Z8739', 'Z8739-01', '主体'),
     ('Z8739', 'Z8739-02', '过桥');
 
-INSERT INTO product_part_bom (product_code, version, part_code, usage_quantity, remark) VALUES
+INSERT INTO product_part_bom (product_code, finishing_code, part_code, usage_quantity, remark) VALUES
     ('Z8739', 'B', 'Z8739-01', 1, NULL),
     ('Z8739', 'B', 'Z8739-02', 1, NULL);
 
-INSERT INTO product_assembly (product_code, version, code, assembly_name) VALUES
+INSERT INTO product_assembly (product_code, finishing_code, code, assembly_name) VALUES
     ('Z8739', 'B', 'Z8739-81', '（主体+过桥）装配体');
 
-INSERT INTO product_assembly_bom (product_code, version, assembly_id, child_kind, part_code, usage_quantity)
-SELECT a.product_code, a.version, a.id, 'part', p.part_code, p.usage_quantity
+INSERT INTO product_assembly_bom (product_code, finishing_code, assembly_id, child_kind, part_code, usage_quantity)
+SELECT a.product_code, a.finishing_code, a.id, 'part', p.part_code, p.usage_quantity
 FROM product_assembly a
-JOIN product_part_bom p ON p.product_code = a.product_code AND p.version = a.version
-WHERE a.product_code = 'Z8739' AND a.version = 'B' AND a.code = 'Z8739-81'
+JOIN product_part_bom p ON p.product_code = a.product_code AND p.finishing_code = a.finishing_code
+WHERE a.product_code = 'Z8739' AND a.finishing_code = 'B' AND a.code = 'Z8739-81'
     AND p.part_code IN ('Z8739-01', 'Z8739-02')
 ORDER BY p.part_code;
 
-INSERT INTO product_material (product_code, version, item_code, item_kind) VALUES
+INSERT INTO product_material (product_code, finishing_code, item_code, item_kind) VALUES
     ('Z8739', 'B', 'Z8739', 'finished'),
     ('Z8739', 'B', 'Z8739-01', 'part'),
     ('Z8739', 'B', 'Z8739-02', 'part'),
     ('Z8739', 'B', 'Z8739-81', 'assembly');
 
-INSERT INTO product_route (product_code, version, edition) VALUES
+INSERT INTO product_route (product_code, finishing_code, version) VALUES
     ('Z8739', 'B', '01');
 
 INSERT INTO product_route_node (
-    route_id, code, product_code, version, node_kind, part_code, operation_node_code,
+    route_id, code, product_code, finishing_code, node_kind, part_code, operation_node_code,
     assembly_id, outsource_process, x, y, display
 )
-SELECT r.id, n.code, r.product_code, r.version, n.node_kind, n.part_code, n.operation_node_code,
+SELECT r.id, n.code, r.product_code, r.finishing_code, n.node_kind, n.part_code, n.operation_node_code,
        a.id, n.outsource_process, n.x, n.y, n.display
 FROM product_route r
 CROSS JOIN (VALUES
@@ -69,8 +69,8 @@ CROSS JOIN (VALUES
     ('12e2401e-1dbb-4fd9-8a0d-a99bce8c3b27', 'operation', NULL, 'OP-QC-LINE', NULL, NULL, 1160, 550, '{"label": "线检", "label_position": {"x": 1160.0, "y": 550.0}}'::jsonb),
     ('8ca16c20-c478-4894-b4b1-6fb47fef5a9b', 'operation', NULL, 'OP-FINISHED', NULL, NULL, 1160, 630, '{"label": "成品入库", "label_position": {"x": 1160.0, "y": 630.0}}'::jsonb)
 ) AS n(code, node_kind, part_code, operation_node_code, assembly_code, outsource_process, x, y, display)
-LEFT JOIN product_assembly a ON a.product_code = r.product_code AND a.version = r.version AND a.code = n.assembly_code
-WHERE r.product_code = 'Z8739' AND r.version = 'B' AND r.edition = '01';
+LEFT JOIN product_assembly a ON a.product_code = r.product_code AND a.finishing_code = r.finishing_code AND a.code = n.assembly_code
+WHERE r.product_code = 'Z8739' AND r.finishing_code = 'B' AND r.version = '01';
 
 INSERT INTO product_route_edge (route_id, code, source_node_code, target_node_code, display)
 SELECT r.id, e.code, e.source_node_code, e.target_node_code, e.display
@@ -96,7 +96,7 @@ CROSS JOIN (VALUES
     ('f5e7606c-9af7-4de2-8213-5cb9f2097d50', '14aeb504-088c-4887-a932-d0c8c0747d3e', '12e2401e-1dbb-4fd9-8a0d-a99bce8c3b27', '{"points": [{"x": 1160.0, "y": 487.5}, {"x": 1160.0, "y": 532.5}], "end_point": {"x": 1160.0, "y": 532.5}, "start_point": {"x": 1160.0, "y": 487.5}, "source_anchor_id": "14aeb504-088c-4887-a932-d0c8c0747d3e_2", "target_anchor_id": "12e2401e-1dbb-4fd9-8a0d-a99bce8c3b27_0"}'::jsonb),
     ('d486cb1c-d7af-4a12-9cab-ec363ffe452b', '12e2401e-1dbb-4fd9-8a0d-a99bce8c3b27', '8ca16c20-c478-4894-b4b1-6fb47fef5a9b', '{"points": [{"x": 1160.0, "y": 567.5}, {"x": 1160.0, "y": 612.5}], "end_point": {"x": 1160.0, "y": 612.5}, "start_point": {"x": 1160.0, "y": 567.5}, "source_anchor_id": "12e2401e-1dbb-4fd9-8a0d-a99bce8c3b27_2", "target_anchor_id": "8ca16c20-c478-4894-b4b1-6fb47fef5a9b_0"}'::jsonb)
 ) AS e(code, source_node_code, target_node_code, display)
-WHERE r.product_code = 'Z8739' AND r.version = 'B' AND r.edition = '01';
+WHERE r.product_code = 'Z8739' AND r.finishing_code = 'B' AND r.version = '01';
 
 INSERT INTO process_set (scope_kind, scope_code, department_code, product_code, set_version) VALUES
     ('group', 'G-CNC', 'machining', 'Z8739', '02');

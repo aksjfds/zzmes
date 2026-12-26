@@ -1,6 +1,6 @@
 import { operationName } from '@/features/engineering'
 import { departmentNames } from '@/features/organization'
-import { formatFactoryCode, hasProductEdition } from '@/shared/format/factoryCode'
+import { formatFactoryCode, hasProductVersion } from '@/shared/format/factoryCode'
 import { maxQrTextBytes } from '@/shared/printing/qrCode'
 import type { Field, PrintSheet } from '@/shared/printing/sheet'
 import { assignmentLabel, documentKinds, type DocumentData } from '@/features/inventory'
@@ -12,7 +12,7 @@ const statuses: Record<string, string> = { draft: '草稿', published: '已发�
 const text = (value: unknown) => value == null ? '' : String(value)
 
 function factory(row: Row) {
-  return hasProductEdition(row) ? formatFactoryCode(row) : text(row.product_code)
+  return hasProductVersion(row) ? formatFactoryCode(row) : text(row.product_code)
 }
 
 function materialCells(row: Row) {

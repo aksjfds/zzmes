@@ -180,12 +180,12 @@ def stocking_plan_action(plan_no: PlanNumber, payload: PlanStateChange, *, user:
 @router.get("/stocking-plans/preparation-options", response_model=PreparationOptionsEnvelope)
 def list_preparation_options(
     product_code: Annotated[str, Query(min_length=1, max_length=200)],
-    version: Annotated[str, Query(min_length=1, max_length=100)],
-    edition: Annotated[str, Query(pattern=r"^[0-9]{2,}$", max_length=100)],
+    finishing_code: Annotated[str, Query(min_length=1, max_length=100)],
+    version: Annotated[str, Query(pattern=r"^[0-9]{2,}$", max_length=100)],
     part_code: Annotated[str, Query(min_length=1, max_length=200)],
     *, _user: StockingReader,
 ):
-    return plans.preparation_options((product_code.strip(), version.strip(), edition), part_code.strip())
+    return plans.preparation_options((product_code.strip(), finishing_code.strip(), version), part_code.strip())
 
 
 @router.get("/operation-tasks", response_model=OperationTaskListEnvelope)

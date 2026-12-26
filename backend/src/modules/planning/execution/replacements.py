@@ -19,7 +19,7 @@ def _available(task, codes):
         row.department_code == task.department_code, row.task_id == task.id, row.quantity > 0,
         row.work_status == "idle", row.quality_status.in_(("passed", "unclassified")),
         row.processing_worker_code.is_(None), row.inspection_worker_code.is_(None),
-        Stock.product_code == task.product_code, Stock.version == task.version, Stock.edition == task.edition,
+        Stock.product_code == task.product_code, Stock.finishing_code == task.finishing_code, Stock.version == task.version,
         Stock.item_code.in_(tuple(codes)), Stock.item_code != task.item_code,
         ~select(StockProgressProcess.progress_id).where(StockProgressProcess.progress_id == row.progress_id).exists(),
         ~select(StockProgressOperation.progress_id).where(
@@ -31,7 +31,7 @@ def _available(task, codes):
 def replacement_options(session, task):
     if task.operation_node_code != "OP-ASSEMBLY":
         return []
-    key = task.product_code, task.version, task.item_code
+    key = task.product_code, task.finishing_code, task.item_code
     parts = {code: (name, usage) for code, name, usage in assembly_components(session, [key])[key]}
     if not parts:
         return []

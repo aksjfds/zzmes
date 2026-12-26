@@ -97,9 +97,9 @@ GROUPS = (
         p.PRODUCT_VIEW: '查看工程资料', p.PRODUCT_ADD: '创建产品', p.PRODUCT_EDIT: '编辑产品资料',
         p.CUSTOMER_ADD: '新增客户', p.PRODUCT_CODES: '维护客编',
     }),
-    ('版本与流程图', {'engineering'}, {
-        p.PRODUCT_VERSION: '创建版本', p.PRODUCT_EDITION: '创建版号',
-        p.PRODUCT_FLOW_EDIT: '编辑流程图', p.PRODUCT_VERSION_PUBLISH: '发布版号',
+    ('表面效果、版本与流程图', {'engineering'}, {
+        p.PRODUCT_FINISHING: '创建表面效果', p.PRODUCT_VERSION: '创建版本',
+        p.PRODUCT_FLOW_EDIT: '编辑流程图', p.PRODUCT_VERSION_PUBLISH: '发布版本',
         p.PRODUCT_ROUTE_CREATE: '新建工艺路线',
     }),
     ('BOM', {'engineering'}, {p.PRODUCT_BOM: '编辑配件 BOM', p.PRODUCT_ASSEMBLY_BOM: '编辑装配体 BOM'}),

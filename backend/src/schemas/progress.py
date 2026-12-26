@@ -107,8 +107,8 @@ class ProgressItem(PlanContract):
     source_plan_item_id: int | None = None
     id: int
     product_code: str
+    finishing_code: str
     version: str
-    edition: str
     quantity: int
     completed_quantity: int
     order_item_id: int | None = None
@@ -189,8 +189,8 @@ class CurrentMaterial(PlanContract):
     location_type: LocationType
     stock_id: int
     product_code: str
+    finishing_code: str
     version: str
-    edition: str
     item_code: str
     item_name: str
     progress_id: int
@@ -238,8 +238,8 @@ class StockSummary(PlanContract):
     product_name: str
     id: int
     product_code: str
+    finishing_code: str
     version: str
-    edition: str
     item_code: str
     item_name: str
     quantity: int

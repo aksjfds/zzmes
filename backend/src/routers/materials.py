@@ -22,7 +22,7 @@ from schemas.materials import (
     OutboundHandoffInput,
     ManualStockInput,
     WarehouseTransferInput,
-    StockEdition,
+    StockVersion,
     StockEntryOption,
     StockEntrySelection,
     PurchaseOptions,
@@ -148,9 +148,9 @@ def material_document_action(document_no: DocumentNo, payload: MaterialDocumentA
     return materials.act_document(document_no, payload, actor=_actor(user, *grants[payload.action]), request_id=request_id)
 
 
-@router.get("/warehouse-stock/editions", response_model=list[StockEdition])
-def stock_editions(*, user: CurrentUser, keyword: Annotated[str, Query(max_length=200)] = ""):
-    return materials.stock_editions(_actor(user, p.WAREHOUSE_MANUAL), keyword)
+@router.get("/warehouse-stock/versions", response_model=list[StockVersion])
+def stock_versions(*, user: CurrentUser, keyword: Annotated[str, Query(max_length=200)] = ""):
+    return materials.stock_versions(_actor(user, p.WAREHOUSE_MANUAL), keyword)
 
 
 @router.get("/warehouse-stock/entry-options", response_model=list[StockEntryOption])

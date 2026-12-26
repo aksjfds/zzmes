@@ -23,15 +23,15 @@ STORED = number("stored", "已入库")
 
 
 def _factory(source, labels):
-    return func.concat(source.product_code, "-", source.version, source.edition, "\n", labels.product_name)
+    return func.concat(source.product_code, "-", source.finishing_code, source.version, "\n", labels.product_name)
 
 
 def _match(source, labels, item):
-    return and_(source.product_code == labels.product_code, source.version == labels.version, item == labels.item_code)
+    return and_(source.product_code == labels.product_code, source.finishing_code == labels.finishing_code, item == labels.item_code)
 
 
 def _order_plans(filters, *, progress):
-    # 同一订单行可有多个计划、版号和补料单。先收敛为一行，再挂接订单数与发货数。
+    # 同一订单行可有多个计划、版本和补料单。先收敛为一行，再挂接订单数与发货数。
     head, item = ProductionPlan, ProductionPlanItem
     labels = material_labels_projection()
     source = select(

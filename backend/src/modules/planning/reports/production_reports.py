@@ -29,7 +29,7 @@ from modules.planning.reports.data import (
 from modules.sales.customer_api import customer_names_by_codes
 
 IDENTITY = (Column("plan_type", "计划类型"), Column("plan_no", "计划号"), Column("order_no", "客户单号"),
-            Column("product_code", "厂编"), Column("version", "版本"), Column("edition", "版号"),
+            Column("product_code", "厂编"), Column("finishing_code", "表面效果编号"), Column("finishing_name", "表面效果"), Column("version", "版本"),
             Column("item_code", "物料编码"), Column("item_name", "物料名称"))
 METRIC_LABELS = ("普通派工目标数", "返修目标数", "加工提交目标数", "送检目标数", "QC实收数", "结果登记目标数",
                  "复检目标数", "累计合格判定数", "累计返修判定数", "累计报废判定数", "遗失数", "本工序合格完成数")
@@ -48,7 +48,7 @@ def _items():
             literal(kind).label("plan_type"), head.no.label("plan_no"), item.id.label("plan_id"),
             (ProductionPlanItem.order_no if kind == "production" else literal(None)).label("order_no"),
             (ProductionPlanItem.order_item_id if kind == "production" else literal(None)).label("order_item_id"),
-            item.product_code, item.version, item.edition,
+            item.product_code, item.finishing_code, item.version,
             (item.product_code if kind == "production" else func.coalesce(item.part_code, item.product_code)).label("item_code"),
             item.quantity, head.status,
             (item.frozen if kind == "production" else literal(False)).label("frozen"),
@@ -58,7 +58,7 @@ def _items():
 
 def _filters(query, source, labels, orders, filters):
     query = plan_scope(query, source.c.plan_type, source.c.plan_no, filters.plans)
-    query = material_search(query, (source.c.product_code, labels.c.product_name, source.c.item_code, labels.c.item_name), filters.product)
+    query = material_search(query, (source.c.product_code, labels.c.product_name, source.c.finishing_code, labels.c.finishing_name, source.c.item_code, labels.c.item_name), filters.product)
     if filters.delivery_from:
         query = query.where(orders.c.delivery_date >= filters.delivery_from)
     if filters.delivery_to:
@@ -73,10 +73,10 @@ def _enrich_customers(session, rows):
 
 
 def _summary(filters, identity):
-    source, labels, orders, amounts = _items(), material_labels_projection(), order_dates_projection(), order_quantities_projection()
-    query = select(source, labels.c.product_name, labels.c.item_name, orders.c.customer_code, orders.c.delivery_date,
+    source, labels, orders, amounts = _items(), material_labels_projection(include_finishing_name=True), order_dates_projection(), order_quantities_projection()
+    query = select(source, labels.c.product_name, labels.c.finishing_name, labels.c.item_name, orders.c.customer_code, orders.c.delivery_date,
                    amounts.c.quantity.label("order_quantity")).select_from(source).join(labels, and_(
-        labels.c.product_code == source.c.product_code, labels.c.version == source.c.version, labels.c.item_code == source.c.item_code,
+        labels.c.product_code == source.c.product_code, labels.c.finishing_code == source.c.finishing_code, labels.c.item_code == source.c.item_code,
     )).outerjoin(orders, orders.c.order_no == source.c.order_no).outerjoin(amounts, amounts.c.id == source.c.order_item_id)
     query = _filters(query, source, labels, orders, filters)
     def enrich(session, rows):
@@ -92,10 +92,10 @@ def _summary(filters, identity):
 
 def _department(filters, identity):
     source = task_plan_statement(*OperationTask.__table__.c).subquery()
-    labels, orders = material_labels_projection(), order_dates_projection()
-    query = select(source, source.c.id.label("task_id"), labels.c.product_name, labels.c.item_name,
+    labels, orders = material_labels_projection(include_finishing_name=True), order_dates_projection()
+    query = select(source, source.c.id.label("task_id"), labels.c.product_name, labels.c.finishing_name, labels.c.item_name,
                    orders.c.customer_code, orders.c.delivery_date).join(labels, and_(
-        labels.c.product_code == source.c.product_code, labels.c.version == source.c.version, labels.c.item_code == source.c.item_code,
+        labels.c.product_code == source.c.product_code, labels.c.finishing_code == source.c.finishing_code, labels.c.item_code == source.c.item_code,
     )).outerjoin(orders, orders.c.order_no == source.c.order_no).where(source.c.department_code == filters.department_code)
     query = _filters(query, source, labels, orders, filters)
     def enrich(session, rows):

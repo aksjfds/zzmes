@@ -6,7 +6,7 @@
 |---|---|
 | 组织与生产目录 | [生产部门](#db-department) · [车间组](#db-group) · [车间](#db-workshop) · [工人和加工商](#db-worker) · [工艺](#db-process) · [工序定义](#db-product-operation-node) · [仓位](#db-warehouse-bin) |
 | 账户与访问控制 | [登录账户](#db-users) · [权限字典](#db-permission) · [部门可授权项](#db-department-permission) · [账户自定义权限](#db-user-permission) · [账户范围](#db-user-scope) · [登录会话](#db-user-sessions) |
-| 客户、产品与工程流程 | [客户](#db-customer) · [工程产品](#db-product) · [产品版本](#db-product-version) · [流程版号](#db-product-edition) · [客编映射](#db-product-mapping) · [配件档案](#db-product-part) · [版本配件用量](#db-product-part-bom) · [装配体](#db-product-assembly) · [装配配方](#db-product-assembly-bom) · [物料目录](#db-product-material) · [工程流程图](#db-product-route) · [流程节点](#db-product-route-node) · [流程连线](#db-product-route-edge) · [工艺路线版本](#db-process-set) · [工艺步骤](#db-process-set-member) |
+| 客户、产品与工程流程 | [客户](#db-customer) · [工程产品](#db-product) · [产品表面效果](#db-product-finishing) · [版本](#db-product-version) · [客编映射](#db-product-mapping) · [配件档案](#db-product-part) · [表面效果配件用量](#db-product-part-bom) · [装配体](#db-product-assembly) · [装配配方](#db-product-assembly-bom) · [物料目录](#db-product-material) · [工程流程图](#db-product-route) · [流程节点](#db-product-route-node) · [流程连线](#db-product-route-edge) · [工艺路线版本](#db-process-set) · [工艺步骤](#db-process-set-member) |
 | 订单、计划与任务 | [客户订单](#db-customer-order) · [订单明细](#db-customer-order-item) · [生产与补料计划](#db-production-plan) · [生产与补料明细](#db-production-plan-item) · [备料计划](#db-stocking-plan) · [备料明细](#db-stocking-plan-item) · [工序任务](#db-operation-task) |
 | 物料身份、进度与余额 | [物料总量](#db-stock) · [进度快照](#db-stock-progress) · [已完成工序](#db-stock-progress-operation) · [已完成工艺](#db-stock-progress-process) · [工序余额](#db-stock-in-operation) · [在仓余额](#db-stock-in-warehouse) · [在单余额](#db-stock-in-document) · [在单来源明细](#db-stock-in-document-item) · [来源剩余量](#db-stock-source-balance) · [消耗谱系](#db-material-stock-consumption) |
 | 派工、换件与检验 | [派工单](#db-assignment) · [派工投入](#db-assignment-item) · [返修单](#db-repair) · [返修主料](#db-repair-source) · [返修更换配件](#db-repair-item) · [加工记录](#db-processing-record) · [送检单](#db-inspection) · [送检来源](#db-inspection-source) · [派检单](#db-quality-assignment) · [检验结果](#db-inspection-result) · [判定产出](#db-inspection-result-output) |
@@ -15,13 +15,13 @@
 
 ## 1 基线、证据与读法
 
-本册以分域后的 SQL、ORM 和表所有权清单为结构基线。对象统计引自 2026-12-25 开发库只读快照。当前开发环境 PostgreSQL 18.4，数据库 `zzmes`。统计只覆盖应用对象，不含系统目录、内建函数、内部外键触发器与个人数据。下次变更以实际环境和对应版本为准，不能用此快照推断别的服务器已完成迁移。
+本册以分域后的 SQL、ORM 和表所有权清单为结构基线。对象统计按工程产品表面效果编号与表面效果分离后的重建结构更新。当前开发环境 PostgreSQL 18.4，数据库 `zzmes`。统计只覆盖应用对象，不含系统目录、内建函数、内部外键触发器与个人数据。下次变更以实际环境和对应版本为准，不能用此快照推断别的服务器已完成迁移。
 
 | 对象 | 当前数量 | 核对方式 |
 |---|---:|---|
-| public 普通表、字段 | 68、486 | 逐表比对 ORM 字段名、类型和可空性，均一致；表所有权与模型归属一致 |
+| public 普通表、字段 | 68、488 | 按下方数据字典汇总，含装配体备注 `product_assembly.remark` |
 | 主键、唯一约束、外键 | 68、70、225 | 逐表列出组合键、删除动作及可延迟属性 |
-| 非空、检查、约束触发器 | 367、169、3 | 非空按字段标注，约束触发器同时计入触发器总数 |
+| 非空、检查、约束触发器 | 368、170、3 | 非空按字段标注，约束触发器同时计入触发器总数 |
 | 索引 | 345 | 含主键与唯一约束配套索引，独立创建 207 项，快照未发现无效索引 |
 | 业务触发器、函数 | 92、41 | 触发器均为正常启用状态，41 份函数体均能在重建 SQL 中定位 |
 | 视图、序列 | 20、27 | public 两个权限视图，mes_active 十八个有效事实视图。26 个标识列序列及一个流水序列 |
@@ -46,8 +46,8 @@ erDiagram
     customer_order ||--o{ production_plan : "order_no"
     production_plan ||--o{ production_plan_item : "plan_no"
     customer_order_item ||--o{ production_plan_item : "order_item_id"
-    product_edition ||--o{ production_plan_item : "edition"
-    product_edition ||--o{ operation_task : "edition"
+    product_version ||--o{ production_plan_item : "version"
+    product_version ||--o{ operation_task : "version"
     operation_task ||--o{ assignment : "task_id"
     operation_task ||--o{ inspection : "task_id"
     operation_task ||--o{ stock_in_operation : "task_id"
@@ -69,7 +69,7 @@ flowchart LR
   P --> T[工序任务]
   S --> T
   B[备料计划行] --> T
-  E[工程版号和流程节点] --> T
+  E[工程版本和流程节点] --> T
   T --> A[派工或返修]
   A --> R[加工记录]
   R --> Q[自检或送检]
@@ -90,7 +90,7 @@ flowchart LR
 
 | 问题 | 连接路径和判断 |
 |---|---|
-| 计划用的是哪版图 | 计划行的 product_code、version、edition → product_edition → product_route。任务用 route_id、node_code 找节点，不能只按工序编码找 |
+| 计划用的是哪版图 | 计划行的 product_code、finishing_code、version → product_version → product_route。任务用 route_id、node_code 找节点，不能只按工序编码找 |
 | 补料补哪一项 | 计划头 source_plan_no 指原生产计划；明细 source_plan_item_id 指原行。核对原单、厂编、订单行和来源，补料不可再作为补料来源 |
 | 某一任务属于谁 | operation_task.plan_type 决定 plan_id 指 production_plan_item.id 或 stocking_plan_item.id。两表主键可能重号。补料沿用 production 分支。由触发器验证多态引用 |
 | 一批工序料加工到哪一步 | stock_in_operation → stock_progress → stock_progress_operation / stock_progress_process。先分别聚合，再按进度合并；已加工工序与工艺不可直接交叉相乘 |
@@ -102,18 +102,18 @@ flowchart LR
 
 ## 3 数据类型、身份与状态
 
-- 业务档案用 `code`，业务单据用 `no`，单内顺序用 `line_no`，表内技术主键用 `id`。编码与单号不按整数解析。厂编、版本、版号分列，网页的组合显示值不能拆字符串作为关联依据。
+- 业务档案用 `code`，业务单据用 `no`，单内顺序用 `line_no`，表内技术主键用 `id`。编码与单号不按整数解析。厂编、表面效果编号、版本分列，表面效果名称不参与键值拼接，网页的组合显示值不能拆字符串作为关联依据。
 - 技术主键多为 bigint 标识列。数量通常为 bigint，常见上限 9,007,199,254,740,991。正数、允许零及有符号分录的边界以逐表 CHECK 为准。部件用量、成套产量、来源份额和交货件数是不同统计量。
 - `numeric(14,2)` 为工艺单价，可保留 12 位整数。加工工时用 `numeric(12,4)`。应用在提交前检查精度，不能依赖数据库隐式舍入。零价与缺失价格分开，未记录工时、时薪、质检单价不反推。
 - 业务日期用 date。事件时刻用带时区时间戳，跨日查询按业务时区换算边界。绘图位置用双精度数，展示属性、草稿和幂等响应使用 JSONB。权限、库存、BOM、来源和正式流程关系均有独立结构。
-- 账户修订值、工程修订值和计划修订值用于识别并发更新；它们与版号、路线版本、单据号、UUID 请求号分工不同。序列可能跳号，不能通过相邻号码推断前后关联。
+- 账户修订值、工程修订值和计划修订值用于识别并发更新；它们与版本、路线版本、单据号、UUID 请求号分工不同。序列可能跳号，不能通过相邻号码推断前后关联。
 
 | 字段或组合 | 值和含义 | 使用边界 |
 |---|---|---|
 | users.role | system_admin 系统管理、engineer 工程、business 业务、planner 计划、production 生产 | 无主管或文员岗位列；是否启用、范围与动作另查 |
 | user_scope.scope_type | operation 工序、warehouse 仓位 | 缺少应有范围不能默认扩大为全部门 |
 | worker.pay_type | piece 计件、time 计时 | 质检工人受单独校验；工人不拥有业务登录角色 |
-| product_edition.state | draft 草稿、published 已发布 | 未完成图可留草稿，正式任务不得依赖草稿 JSON |
+| product_version.state | draft 草稿、published 已发布 | 未完成图可留草稿，正式任务不得依赖草稿 JSON |
 | product_route_node.node_kind | part 配件、operation 工序 | QC、外购入库、仓库节点再按工序定义识别 |
 | product_material.item_kind | part 配件、assembly 装配体、finished 成品 | 装配配方子项只允许前两种，子装配体用量固定为 1 |
 | process_set.scope_kind | department 部门、group 车间组 | 还要具备工序资格。工艺归属与路线适用范围不等同 |
@@ -132,7 +132,7 @@ flowchart LR
 
 | 层次 | 对应键 | 核对要点 |
 |---|---|---|
-| 物料身份 | product_code + version + edition + item_code | 同厂编不同版号是不同物料，允许混版销售也不改身份 |
+| 物料身份 | product_code + finishing_code + version + item_code | 同厂编不同版本是不同物料，允许混版销售也不改身份 |
 | 工序内 | stock_id + task_id + department_code + progress_id + processing_worker_code + inspection_worker_code + work_status + quality_status | 唯一约束对 NULL 使用 NULLS NOT DISTINCT，两个无人持有的同维度余额不会因人员为空而重复 |
 | 仓库 | stock_id + warehouse_code + progress_id + quality_status | 转仓更换仓位，保留进度和质量，仓库页数量不等于某个任务可领数 |
 | 在单 | created_ledger_no + stock_id | 同单同物料可共用余额，明细按原来源分开。不同单不混 |
@@ -255,7 +255,7 @@ users_id_seq
 | `check_repair_reference() → trigger` | 锁定来源结果并限制累计有效返修数 | [16_triggers.sql:270](../database/schema/16_triggers.sql#L270) |
 | `check_request_item_warehouse() → trigger` | 领料申请行与仓位一致 | [16_triggers.sql:558](../database/schema/16_triggers.sql#L558) |
 | `check_result_output_reference() → trigger` | 判定产出分录与结果类别和数量一致 | [16_triggers.sql:624](../database/schema/16_triggers.sql#L624) |
-| `check_sales_stock_reference() → trigger` | 销售出库明细对应订单行、成品库存和厂编版本 | [16_triggers.sql:574](../database/schema/16_triggers.sql#L574) |
+| `check_sales_stock_reference() → trigger` | 销售出库明细对应订单行、成品库存、厂编、表面效果编号与版本 | [16_triggers.sql:574](../database/schema/16_triggers.sql#L574) |
 | `check_source_balance_reference() → trigger` | 来源余额与正分录位置一致 | [16_triggers.sql:593](../database/schema/16_triggers.sql#L593) |
 | `check_stock_progress_scope() → trigger` | 物料进度与流程、任务及入库点相容 | [16_triggers.sql:171](../database/schema/16_triggers.sql#L171) |
 | `check_task_plan_reference() → trigger` | 任务与所属计划明细、物料及节点一致 | [16_triggers.sql:58](../database/schema/16_triggers.sql#L58) |
@@ -527,7 +527,7 @@ CREATE UNIQUE INDEX uq_process_code_workshop_code ON public.process USING btree 
 
 初始化工序目录时定义部门、组或车间执行范围。工程图、授权、排产共用，同一工序可在不同图节点重复出现。
 
-建表见 [04_engineering.sql:112](../database/schema/04_engineering.sql#L112)。归属 `engineering`，ORM 为 [ProductOperationNode](../backend/src/modules/engineering/persistence.py)。
+建表见 [04_engineering.sql:114](../database/schema/04_engineering.sql#L114)。归属 `engineering`，ORM 为 [ProductOperationNode](../backend/src/modules/engineering/persistence.py)。
 
 | 字段 | 类型 | 可空 | 默认值或生成规则 | 含义 |
 |---|---|:---:|---|---|
@@ -808,21 +808,21 @@ CREATE UNIQUE INDEX user_sessions_pkey ON public.user_sessions USING btree (id);
 
 ```mermaid
 erDiagram
-    product ||--o{ product_version : "product_code"
-    product_version ||--o{ product_edition : "product_code"
+    product ||--o{ product_finishing : "product_code"
+    product_finishing ||--o{ product_version : "product_code"
     customer ||--o{ product_mapping : "customer_code"
-    product_version ||--o{ product_mapping : "product_code"
+    product_finishing ||--o{ product_mapping : "product_code"
     product ||--o{ product_part : "product_code"
     product_part ||--o{ product_part_bom : "product_code"
-    product_version ||--o{ product_part_bom : "product_code"
-    product_version ||--o{ product_assembly : "product_code"
+    product_finishing ||--o{ product_part_bom : "product_code"
+    product_finishing ||--o{ product_assembly : "product_code"
     product_assembly ||--o{ product_assembly_bom : "assembly_id"
     product_assembly |o--o{ product_assembly_bom : "child_assembly_id"
     product_part_bom |o--o{ product_assembly_bom : "product_code"
-    product_version ||--o{ product_material : "product_code"
+    product_finishing ||--o{ product_material : "product_code"
     product_assembly |o--o{ product_material : "product_code"
     product_part_bom |o--o{ product_material : "product_code"
-    product_edition ||--o| product_route : "product_code"
+    product_version ||--o| product_route : "product_code"
     product_assembly |o--o{ product_route_node : "assembly_id"
     product_part_bom |o--o{ product_route_node : "product_code"
     product_route ||--o{ product_route_node : "route_id"
@@ -865,7 +865,7 @@ CREATE INDEX idx_customer_name_code ON public.customer USING btree (name, code);
 
 ### 12.2 工程产品 `product`
 
-建档按厂编确定产品，名称与修订值在编辑时维护。不要把版本后缀拼进厂编键。
+建档按厂编确定产品，名称与修订值在编辑时维护。不要把表面效果编号和版本后缀拼进厂编键。
 
 建表见 [04_engineering.sql:3](../database/schema/04_engineering.sql#L3)。归属 `engineering`，ORM 为 [Product](../backend/src/modules/engineering/persistence.py)。
 
@@ -877,7 +877,7 @@ CREATE INDEX idx_customer_name_code ON public.customer USING btree (name, code);
 | `created_at` | `timestamp with time zone` | 否 | `CURRENT_TIMESTAMP` | 创建时间 |
 | `updated_at` | `timestamp with time zone` | 否 | `CURRENT_TIMESTAMP` | 最近更新时间 |
 
-直接引用本表的表包括 `process_set`、`product_part`、`product_version`、`sales_shipment_item`。
+直接引用本表的表包括 `process_set`、`product_part`、`product_finishing`、`sales_shipment_item`。
 
 <details>
 <summary>约束、索引和触发器（3 / 1 / 0）</summary>
@@ -892,47 +892,49 @@ CREATE UNIQUE INDEX product_pkey ON public.product USING btree (code);
 
 </details>
 
-<a id="db-product-version"></a>
+<a id="db-product-finishing"></a>
 
-### 12.3 产品版本 `product_version`
+### 12.3 产品表面效果 `product_finishing`
 
-产品下维护版本。版本归集
+厂编与表面效果编号共同确定一条表面效果记录。表面效果编号 `finishing_code` 为原来的字母等编码，表面效果 `finishing_name` 是必填中文名，仅供展示和搜索，不要求名称唯一。配件用量、装配体 BOM 和客编映射按厂编和表面效果编号共用。一个表面效果编号可有多个版本（`version`），各版本有独立的流程图和发布状态。示例 `Z8739-B01` 的厂编是 `Z8739`，表面效果编号为 `B`，表面效果为“哑光黑”，版本为 `01`。
 
-建表见 [04_engineering.sql:15](../database/schema/04_engineering.sql#L15)。归属 `engineering`，ORM 为 [ProductVersion](../backend/src/modules/engineering/persistence.py)。
+建表见 [04_engineering.sql:15](../database/schema/04_engineering.sql#L15)。归属 `engineering`，ORM 为 [ProductFinishing](../backend/src/modules/engineering/persistence.py)。
 
 | 字段 | 类型 | 可空 | 默认值或生成规则 | 含义 |
 |---|---|:---:|---|---|
 | `product_code` | `text` | 否 | — | 工程厂编 |
-| `version` | `text` | 否 | — | 产品版本 |
+| `finishing_code` | `text` | 否 | — | 表面效果编号 |
+| `finishing_name` | `text` | 否 | — | 表面效果，最多 100 字符，不能只填空白 |
 
-直接引用本表的表包括 `product_assembly`、`product_edition`、`product_mapping`、`product_material`、`product_part_bom`。
+直接引用本表的表包括 `product_assembly`、`product_version`、`product_mapping`、`product_material`、`product_part_bom`。
 
 <details>
-<summary>约束、索引和触发器（2 / 1 / 0）</summary>
+<summary>约束、索引和触发器（3 / 1 / 0）</summary>
 
 ```sql
-product_version_pkey    PRIMARY KEY (product_code, version)
-fk_product_version_product_code    FOREIGN KEY (product_code) REFERENCES product(code)
+product_finishing_pkey    PRIMARY KEY (product_code, finishing_code)
+fk_product_finishing_product_code    FOREIGN KEY (product_code) REFERENCES product(code)
+ck_product_finishing_name    CHECK (((char_length(finishing_name) <= 100) AND (finishing_name ~ '[^[:space:]]'::text)))
 
-CREATE UNIQUE INDEX product_version_pkey ON public.product_version USING btree (product_code, version);
+CREATE UNIQUE INDEX product_finishing_pkey ON public.product_finishing USING btree (product_code, finishing_code);
 ```
 
 </details>
 
-<a id="db-product-edition"></a>
+<a id="db-product-version"></a>
 
-### 12.4 流程版号 `product_edition`
+### 12.4 版本 `product_version`
 
-版本内建立草稿并发布。计划引用具体版号，不能用当前最新版替换历史引用。
+在同一厂编与表面效果编号下建立版本草稿并发布。计划引用具体版本，不能用最新版本替换历史引用。
 
-建表见 [04_engineering.sql:22](../database/schema/04_engineering.sql#L22)。归属 `engineering`，ORM 为 [ProductEdition](../backend/src/modules/engineering/persistence.py)。
+建表见 [04_engineering.sql:24](../database/schema/04_engineering.sql#L24)。归属 `engineering`，ORM 为 [ProductVersion](../backend/src/modules/engineering/persistence.py)。
 
 | 字段 | 类型 | 可空 | 默认值或生成规则 | 含义 |
 |---|---|:---:|---|---|
 | `product_code` | `text` | 否 | — | 工程厂编 |
-| `version` | `text` | 否 | — | 产品版本 |
-| `edition` | `text` | 否 | — | 流程版号 |
-| `state` | `text` | 否 | `'draft'::text` | 版号发布状态 |
+| `finishing_code` | `text` | 否 | — | 表面效果编号 |
+| `version` | `text` | 否 | — | 版本 |
+| `state` | `text` | 否 | `'draft'::text` | 版本发布状态 |
 
 直接引用本表的表包括 `operation_task`、`product_route`、`production_plan_item`、`sales_shipment_line`、`stock`、`stocking_plan_item`。
 
@@ -940,12 +942,12 @@ CREATE UNIQUE INDEX product_version_pkey ON public.product_version USING btree (
 <summary>约束、索引和触发器（4 / 1 / 0）</summary>
 
 ```sql
-product_edition_pkey    PRIMARY KEY (product_code, version, edition)
-fk_product_edition_product_code_version    FOREIGN KEY (product_code, version) REFERENCES product_version(product_code, version)
-ck_product_edition_edition_2    CHECK ((edition ~ '^[0-9]{2,}$'::text))
-ck_product_edition_state_3    CHECK ((state = ANY (ARRAY['draft'::text, 'published'::text])))
+product_version_pkey    PRIMARY KEY (product_code, finishing_code, version)
+fk_product_version_product_code_finishing_code    FOREIGN KEY (product_code, finishing_code) REFERENCES product_finishing(product_code, finishing_code)
+ck_product_version_version_2    CHECK ((version ~ '^[0-9]{2,}$'::text))
+ck_product_version_state_3    CHECK ((state = ANY (ARRAY['draft'::text, 'published'::text])))
 
-CREATE UNIQUE INDEX product_edition_pkey ON public.product_edition USING btree (product_code, version, edition);
+CREATE UNIQUE INDEX product_version_pkey ON public.product_version USING btree (product_code, finishing_code, version);
 ```
 
 </details>
@@ -954,16 +956,16 @@ CREATE UNIQUE INDEX product_edition_pkey ON public.product_edition USING btree (
 
 ### 12.5 客编映射 `product_mapping`
 
-客户客编与厂编版本之间的业务映射，供计划匹配使用。没有版号字段，销售选库存不以此作为过滤条件。
+客编对应具体厂编和表面效果编号，供计划匹配使用。没有版本字段，销售选库存不以此作为过滤条件。
 
-建表见 [04_engineering.sql:33](../database/schema/04_engineering.sql#L33)。归属 `engineering`，ORM 为 [ProductMapping](../backend/src/modules/engineering/persistence.py)。
+建表见 [04_engineering.sql:35](../database/schema/04_engineering.sql#L35)。归属 `engineering`，ORM 为 [ProductMapping](../backend/src/modules/engineering/persistence.py)。
 
 | 字段 | 类型 | 可空 | 默认值或生成规则 | 含义 |
 |---|---|:---:|---|---|
 | `customer_code` | `text` | 否 | — | 客户档案编码 |
 | `customer_product_code` | `text` | 否 | — | 客编 |
 | `product_code` | `text` | 否 | — | 工程厂编 |
-| `version` | `text` | 否 | — | 产品版本 |
+| `finishing_code` | `text` | 否 | — | 表面效果编号 |
 
 <details>
 <summary>约束、索引和触发器（4 / 2 / 0）</summary>
@@ -971,10 +973,10 @@ CREATE UNIQUE INDEX product_edition_pkey ON public.product_edition USING btree (
 ```sql
 product_mapping_pkey    PRIMARY KEY (customer_code, customer_product_code)
 fk_product_mapping_customer_code    FOREIGN KEY (customer_code) REFERENCES customer(code)
-fk_product_mapping_product_code_version    FOREIGN KEY (product_code, version) REFERENCES product_version(product_code, version)
+fk_product_mapping_product_code_finishing_code    FOREIGN KEY (product_code, finishing_code) REFERENCES product_finishing(product_code, finishing_code)
 ck_product_mapping_btrim_3    CHECK ((btrim(customer_product_code) <> ''::text))
 
-CREATE INDEX idx_product_mapping_product_code_version ON public.product_mapping USING btree (product_code, version);
+CREATE INDEX idx_product_mapping_product_code_finishing_code ON public.product_mapping USING btree (product_code, finishing_code);
 CREATE UNIQUE INDEX product_mapping_pkey ON public.product_mapping USING btree (customer_code, customer_product_code);
 ```
 
@@ -984,9 +986,9 @@ CREATE UNIQUE INDEX product_mapping_pkey ON public.product_mapping USING btree (
 
 ### 12.6 配件档案 `product_part`
 
-按厂编登记配件及名称。版本的使用量另存，不能用名称做关联。
+按厂编登记配件及名称。不同表面效果的配件用量分别保存，不能用名称做关联。
 
-建表见 [04_engineering.sql:44](../database/schema/04_engineering.sql#L44)。归属 `engineering`，ORM 为 [ProductPart](../backend/src/modules/engineering/persistence.py)。
+建表见 [04_engineering.sql:46](../database/schema/04_engineering.sql#L46)。归属 `engineering`，ORM 为 [ProductPart](../backend/src/modules/engineering/persistence.py)。
 
 | 字段 | 类型 | 可空 | 默认值或生成规则 | 含义 |
 |---|---|:---:|---|---|
@@ -1011,16 +1013,16 @@ CREATE UNIQUE INDEX product_part_pkey ON public.product_part USING btree (produc
 
 <a id="db-product-part-bom"></a>
 
-### 12.7 版本配件用量 `product_part_bom`
+### 12.7 表面效果配件用量 `product_part_bom`
 
-维护版本配件清单时写入每种配件的用量和备注，编辑要检查已使用范围。
+维护表面效果配件清单时写入每种配件的用量和备注，编辑要检查已使用范围。
 
-建表见 [04_engineering.sql:53](../database/schema/04_engineering.sql#L53)。归属 `engineering`，ORM 为 [ProductPartBom](../backend/src/modules/engineering/persistence.py)。
+建表见 [04_engineering.sql:55](../database/schema/04_engineering.sql#L55)。归属 `engineering`，ORM 为 [ProductPartBom](../backend/src/modules/engineering/persistence.py)。
 
 | 字段 | 类型 | 可空 | 默认值或生成规则 | 含义 |
 |---|---|:---:|---|---|
 | `product_code` | `text` | 否 | — | 工程厂编 |
-| `version` | `text` | 否 | — | 产品版本 |
+| `finishing_code` | `text` | 否 | — | 表面效果编号 |
 | `part_code` | `text` | 否 | — | 配件编码 |
 | `usage_quantity` | `bigint` | 否 | — | 单位用量 |
 | `remark` | `text` | 是 | — | 配件说明 |
@@ -1031,15 +1033,15 @@ CREATE UNIQUE INDEX product_part_pkey ON public.product_part USING btree (produc
 <summary>约束、索引和触发器（5 / 3 / 0）</summary>
 
 ```sql
-product_part_bom_pkey    PRIMARY KEY (product_code, version, part_code)
-uq_product_part_bom_product_code_version_part_code_usa_bca75b49    UNIQUE (product_code, version, part_code, usage_quantity)
+product_part_bom_pkey    PRIMARY KEY (product_code, finishing_code, part_code)
+uq_product_part_bom_finishing_part_usage    UNIQUE (product_code, finishing_code, part_code, usage_quantity)
 fk_product_part_bom_product_code_part_code    FOREIGN KEY (product_code, part_code) REFERENCES product_part(product_code, code)
-fk_product_part_bom_product_code_version    FOREIGN KEY (product_code, version) REFERENCES product_version(product_code, version)
+fk_product_part_bom_product_code_finishing_code    FOREIGN KEY (product_code, finishing_code) REFERENCES product_finishing(product_code, finishing_code)
 ck_product_part_bom_usage_quantity_4    CHECK (((usage_quantity >= 1) AND (usage_quantity <= '9007199254740991'::bigint)))
 
 CREATE INDEX idx_product_part_bom_product_code_part_code ON public.product_part_bom USING btree (product_code, part_code);
-CREATE UNIQUE INDEX product_part_bom_pkey ON public.product_part_bom USING btree (product_code, version, part_code);
-CREATE UNIQUE INDEX uq_product_part_bom_product_code_version_part_code_usa_bca75b49 ON public.product_part_bom USING btree (product_code, version, part_code, usage_quantity);
+CREATE UNIQUE INDEX product_part_bom_pkey ON public.product_part_bom USING btree (product_code, finishing_code, part_code);
+CREATE UNIQUE INDEX uq_product_part_bom_finishing_part_usage ON public.product_part_bom USING btree (product_code, finishing_code, part_code, usage_quantity);
 ```
 
 </details>
@@ -1048,17 +1050,18 @@ CREATE UNIQUE INDEX uq_product_part_bom_product_code_version_part_code_usa_bca75
 
 ### 12.8 装配体 `product_assembly`
 
-按产品版本登记装配体，用内部
+按厂编和表面效果编号登记装配体，使用内部 ID 关联组成明细。
 
-建表见 [04_engineering.sql:66](../database/schema/04_engineering.sql#L66)。归属 `engineering`，ORM 为 [ProductAssembly](../backend/src/modules/engineering/persistence.py)。
+建表见 [04_engineering.sql:68](../database/schema/04_engineering.sql#L68)。归属 `engineering`，ORM 为 [ProductAssembly](../backend/src/modules/engineering/persistence.py)。
 
 | 字段 | 类型 | 可空 | 默认值或生成规则 | 含义 |
 |---|---|:---:|---|---|
 | `id` | `bigint` | 否 | IDENTITY BY DEFAULT | 表内技术主键 |
 | `product_code` | `text` | 否 | — | 工程厂编 |
-| `version` | `text` | 否 | — | 产品版本 |
+| `finishing_code` | `text` | 否 | — | 表面效果编号 |
 | `code` | `text` | 否 | — | 本表对象编码 |
 | `assembly_name` | `text` | 否 | — | 装配体名称 |
+| `remark` | `text` | 是 | — | 装配体备注，同厂编和表面效果编号下各版本共享 |
 
 直接引用本表的表包括 `product_assembly_bom`、`product_material`、`product_route_node`。
 
@@ -1067,14 +1070,14 @@ CREATE UNIQUE INDEX uq_product_part_bom_product_code_version_part_code_usa_bca75
 
 ```sql
 product_assembly_pkey    PRIMARY KEY (id)
-uq_product_assembly_id_product_code_version    UNIQUE (id, product_code, version)
-uq_product_assembly_product_code_version_code    UNIQUE (product_code, version, code)
-fk_product_assembly_product_code_version    FOREIGN KEY (product_code, version) REFERENCES product_version(product_code, version)
+uq_product_assembly_id_product_code_finishing_code    UNIQUE (id, product_code, finishing_code)
+uq_product_assembly_product_code_finishing_code_code    UNIQUE (product_code, finishing_code, code)
+fk_product_assembly_product_code_finishing_code    FOREIGN KEY (product_code, finishing_code) REFERENCES product_finishing(product_code, finishing_code)
 ck_product_assembly_btrim_1    CHECK ((btrim(code) <> ''::text))
 
 CREATE UNIQUE INDEX product_assembly_pkey ON public.product_assembly USING btree (id);
-CREATE UNIQUE INDEX uq_product_assembly_id_product_code_version ON public.product_assembly USING btree (id, product_code, version);
-CREATE UNIQUE INDEX uq_product_assembly_product_code_version_code ON public.product_assembly USING btree (product_code, version, code);
+CREATE UNIQUE INDEX uq_product_assembly_id_product_code_finishing_code ON public.product_assembly USING btree (id, product_code, finishing_code);
+CREATE UNIQUE INDEX uq_product_assembly_product_code_finishing_code_code ON public.product_assembly USING btree (product_code, finishing_code, code);
 ```
 
 </details>
@@ -1085,13 +1088,13 @@ CREATE UNIQUE INDEX uq_product_assembly_product_code_version_code ON public.prod
 
 每行指定父装配体和一个子项，用量按一套计算。子项为配件或下级装配体，发布前校验层级与引用。
 
-建表见 [04_engineering.sql:79](../database/schema/04_engineering.sql#L79)。归属 `engineering`，ORM 为 [ProductAssemblyBom](../backend/src/modules/engineering/persistence.py)。
+建表见 [04_engineering.sql:81](../database/schema/04_engineering.sql#L81)。归属 `engineering`，ORM 为 [ProductAssemblyBom](../backend/src/modules/engineering/persistence.py)。
 
 | 字段 | 类型 | 可空 | 默认值或生成规则 | 含义 |
 |---|---|:---:|---|---|
 | `id` | `bigint` | 否 | IDENTITY BY DEFAULT | 表内技术主键 |
 | `product_code` | `text` | 否 | — | 工程厂编 |
-| `version` | `text` | 否 | — | 产品版本 |
+| `finishing_code` | `text` | 否 | — | 表面效果编号 |
 | `assembly_id` | `bigint` | 否 | — | 装配体主键 |
 | `child_kind` | `text` | 否 | — | 子件类型 |
 | `part_code` | `text` | 是 | — | 配件编码 |
@@ -1104,14 +1107,14 @@ CREATE UNIQUE INDEX uq_product_assembly_product_code_version_code ON public.prod
 ```sql
 product_assembly_bom_pkey    PRIMARY KEY (id)
 uq_product_assembly_bom_assembly_id_part_code_child_assembly_id    UNIQUE NULLS NOT DISTINCT (assembly_id, part_code, child_assembly_id)
-fk_product_assembly_bom_assembly_id_product_code_version    FOREIGN KEY (assembly_id, product_code, version) REFERENCES product_assembly(id, product_code, version)
-fk_product_assembly_bom_child_assembly_id_product_code_version    FOREIGN KEY (child_assembly_id, product_code, version) REFERENCES product_assembly(id, product_code, version)
-fk_product_assembly_bom_product_code_version_part_code_193078d3    FOREIGN KEY (product_code, version, part_code, usage_quantity) REFERENCES product_part_bom(product_code, version, part_code, usage_quantity)
+fk_product_assembly_bom_assembly_id_product_code_finishing_code    FOREIGN KEY (assembly_id, product_code, finishing_code) REFERENCES product_assembly(id, product_code, finishing_code)
+fk_product_assembly_bom_child_assembly_id_product_finishing    FOREIGN KEY (child_assembly_id, product_code, finishing_code) REFERENCES product_assembly(id, product_code, finishing_code)
+fk_product_assembly_bom_finishing_part_usage    FOREIGN KEY (product_code, finishing_code, part_code, usage_quantity) REFERENCES product_part_bom(product_code, finishing_code, part_code, usage_quantity)
 ck_product_assembly_bom_child_kind_6    CHECK ((((child_kind = 'part'::text) AND (part_code IS NOT NULL) AND (child_assembly_id IS NULL)) OR ((child_kind = 'assembly'::text) AND (part_code IS NULL) AND (child_assembly_id IS NOT NULL) AND (child_assembly_id <> assembly_id) AND (usage_quantity = 1))))
 ck_product_assembly_bom_usage_quantity_5    CHECK (((usage_quantity >= 1) AND (usage_quantity <= '9007199254740991'::bigint)))
 
 CREATE INDEX idx_product_assembly_bom_child_assembly_id_active ON public.product_assembly_bom USING btree (child_assembly_id) WHERE (child_assembly_id IS NOT NULL);
-CREATE INDEX idx_product_assembly_bom_product_code_version_part_cod_910be241 ON public.product_assembly_bom USING btree (product_code, version, part_code, usage_quantity);
+CREATE INDEX idx_product_assembly_bom_finishing_part_usage ON public.product_assembly_bom USING btree (product_code, finishing_code, part_code, usage_quantity);
 CREATE UNIQUE INDEX product_assembly_bom_pkey ON public.product_assembly_bom USING btree (id);
 CREATE UNIQUE INDEX uq_product_assembly_bom_assembly_id_part_code_child_assembly_id ON public.product_assembly_bom USING btree (assembly_id, part_code, child_assembly_id) NULLS NOT DISTINCT;
 ```
@@ -1122,14 +1125,14 @@ CREATE UNIQUE INDEX uq_product_assembly_bom_assembly_id_part_code_child_assembly
 
 ### 12.10 物料目录 `product_material`
 
-工程保存时建立厂编版本内的物料身份。按类别派生配件或装配体引用；后续库存再区分版号。
+保存工程产品时按厂编和表面效果编号确定物料身份。按类别派生配件或装配体引用；后续库存再区分版本。
 
-建表见 [04_engineering.sql:97](../database/schema/04_engineering.sql#L97)。归属 `engineering`，ORM 为 [ProductMaterial](../backend/src/modules/engineering/persistence.py)。
+建表见 [04_engineering.sql:99](../database/schema/04_engineering.sql#L99)。归属 `engineering`，ORM 为 [ProductMaterial](../backend/src/modules/engineering/persistence.py)。
 
 | 字段 | 类型 | 可空 | 默认值或生成规则 | 含义 |
 |---|---|:---:|---|---|
 | `product_code` | `text` | 否 | — | 工程厂编 |
-| `version` | `text` | 否 | — | 产品版本 |
+| `finishing_code` | `text` | 否 | — | 表面效果编号 |
 | `item_code` | `text` | 否 | — | 物料编码 |
 | `item_kind` | `text` | 否 | — | 配件、装配体或成品类别 |
 | `part_code` | `text` | 是 | 存储生成列 s `CASE WHEN (item_kind = 'part'::text) THEN item_code ELSE NULL::text END` | 配件编码 |
@@ -1141,17 +1144,17 @@ CREATE UNIQUE INDEX uq_product_assembly_bom_assembly_id_part_code_child_assembly
 <summary>约束、索引和触发器（7 / 3 / 0）</summary>
 
 ```sql
-product_material_pkey    PRIMARY KEY (product_code, version, item_code)
-uq_product_material_product_code_version_item_code_item_kind    UNIQUE (product_code, version, item_code, item_kind)
-fk_product_material_product_code_version    FOREIGN KEY (product_code, version) REFERENCES product_version(product_code, version)
-fk_product_material_product_code_version_assembly_code    FOREIGN KEY (product_code, version, assembly_code) REFERENCES product_assembly(product_code, version, code)
-fk_product_material_product_code_version_part_code    FOREIGN KEY (product_code, version, part_code) REFERENCES product_part_bom(product_code, version, part_code)
+product_material_pkey    PRIMARY KEY (product_code, finishing_code, item_code)
+uq_product_material_product_finishing_item_code_item_kind    UNIQUE (product_code, finishing_code, item_code, item_kind)
+fk_product_material_product_code_finishing_code    FOREIGN KEY (product_code, finishing_code) REFERENCES product_finishing(product_code, finishing_code)
+fk_product_material_product_code_finishing_code_assembly_code    FOREIGN KEY (product_code, finishing_code, assembly_code) REFERENCES product_assembly(product_code, finishing_code, code)
+fk_product_material_product_code_finishing_code_part_code    FOREIGN KEY (product_code, finishing_code, part_code) REFERENCES product_part_bom(product_code, finishing_code, part_code)
 ck_product_material_item_kind_5    CHECK ((item_kind = ANY (ARRAY['part'::text, 'assembly'::text, 'finished'::text])))
 ck_product_material_item_kind_6    CHECK (((item_kind <> 'finished'::text) OR (item_code = product_code)))
 
-CREATE INDEX idx_product_material_product_code_version_assembly_code_active ON public.product_material USING btree (product_code, version, assembly_code) WHERE (assembly_code IS NOT NULL);
-CREATE UNIQUE INDEX product_material_pkey ON public.product_material USING btree (product_code, version, item_code);
-CREATE UNIQUE INDEX uq_product_material_product_code_version_item_code_item_kind ON public.product_material USING btree (product_code, version, item_code, item_kind);
+CREATE INDEX idx_product_material_product_finishing_assembly_code_active ON public.product_material USING btree (product_code, finishing_code, assembly_code) WHERE (assembly_code IS NOT NULL);
+CREATE UNIQUE INDEX product_material_pkey ON public.product_material USING btree (product_code, finishing_code, item_code);
+CREATE UNIQUE INDEX uq_product_material_product_finishing_item_code_item_kind ON public.product_material USING btree (product_code, finishing_code, item_code, item_kind);
 ```
 
 </details>
@@ -1160,16 +1163,16 @@ CREATE UNIQUE INDEX uq_product_material_product_code_version_item_code_item_kind
 
 ### 12.11 工程流程图 `product_route`
 
-按版号保存图。未完成的配置可留在草稿载荷中，正式任务依据发布节点和边生成。
+按版本保存图。未完成的配置可留在草稿载荷中，正式任务依据发布节点和边生成。
 
-建表见 [04_engineering.sql:130](../database/schema/04_engineering.sql#L130)。归属 `engineering`，ORM 为 [ProductRoute](../backend/src/modules/engineering/persistence.py)。
+建表见 [04_engineering.sql:132](../database/schema/04_engineering.sql#L132)。归属 `engineering`，ORM 为 [ProductRoute](../backend/src/modules/engineering/persistence.py)。
 
 | 字段 | 类型 | 可空 | 默认值或生成规则 | 含义 |
 |---|---|:---:|---|---|
 | `id` | `bigint` | 否 | IDENTITY BY DEFAULT | 表内技术主键 |
 | `product_code` | `text` | 否 | — | 工程厂编 |
-| `version` | `text` | 否 | — | 产品版本 |
-| `edition` | `text` | 否 | — | 流程版号 |
+| `finishing_code` | `text` | 否 | — | 表面效果编号 |
+| `version` | `text` | 否 | — | 版本 |
 | `draft_graph` | `jsonb` | 是 | — | 未正式生效的流程图草稿 |
 
 直接引用本表的表包括 `operation_task`、`product_route_node`、`stock_progress`、`stocking_plan_item`。
@@ -1179,15 +1182,15 @@ CREATE UNIQUE INDEX uq_product_material_product_code_version_item_code_item_kind
 
 ```sql
 product_route_pkey    PRIMARY KEY (id)
-uq_product_route_id_product_code_version    UNIQUE (id, product_code, version)
-uq_product_route_id_product_code_version_edition    UNIQUE (id, product_code, version, edition)
-uq_product_route_product_code_version_edition    UNIQUE (product_code, version, edition)
-fk_product_route_product_code_version_edition    FOREIGN KEY (product_code, version, edition) REFERENCES product_edition(product_code, version, edition)
+uq_product_route_id_product_code_finishing_code    UNIQUE (id, product_code, finishing_code)
+uq_product_route_id_product_code_finishing_code_version    UNIQUE (id, product_code, finishing_code, version)
+uq_product_route_product_code_finishing_code_version    UNIQUE (product_code, finishing_code, version)
+fk_product_route_product_code_finishing_code_version    FOREIGN KEY (product_code, finishing_code, version) REFERENCES product_version(product_code, finishing_code, version)
 
 CREATE UNIQUE INDEX product_route_pkey ON public.product_route USING btree (id);
-CREATE UNIQUE INDEX uq_product_route_id_product_code_version ON public.product_route USING btree (id, product_code, version);
-CREATE UNIQUE INDEX uq_product_route_id_product_code_version_edition ON public.product_route USING btree (id, product_code, version, edition);
-CREATE UNIQUE INDEX uq_product_route_product_code_version_edition ON public.product_route USING btree (product_code, version, edition);
+CREATE UNIQUE INDEX uq_product_route_id_product_code_finishing_code ON public.product_route USING btree (id, product_code, finishing_code);
+CREATE UNIQUE INDEX uq_product_route_id_product_code_finishing_code_version ON public.product_route USING btree (id, product_code, finishing_code, version);
+CREATE UNIQUE INDEX uq_product_route_product_code_finishing_code_version ON public.product_route USING btree (product_code, finishing_code, version);
 
 CREATE TRIGGER route_identity BEFORE UPDATE ON public.product_route FOR EACH ROW EXECUTE FUNCTION protect_route_identity();
 ```
@@ -1200,14 +1203,14 @@ CREATE TRIGGER route_identity BEFORE UPDATE ON public.product_route FOR EACH ROW
 
 保存图内配件节点或工序节点、装配关联及画布位置。外发节点另带工艺；工序码不替代图内节点码。
 
-建表见 [04_engineering.sql:143](../database/schema/04_engineering.sql#L143)。归属 `engineering`，ORM 为 [ProductRouteNode](../backend/src/modules/engineering/persistence.py)。
+建表见 [04_engineering.sql:145](../database/schema/04_engineering.sql#L145)。归属 `engineering`，ORM 为 [ProductRouteNode](../backend/src/modules/engineering/persistence.py)。
 
 | 字段 | 类型 | 可空 | 默认值或生成规则 | 含义 |
 |---|---|:---:|---|---|
 | `route_id` | `bigint` | 否 | — | 工程流程图标识 |
 | `code` | `text` | 否 | — | 本表对象编码 |
 | `product_code` | `text` | 否 | — | 工程厂编 |
-| `version` | `text` | 否 | — | 产品版本 |
+| `finishing_code` | `text` | 否 | — | 表面效果编号 |
 | `node_kind` | `text` | 否 | — | 图节点类别 |
 | `part_code` | `text` | 是 | — | 配件编码 |
 | `operation_node_code` | `text` | 是 | — | 工序定义编码 |
@@ -1225,15 +1228,15 @@ CREATE TRIGGER route_identity BEFORE UPDATE ON public.product_route FOR EACH ROW
 ```sql
 product_route_node_pkey    PRIMARY KEY (route_id, code)
 uq_product_route_node_route_id_code_operation_node_code    UNIQUE (route_id, code, operation_node_code)
-fk_product_route_node_assembly_id_product_code_version    FOREIGN KEY (assembly_id, product_code, version) REFERENCES product_assembly(id, product_code, version)
+fk_product_route_node_assembly_id_product_code_finishing_code    FOREIGN KEY (assembly_id, product_code, finishing_code) REFERENCES product_assembly(id, product_code, finishing_code)
 fk_product_route_node_operation_node_code    FOREIGN KEY (operation_node_code) REFERENCES product_operation_node(code)
-fk_product_route_node_product_code_version_part_code    FOREIGN KEY (product_code, version, part_code) REFERENCES product_part_bom(product_code, version, part_code)
-fk_product_route_node_route_id_product_code_version    FOREIGN KEY (route_id, product_code, version) REFERENCES product_route(id, product_code, version)
+fk_product_route_node_product_code_finishing_code_part_code    FOREIGN KEY (product_code, finishing_code, part_code) REFERENCES product_part_bom(product_code, finishing_code, part_code)
+fk_product_route_node_route_id_product_code_finishing_code    FOREIGN KEY (route_id, product_code, finishing_code) REFERENCES product_route(id, product_code, finishing_code)
 ck_product_route_node_btrim_1    CHECK ((btrim(code) <> ''::text))
 ck_product_route_node_jsonb_typeof_8    CHECK ((jsonb_typeof(display) = 'object'::text))
 ck_product_route_node_node_kind_7    CHECK ((((node_kind = 'part'::text) AND (part_code IS NOT NULL) AND (operation_node_code IS NULL) AND (assembly_id IS NULL)) OR ((node_kind = 'operation'::text) AND (part_code IS NULL) AND (operation_node_code IS NOT NULL))))
 
-CREATE INDEX idx_product_route_node_assembly_id_product_code_version_active ON public.product_route_node USING btree (assembly_id, product_code, version) WHERE (assembly_id IS NOT NULL);
+CREATE INDEX idx_product_route_node_assembly_id_product_finishing_active ON public.product_route_node USING btree (assembly_id, product_code, finishing_code) WHERE (assembly_id IS NOT NULL);
 CREATE INDEX idx_product_route_node_operation_node_code_route_id_active ON public.product_route_node USING btree (operation_node_code, route_id) WHERE (operation_node_code IS NOT NULL);
 CREATE INDEX idx_product_route_node_product_code_reference ON public.product_route_node USING btree (product_code);
 CREATE UNIQUE INDEX product_route_node_pkey ON public.product_route_node USING btree (route_id, code);
@@ -1249,7 +1252,7 @@ CREATE UNIQUE INDEX uq_product_route_node_route_id_part_code_active ON public.pr
 
 保存图内有向边，两个端点均按同一图引用。编辑时处理相关边，发布时校验连通、分支与后继。
 
-建表见 [04_engineering.sql:168](../database/schema/04_engineering.sql#L168)。归属 `engineering`，ORM 为 [ProductRouteEdge](../backend/src/modules/engineering/persistence.py)。
+建表见 [04_engineering.sql:170](../database/schema/04_engineering.sql#L170)。归属 `engineering`，ORM 为 [ProductRouteEdge](../backend/src/modules/engineering/persistence.py)。
 
 | 字段 | 类型 | 可空 | 默认值或生成规则 | 含义 |
 |---|---|:---:|---|---|
@@ -1531,7 +1534,7 @@ CREATE TRIGGER production_plan_source BEFORE INSERT OR UPDATE OF source_plan_no,
 
 ### 13.4 生产与补料明细 `production_plan_item`
 
-选订单行和厂编版本版号，补料另选原计划行。冻结针对明细，不能按整个订单一并冻结。
+选订单行和厂编、表面效果编号、版本，补料另选原计划行。冻结针对明细，不能按整个订单一并冻结。
 
 建表见 [06_plans.sql:41](../database/schema/06_plans.sql#L41)。归属 `planning`，ORM 为 [ProductionPlanItem](../backend/src/modules/planning/plans/persistence.py)。
 
@@ -1542,8 +1545,8 @@ CREATE TRIGGER production_plan_source BEFORE INSERT OR UPDATE OF source_plan_no,
 | `order_no` | `text` | 否 | — | 客户单号 |
 | `order_item_id` | `bigint` | 否 | — | 客户订单明细 |
 | `product_code` | `text` | 否 | — | 工程厂编 |
-| `version` | `text` | 否 | — | 产品版本 |
-| `edition` | `text` | 否 | — | 流程版号 |
+| `finishing_code` | `text` | 否 | — | 表面效果编号 |
+| `version` | `text` | 否 | — | 版本 |
 | `quantity` | `bigint` | 否 | — | 本行件数，具体口径见表说明 |
 | `frozen` | `boolean` | 否 | `false` | 该计划明细是否冻结 |
 | `source_plan_item_id` | `bigint` | 是 | — | 补料引用的原计划明细 |
@@ -1555,25 +1558,25 @@ CREATE TRIGGER production_plan_source BEFORE INSERT OR UPDATE OF source_plan_no,
 
 ```sql
 production_plan_item_pkey    PRIMARY KEY (id)
-uq_production_plan_item_id_product_code_version_edition    UNIQUE (id, product_code, version, edition)
-uq_production_plan_item_plan_no_order_item_id_product__c0c73bcc    UNIQUE (plan_no, order_item_id, product_code, version, edition)
+uq_production_plan_item_id_product_code_finishing_code_version    UNIQUE (id, product_code, finishing_code, version)
+uq_production_plan_item_plan_no_order_item_id_product__c0c73bcc    UNIQUE (plan_no, order_item_id, product_code, finishing_code, version)
 uq_production_plan_item_source    UNIQUE (source_plan_item_id, plan_no)
 fk_production_plan_item_order_item_id_order_no    FOREIGN KEY (order_item_id, order_no) REFERENCES customer_order_item(id, order_no)
 fk_production_plan_item_plan_no_order_no    FOREIGN KEY (plan_no, order_no) REFERENCES production_plan(no, order_no)
-fk_production_plan_item_product_code_version_edition    FOREIGN KEY (product_code, version, edition) REFERENCES product_edition(product_code, version, edition)
+fk_production_plan_item_product_code_finishing_code_version    FOREIGN KEY (product_code, finishing_code, version) REFERENCES product_version(product_code, finishing_code, version)
 fk_production_plan_item_source    FOREIGN KEY (source_plan_item_id) REFERENCES production_plan_item(id)
 ck_production_plan_item_quantity_6    CHECK (((quantity >= 1) AND (quantity <= '9007199254740991'::bigint)))
 
 CREATE INDEX idx_production_plan_item_order_item_id_order_no ON public.production_plan_item USING btree (order_item_id, order_no);
 CREATE INDEX idx_production_plan_item_plan_no_id ON public.production_plan_item USING btree (plan_no, id);
-CREATE INDEX idx_production_plan_item_product_code_version_edition ON public.production_plan_item USING btree (product_code, version, edition);
+CREATE INDEX idx_production_plan_item_product_code_finishing_code_version ON public.production_plan_item USING btree (product_code, finishing_code, version);
 CREATE UNIQUE INDEX production_plan_item_pkey ON public.production_plan_item USING btree (id);
-CREATE UNIQUE INDEX uq_production_plan_item_id_product_code_version_edition ON public.production_plan_item USING btree (id, product_code, version, edition);
-CREATE UNIQUE INDEX uq_production_plan_item_plan_no_order_item_id_product__c0c73bcc ON public.production_plan_item USING btree (plan_no, order_item_id, product_code, version, edition);
+CREATE UNIQUE INDEX uq_production_plan_item_id_product_code_finishing_code_version ON public.production_plan_item USING btree (id, product_code, finishing_code, version);
+CREATE UNIQUE INDEX uq_production_plan_item_plan_no_order_item_id_product__c0c73bcc ON public.production_plan_item USING btree (plan_no, order_item_id, product_code, finishing_code, version);
 CREATE UNIQUE INDEX uq_production_plan_item_source ON public.production_plan_item USING btree (source_plan_item_id, plan_no);
 
 CREATE TRIGGER production_item_identity BEFORE DELETE OR UPDATE ON public.production_plan_item FOR EACH ROW EXECUTE FUNCTION protect_plan_item_identity('production');
-CREATE TRIGGER production_item_source BEFORE INSERT OR UPDATE OF plan_no, source_plan_item_id, order_item_id, product_code, version, edition ON public.production_plan_item FOR EACH ROW EXECUTE FUNCTION check_production_item_source();
+CREATE TRIGGER production_item_source BEFORE INSERT OR UPDATE OF plan_no, source_plan_item_id, order_item_id, product_code, finishing_code, version ON public.production_plan_item FOR EACH ROW EXECUTE FUNCTION check_production_item_source();
 ```
 
 </details>
@@ -1646,8 +1649,8 @@ CREATE UNIQUE INDEX stocking_plan_pkey ON public.stocking_plan USING btree (no);
 | `id` | `bigint` | 否 | IDENTITY BY DEFAULT | 表内技术主键 |
 | `plan_no` | `text` | 否 | — | 所属计划号 |
 | `product_code` | `text` | 否 | — | 工程厂编 |
-| `version` | `text` | 否 | — | 产品版本 |
-| `edition` | `text` | 否 | — | 流程版号 |
+| `finishing_code` | `text` | 否 | — | 表面效果编号 |
+| `version` | `text` | 否 | — | 版本 |
 | `item_kind` | `text` | 否 | — | 配件、装配体或成品类别 |
 | `part_code` | `text` | 是 | — | 配件编码 |
 | `route_id` | `bigint` | 否 | — | 工程流程图标识 |
@@ -1662,25 +1665,25 @@ CREATE UNIQUE INDEX stocking_plan_pkey ON public.stocking_plan USING btree (no);
 
 ```sql
 stocking_plan_item_pkey    PRIMARY KEY (id)
-uq_stocking_plan_item_id_product_code_version_edition    UNIQUE (id, product_code, version, edition)
-uq_stocking_plan_item_plan_no_product_code_version_edi_497dd4a8    UNIQUE NULLS NOT DISTINCT (plan_no, product_code, version, edition, part_code)
+uq_stocking_plan_item_id_product_code_finishing_code_version    UNIQUE (id, product_code, finishing_code, version)
+uq_stocking_plan_item_plan_product_finishing_version_part    UNIQUE NULLS NOT DISTINCT (plan_no, product_code, finishing_code, version, part_code)
 fk_stocking_plan_item_plan_no    FOREIGN KEY (plan_no) REFERENCES stocking_plan(no)
-fk_stocking_plan_item_product_code_version_edition    FOREIGN KEY (product_code, version, edition) REFERENCES product_edition(product_code, version, edition)
-fk_stocking_plan_item_product_code_version_part_code    FOREIGN KEY (product_code, version, part_code) REFERENCES product_part_bom(product_code, version, part_code)
+fk_stocking_plan_item_product_code_finishing_code_version    FOREIGN KEY (product_code, finishing_code, version) REFERENCES product_version(product_code, finishing_code, version)
+fk_stocking_plan_item_product_code_finishing_code_part_code    FOREIGN KEY (product_code, finishing_code, part_code) REFERENCES product_part_bom(product_code, finishing_code, part_code)
 fk_stocking_plan_item_qc_node_code    FOREIGN KEY (qc_node_code) REFERENCES product_operation_node(code)
 fk_stocking_plan_item_route_id_entry_node_code    FOREIGN KEY (route_id, entry_node_code) REFERENCES product_route_node(route_id, code)
 fk_stocking_plan_item_route_id_first_node_code    FOREIGN KEY (route_id, first_node_code) REFERENCES product_route_node(route_id, code)
-fk_stocking_plan_item_route_id_product_code_version_edition    FOREIGN KEY (route_id, product_code, version, edition) REFERENCES product_route(id, product_code, version, edition)
+fk_stocking_plan_item_route_id_product_finishing_version    FOREIGN KEY (route_id, product_code, finishing_code, version) REFERENCES product_route(id, product_code, finishing_code, version)
 ck_stocking_plan_item_item_kind_11    CHECK ((((item_kind = 'finished'::text) AND (num_nonnulls(part_code, first_node_code, entry_point_code, entry_node_code, qc_node_code) = 0)) OR ((item_kind = 'part'::text) AND (part_code IS NOT NULL) AND (first_node_code IS NOT NULL) AND (entry_point_code IS NOT NULL) AND (((entry_node_code IS NOT NULL) AND (qc_node_code IS NULL)) OR ((entry_node_code IS NULL) AND (qc_node_code IS NOT NULL))))))
 ck_stocking_plan_item_quantity_10    CHECK (((quantity >= 1) AND (quantity <= '9007199254740991'::bigint)))
 
-CREATE INDEX idx_stocking_plan_item_product_code_version_edition ON public.stocking_plan_item USING btree (product_code, version, edition);
+CREATE INDEX idx_stocking_plan_item_product_code_finishing_code_version ON public.stocking_plan_item USING btree (product_code, finishing_code, version);
 CREATE INDEX idx_stocking_plan_item_qc_node_code_active ON public.stocking_plan_item USING btree (qc_node_code) WHERE (qc_node_code IS NOT NULL);
 CREATE INDEX idx_stocking_plan_item_route_id_entry_node_code ON public.stocking_plan_item USING btree (route_id, entry_node_code);
 CREATE INDEX idx_stocking_plan_item_route_id_first_node_code ON public.stocking_plan_item USING btree (route_id, first_node_code);
 CREATE UNIQUE INDEX stocking_plan_item_pkey ON public.stocking_plan_item USING btree (id);
-CREATE UNIQUE INDEX uq_stocking_plan_item_id_product_code_version_edition ON public.stocking_plan_item USING btree (id, product_code, version, edition);
-CREATE UNIQUE INDEX uq_stocking_plan_item_plan_no_product_code_version_edi_497dd4a8 ON public.stocking_plan_item USING btree (plan_no, product_code, version, edition, part_code) NULLS NOT DISTINCT;
+CREATE UNIQUE INDEX uq_stocking_plan_item_id_product_code_finishing_code_version ON public.stocking_plan_item USING btree (id, product_code, finishing_code, version);
+CREATE UNIQUE INDEX uq_stocking_plan_item_plan_product_finishing_version_part ON public.stocking_plan_item USING btree (plan_no, product_code, finishing_code, version, part_code) NULLS NOT DISTINCT;
 
 CREATE TRIGGER stocking_item_identity BEFORE DELETE OR UPDATE ON public.stocking_plan_item FOR EACH ROW EXECUTE FUNCTION protect_plan_item_identity('stocking');
 ```
@@ -1701,8 +1704,8 @@ CREATE TRIGGER stocking_item_identity BEFORE DELETE OR UPDATE ON public.stocking
 | `plan_type` | `text` | 否 | — | 生产或备料计划分类 |
 | `plan_id` | `bigint` | 否 | — | 对应类型的计划明细主键 |
 | `product_code` | `text` | 否 | — | 工程厂编 |
-| `version` | `text` | 否 | — | 产品版本 |
-| `edition` | `text` | 否 | — | 流程版号 |
+| `finishing_code` | `text` | 否 | — | 表面效果编号 |
+| `version` | `text` | 否 | — | 版本 |
 | `route_id` | `bigint` | 否 | — | 工程流程图标识 |
 | `node_code` | `text` | 是 | — | 图内节点编码 |
 | `preparation_qc_node_code` | `text` | 是 | — | 备料单独指定的质检工序 |
@@ -1722,15 +1725,15 @@ CREATE TRIGGER stocking_item_identity BEFORE DELETE OR UPDATE ON public.stocking
 ```sql
 operation_task_pkey    PRIMARY KEY (id)
 uq_operation_task_id_process_set_id    UNIQUE (id, process_set_id)
-uq_operation_task_id_product_code_version_edition    UNIQUE (id, product_code, version, edition)
+uq_operation_task_id_product_code_finishing_code_version    UNIQUE (id, product_code, finishing_code, version)
 uq_operation_task_plan_type_plan_id_node_code_preparat_f271783d    UNIQUE NULLS NOT DISTINCT (plan_type, plan_id, node_code, preparation_qc_node_code, item_code)
 fk_operation_task_operation_node_code_department_code    FOREIGN KEY (operation_node_code, department_code) REFERENCES product_operation_node(code, department_code)
 fk_operation_task_preparation_qc_node_code    FOREIGN KEY (preparation_qc_node_code) REFERENCES product_operation_node(code)
 fk_operation_task_process_set_id_product_code    FOREIGN KEY (process_set_id, product_code) REFERENCES process_set(id, product_code)
-fk_operation_task_product_code_version_edition    FOREIGN KEY (product_code, version, edition) REFERENCES product_edition(product_code, version, edition)
-fk_operation_task_product_code_version_item_code_item_kind    FOREIGN KEY (product_code, version, item_code, item_kind) REFERENCES product_material(product_code, version, item_code, item_kind)
+fk_operation_task_product_code_finishing_code_version    FOREIGN KEY (product_code, finishing_code, version) REFERENCES product_version(product_code, finishing_code, version)
+fk_operation_task_product_finishing_item_code_item_kind    FOREIGN KEY (product_code, finishing_code, item_code, item_kind) REFERENCES product_material(product_code, finishing_code, item_code, item_kind)
 fk_operation_task_route_id_node_code_operation_node_code    FOREIGN KEY (route_id, node_code, operation_node_code) REFERENCES product_route_node(route_id, code, operation_node_code)
-fk_operation_task_route_id_product_code_version_edition    FOREIGN KEY (route_id, product_code, version, edition) REFERENCES product_route(id, product_code, version, edition)
+fk_operation_task_route_id_product_code_finishing_code_version    FOREIGN KEY (route_id, product_code, finishing_code, version) REFERENCES product_route(id, product_code, finishing_code, version)
 ck_operation_task_node_code_14    CHECK ((((node_code IS NOT NULL) AND (preparation_qc_node_code IS NULL)) OR ((node_code IS NULL) AND (plan_type = 'stocking'::text) AND (preparation_qc_node_code IS NOT NULL) AND (preparation_qc_node_code = operation_node_code) AND (department_code = 'qc'::text))))
 ck_operation_task_plan_id_2    CHECK ((plan_id > 0))
 ck_operation_task_plan_type_1    CHECK ((plan_type = ANY (ARRAY['production'::text, 'stocking'::text])))
@@ -1746,11 +1749,11 @@ CREATE INDEX idx_operation_task_product_code_reference ON public.operation_task 
 CREATE INDEX idx_operation_task_route_id_node_code ON public.operation_task USING btree (route_id, node_code);
 CREATE UNIQUE INDEX operation_task_pkey ON public.operation_task USING btree (id);
 CREATE UNIQUE INDEX uq_operation_task_id_process_set_id ON public.operation_task USING btree (id, process_set_id);
-CREATE UNIQUE INDEX uq_operation_task_id_product_code_version_edition ON public.operation_task USING btree (id, product_code, version, edition);
+CREATE UNIQUE INDEX uq_operation_task_id_product_code_finishing_code_version ON public.operation_task USING btree (id, product_code, finishing_code, version);
 CREATE UNIQUE INDEX uq_operation_task_plan_type_plan_id_node_code_preparat_f271783d ON public.operation_task USING btree (plan_type, plan_id, node_code, preparation_qc_node_code, item_code) NULLS NOT DISTINCT;
 
 CREATE TRIGGER task_identity BEFORE UPDATE ON public.operation_task FOR EACH ROW EXECUTE FUNCTION protect_task_identity();
-CREATE TRIGGER task_plan_reference BEFORE INSERT OR UPDATE OF plan_type, plan_id, product_code, version, edition, preparation_qc_node_code ON public.operation_task FOR EACH ROW EXECUTE FUNCTION check_task_plan_reference();
+CREATE TRIGGER task_plan_reference BEFORE INSERT OR UPDATE OF plan_type, plan_id, product_code, finishing_code, version, preparation_qc_node_code ON public.operation_task FOR EACH ROW EXECUTE FUNCTION check_task_plan_reference();
 ```
 
 </details>
@@ -1778,7 +1781,7 @@ erDiagram
 
 ### 14.1 物料总量 `stock`
 
-按厂编、版本、版号、物料编码确定身份。数量是总量投影，不是某仓可发数，不得与三类余额再相加。
+按厂编、表面效果编号、版本、物料编码确定身份。数量是总量投影，不是某仓可发数，不得与三类余额再相加。
 
 建表见 [11_inventory.sql:14](../database/schema/11_inventory.sql#L14)。归属 `planning`，ORM 为 [Stock](../backend/src/modules/planning/materials/persistence.py)。
 
@@ -1786,8 +1789,8 @@ erDiagram
 |---|---|:---:|---|---|
 | `id` | `bigint` | 否 | IDENTITY BY DEFAULT | 表内技术主键 |
 | `product_code` | `text` | 否 | — | 工程厂编 |
-| `version` | `text` | 否 | — | 产品版本 |
-| `edition` | `text` | 否 | — | 流程版号 |
+| `finishing_code` | `text` | 否 | — | 表面效果编号 |
+| `version` | `text` | 否 | — | 版本 |
 | `item_code` | `text` | 否 | — | 物料编码 |
 | `quantity` | `bigint` | 否 | `0` | 本行件数，具体口径见表说明 |
 
@@ -1798,15 +1801,15 @@ erDiagram
 
 ```sql
 stock_pkey    PRIMARY KEY (id)
-uq_stock_id_product_code_version_edition    UNIQUE (id, product_code, version, edition)
-uq_stock_product_code_version_edition_item_code    UNIQUE (product_code, version, edition, item_code)
-fk_stock_product_code_version_edition    FOREIGN KEY (product_code, version, edition) REFERENCES product_edition(product_code, version, edition)
-fk_stock_product_code_version_item_code    FOREIGN KEY (product_code, version, item_code) REFERENCES product_material(product_code, version, item_code)
+uq_stock_id_product_code_finishing_code_version    UNIQUE (id, product_code, finishing_code, version)
+uq_stock_product_code_finishing_code_version_item_code    UNIQUE (product_code, finishing_code, version, item_code)
+fk_stock_product_code_finishing_code_version    FOREIGN KEY (product_code, finishing_code, version) REFERENCES product_version(product_code, finishing_code, version)
+fk_stock_product_code_finishing_code_item_code    FOREIGN KEY (product_code, finishing_code, item_code) REFERENCES product_material(product_code, finishing_code, item_code)
 ck_stock_quantity_5    CHECK (((quantity >= 0) AND (quantity <= '9007199254740991'::bigint)))
 
 CREATE UNIQUE INDEX stock_pkey ON public.stock USING btree (id);
-CREATE UNIQUE INDEX uq_stock_id_product_code_version_edition ON public.stock USING btree (id, product_code, version, edition);
-CREATE UNIQUE INDEX uq_stock_product_code_version_edition_item_code ON public.stock USING btree (product_code, version, edition, item_code);
+CREATE UNIQUE INDEX uq_stock_id_product_code_finishing_code_version ON public.stock USING btree (id, product_code, finishing_code, version);
+CREATE UNIQUE INDEX uq_stock_product_code_finishing_code_version_item_code ON public.stock USING btree (product_code, finishing_code, version, item_code);
 
 CREATE TRIGGER dimensions_stock BEFORE UPDATE ON public.stock FOR EACH ROW EXECUTE FUNCTION protect_quantity_dimensions('quantity');
 ```
@@ -3216,7 +3219,7 @@ CREATE TRIGGER open_operation_sales_shipment_item BEFORE INSERT ON public.sales_
 
 ### 16.9 出库库存明细 `sales_shipment_line`
 
-按订单行、厂编版本版号和仓库余额记录数量。允许同厂编混版，提交按真实库存和未交额度复核。
+按订单行、厂编、表面效果编号、版本和仓库余额记录数量。允许同厂编混版，提交按真实库存和未交额度复核。
 
 建表见 [13_sales.sql:46](../database/schema/13_sales.sql#L46)。归属 `planning`，ORM 为 [SalesShipmentLine](../backend/src/modules/planning/materials/persistence.py)。
 
@@ -3227,8 +3230,8 @@ CREATE TRIGGER open_operation_sales_shipment_item BEFORE INSERT ON public.sales_
 | `line_no` | `integer` | 否 | — | 单内行号 |
 | `order_item_id` | `bigint` | 否 | — | 客户订单明细 |
 | `product_code` | `text` | 否 | — | 工程厂编 |
-| `version` | `text` | 否 | — | 产品版本 |
-| `edition` | `text` | 否 | — | 流程版号 |
+| `finishing_code` | `text` | 否 | — | 表面效果编号 |
+| `version` | `text` | 否 | — | 版本 |
 | `stock_in_warehouse_id` | `bigint` | 否 | — | 仓位余额 |
 | `quantity` | `bigint` | 否 | — | 本行件数，具体口径见表说明 |
 
@@ -3239,7 +3242,7 @@ CREATE TRIGGER open_operation_sales_shipment_item BEFORE INSERT ON public.sales_
 sales_shipment_line_pkey    PRIMARY KEY (id)
 uq_sales_shipment_line_shipment_no_line_no    UNIQUE (shipment_no, line_no)
 uq_sales_shipment_line_shipment_no_order_item_id_stock_ab8ca7fb    UNIQUE (shipment_no, order_item_id, stock_in_warehouse_id)
-fk_sales_shipment_line_edition    FOREIGN KEY (product_code, version, edition) REFERENCES product_edition(product_code, version, edition)
+fk_sales_shipment_line_version    FOREIGN KEY (product_code, finishing_code, version) REFERENCES product_version(product_code, finishing_code, version)
 fk_sales_shipment_line_product    FOREIGN KEY (shipment_no, order_item_id, product_code) REFERENCES sales_shipment_item(shipment_no, order_item_id, product_code)
 fk_sales_shipment_line_stock_in_warehouse_id    FOREIGN KEY (stock_in_warehouse_id) REFERENCES stock_in_warehouse(id)
 ck_sales_shipment_line_line_no_6    CHECK ((line_no > 0))

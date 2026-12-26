@@ -1,6 +1,6 @@
 import { quantityIssue } from '@/shared/feedback/quantityMessage'
 import { computed, reactive, ref, shallowRef } from 'vue'
-import type { AssemblyBomItem, CreateProductPayload, ProcessFlow, ProductEditionDetail } from '../domain/types'
+import type { AssemblyBomItem, CreateProductPayload, ProcessFlow, ProductVersionDetail } from '../domain/types'
 import { PROCESS_FLOW_SCHEMA_VERSION } from '@/shared/process-flow/types'
 import { toCanvas, toProductRoute } from '../domain/productRoute'
 import { createProduct, updateProduct } from '../api/engineeringProducts'
@@ -9,13 +9,13 @@ export type Section = 'detail' | 'customer-codes' | 'bom' | 'assembly-bom' | 'ro
 
 function newProduct(): CreateProductPayload {
   return {
-    product_code: '', product_name: '', version: 'A', edition: '01', customer_codes: [],
+    product_code: '', product_name: '', finishing_code: 'A', finishing_name: '', version: '01', customer_codes: [],
     bom_items: [{ part_code: '', part_name: '', usage_quantity: 1, remark: null }],
   }
 }
 
 export function useProductEditorForm() {
-  const product = shallowRef<ProductEditionDetail>()
+  const product = shallowRef<ProductVersionDetail>()
   const form = reactive(newProduct())
   const assemblies = ref<AssemblyBomItem[]>([])
   const flow = ref<ProcessFlow>({ schema_version: PROCESS_FLOW_SCHEMA_VERSION, nodes: [], edges: [] })
@@ -24,12 +24,12 @@ export function useProductEditorForm() {
   const serialized = computed(() => JSON.stringify([form, assemblies.value, flow.value]))
   const dirty = computed(() => snapshot.value !== serialized.value)
 
-  function apply(detail?: ProductEditionDetail) {
+  function apply(detail?: ProductVersionDetail) {
     const graph = detail && toCanvas(detail)
     product.value = detail
     section.value = undefined
     Object.assign(form, detail ? {
-      product_code: detail.product_code, version: detail.version, edition: detail.edition, product_name: detail.product_name,
+      product_code: detail.product_code, finishing_code: detail.finishing_code, finishing_name: detail.finishing_name, version: detail.version, product_name: detail.product_name,
       customer_codes: detail.customer_codes.map(item => ({ ...item })),
       bom_items: detail.bom_items.map(item => ({ ...item })),
     } : newProduct())
@@ -68,14 +68,16 @@ export function useProductEditorForm() {
     if (!current) {
       if (!form.product_code.trim()) throw new Error('请填写厂编')
       if (!form.product_name.trim()) throw new Error('请填写品名')
-      if (!form.version.trim()) throw new Error('请填写版本')
-      if (!/^\d{2,}$/.test(form.edition)) throw new Error('版号须为至少两位数字')
+      if (!form.finishing_code.trim()) throw new Error('请填写表面效果编号')
+      if (!form.finishing_name.trim()) throw new Error('请填写表面效果')
+      if (!/^\d{2,}$/.test(form.version)) throw new Error('版本至少填写两位数字，如 01')
       return createProduct({ ...form, customer_codes: validatedMappings(), bom_items: validatedBom() })
     }
     switch (section.value) {
       case 'detail':
         if (!form.product_name.trim()) throw new Error('请填写产品名称')
-        return updateProduct(current, 'detail', { product_name: form.product_name.trim() })
+        if (!form.finishing_name.trim()) throw new Error('请填写表面效果')
+        return updateProduct(current, 'detail', { product_name: form.product_name.trim(), finishing_name: form.finishing_name.trim() })
       case 'customer-codes':
         return updateProduct(current, 'customer-codes', { customer_codes: validatedMappings() })
       case 'bom':
@@ -86,11 +88,13 @@ export function useProductEditorForm() {
           const assembly_name = item.assembly_name.trim()
           const code = item.assembly_code.trim()
           if (!assembly_name || !code) throw new Error(!code ? '请填写装配体厂编' : '请填写装配体名称')
-          if (original.assembly_code === code && original.assembly_name === assembly_name) return []
+          const remark = item.remark?.trim() || null
+          if (original.assembly_code === code && original.assembly_name === assembly_name && original.remark === remark) return []
           return [{
             assembly_code: original.assembly_code,
             new_assembly_code: original.assembly_code === code ? undefined : code,
             assembly_name: original.assembly_name === assembly_name ? undefined : assembly_name,
+            remark: original.remark === remark ? undefined : remark,
           }]
         })
         if (!items.length) throw new Error('装配体未变更')

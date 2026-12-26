@@ -158,7 +158,7 @@ onBeforeUnmount(() => { revision++; productRequest?.abort() })
             :disabled="!form.customer_code || lines.length >= 1000" placeholder="选择客编或手动填写" value-key="customer_product_code"
             @change="addLine">
             <ElOption v-for="product in choices" :key="product.customer_product_code" :value="product"
-              :label="`${product.customer_product_code} · ${product.product_name}`" />
+              :label="`${product.customer_product_code} · ${product.product_name} · ${product.finishing_name}`" />
           </ElSelect>
         </div>
         <ElAlert v-if="searchError" :title="searchError" type="error" :closable="false" />

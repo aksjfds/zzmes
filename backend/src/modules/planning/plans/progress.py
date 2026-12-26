@@ -51,7 +51,7 @@ from modules.planning.materials.stock_progress import read_stock_progress
 def progress_tasks(session, kind, item_ids):
     labels = material_labels_projection()
     rows = list(session.execute(select(OperationTask, labels.c.item_name).join(labels, and_(
-        labels.c.product_code == OperationTask.product_code, labels.c.version == OperationTask.version,
+        labels.c.product_code == OperationTask.product_code, labels.c.finishing_code == OperationTask.finishing_code,
         labels.c.item_code == OperationTask.item_code,
     )).where(OperationTask.plan_type == kind, OperationTask.plan_id.in_(item_ids)).order_by(OperationTask.id)))
     ids = {row.id for row, _ in rows}
@@ -74,7 +74,7 @@ def _board_products(session, items):
     query = select(
         OperationTask.plan_id, labels.c.product_name, labels.c.item_code, labels.c.item_name,
     ).join_from(OperationTask, labels, and_(
-        labels.c.product_code == OperationTask.product_code, labels.c.version == OperationTask.version,
+        labels.c.product_code == OperationTask.product_code, labels.c.finishing_code == OperationTask.finishing_code,
         labels.c.item_code == OperationTask.item_code,
     )).where(OperationTask.plan_type == "production", OperationTask.plan_id.in_(items.keys())).distinct()
     for item_id, name, code, label in session.execute(query):
@@ -266,11 +266,11 @@ def current_material_query(session, actor, location_type):
     fields = [literal(None).label(key) if value is None else value.label(key) for key, value in position.items()]
     query = select(
         model.id, literal(location_type).label("location_type"), Stock.id.label("stock_id"),
-        Stock.product_code, Stock.version, Stock.edition, Stock.item_code, labels.c.item_name, labels.c.product_name,
+        Stock.product_code, Stock.finishing_code, Stock.version, Stock.item_code, labels.c.item_name, labels.c.product_name,
         model.progress_id, model.quality_status, quantity.label("quantity"),
         *fields,
     ).select_from(position_rows).join(Stock, Stock.id == model.stock_id).join(labels, and_(
-        labels.c.product_code == Stock.product_code, labels.c.version == Stock.version, labels.c.item_code == Stock.item_code,
+        labels.c.product_code == Stock.product_code, labels.c.finishing_code == Stock.finishing_code, labels.c.item_code == Stock.item_code,
     )).where(quantity > 0)
     if location_type == "operation":
         return query.join(tasks, tasks.c.id == model.task_id).where(operation_stock_visibility(session, actor))
@@ -417,9 +417,9 @@ def list_stock_summary(session, actor, *, page_number=None, cursor=None, limit=5
     if actor.actor_role != "planner":
         raise DomainError("stock_total_denied", "仅 PMC 可查看全厂总量", status_code=403)
     labels = material_labels_projection()
-    query = select(Stock.id, Stock.product_code, Stock.version, Stock.edition, Stock.item_code,
+    query = select(Stock.id, Stock.product_code, Stock.finishing_code, Stock.version, Stock.item_code,
                    labels.c.item_name, labels.c.product_name, Stock.quantity).join(labels, and_(
-        labels.c.product_code == Stock.product_code, labels.c.version == Stock.version, labels.c.item_code == Stock.item_code,
+        labels.c.product_code == Stock.product_code, labels.c.finishing_code == Stock.finishing_code, labels.c.item_code == Stock.item_code,
     )).where(Stock.quantity > 0)
     rows, following, total = read_list_page(session, query, ("id",), page_number=page_number, cursor=cursor, limit=limit)
     return {"data": rows, "total": total, "next_cursor": following}

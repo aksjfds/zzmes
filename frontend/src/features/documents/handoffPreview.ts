@@ -1,10 +1,10 @@
-import { formatFactoryCode, hasProductEdition } from '@/shared/format/factoryCode'
+import { formatFactoryCode, hasProductVersion } from '@/shared/format/factoryCode'
 import type { Field, PrintSheet } from '@/shared/printing/sheet'
 import { type MaterialDocument, kindLabels } from '@/features/inventory'
 
 type PreviewLine = {
   inspection_no?: string | null; next_step?: string | null
-  product_code?: string | null; version?: string | null; edition?: string | null
+  product_code?: string | null; finishing_code?: string | null; version?: string | null
   item_code?: string | null; item_name?: string | null; plan_no?: string | null
   quantity: number; source?: string | null; destination?: string | null; result?: string | null
 }
@@ -30,7 +30,7 @@ export function handoffPreview(kind: MaterialDocument['document_type'], lines: P
   column('计划号', lines.map(line => line.plan_no), true)
   if (kind === 'warehouse_in' || kind === 'scrap_in') column('送检单', lines.map(line => line.inspection_no), true)
   column('质检结果', lines.map(line => line.result))
-  column('厂编', lines.map(line => hasProductEdition(line) ? formatFactoryCode(line) : line.product_code))
+  column('厂编', lines.map(line => hasProductVersion(line) ? formatFactoryCode(line) : line.product_code))
   column('物料编码', lines.map(line => line.item_code))
   column('名称', lines.map(line => line.item_name))
   columns.push('发出数量', '实收数量', '遗失数量')

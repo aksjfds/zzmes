@@ -7,7 +7,7 @@ from domain.material_moves import warehouse_purpose
 from domain.material_posting import MaterialLine, PostingBatch
 from domain.material_routes import compile_material_routes
 from modules.engineering.planning_api import (
-    material_labels_projection, read_material_entries, read_published_design, search_published_editions,
+    material_labels_projection, read_material_entries, read_published_design, search_published_versions,
 )
 from modules.errors import DomainError
 from modules.planning.materials.persistence import StockInWarehouse, WarehouseBin
@@ -36,22 +36,22 @@ def manual_stock_bin(session, number):
     ).where(lines.c.ledger_no == number)).scalar_one()
 
 
-def stock_editions(session, actor, keyword):
+def stock_versions(session, actor, keyword):
     require_department_operation(actor, "warehouse", p.WAREHOUSE_MANUAL)
-    return search_published_editions(session, keyword, 50)
+    return search_published_versions(session, keyword, 50)
 
 
 def _choices(session, actor, payload, catalog):
     require_department_operation(actor, "warehouse", p.WAREHOUSE_MANUAL)
     require_warehouse_access(session, actor, payload.warehouse_code, p.WAREHOUSE_MANUAL)
     purpose = warehouse_purpose(payload.warehouse_code)
-    key = payload.product_code, payload.version, payload.edition
+    key = payload.product_code, payload.finishing_code, payload.version
     design = read_published_design(session, key)
     routes = compile_material_routes(design, catalog)
     entries = read_material_entries(session, key)
     labels = material_labels_projection().c
     names = dict(session.execute(select(labels.item_code, labels.item_name).where(
-        labels.product_code == payload.product_code, labels.version == payload.version,
+        labels.product_code == payload.product_code, labels.finishing_code == payload.finishing_code,
     )).all())
     def node_option(code):
         return {"node_code": code, "operation_node_code": routes.nodes[code].operation_node_code}
@@ -102,7 +102,7 @@ def register_stock(session, journal, actor, payload, catalog):
         raise DomainError("manual_stock_operations_invalid", "已加工工序与物料或入库位置不符，请重新选择")
     if design.entry_points.get(entry) == "OP-BUY":
         selected.add(entry)
-    identity = StockIdentity(payload.product_code, payload.version, payload.edition, payload.item_code)
+    identity = StockIdentity(payload.product_code, payload.finishing_code, payload.version, payload.item_code)
     stock = ensure_stock_identities(session, [identity])[identity]
     spec = ProgressSpec(stock, design.route_id, entry_point_code=entry, entry_node_code=entry,
                         completed_operations=tuple(sorted(selected)))

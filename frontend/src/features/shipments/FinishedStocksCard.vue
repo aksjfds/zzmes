@@ -13,10 +13,10 @@ const page = usePage((cursor, number) => querySalesStocks(cursor, number, props.
   [() => props.refreshVersion, () => props.orderNo, () => props.orderItemId, () => props.productCode])
 const keyword = ref('')
 watch(() => props.productCode, () => { keyword.value = '' })
-const rows = computed(() => localFilter(page.rows.value, keyword.value, ['warehouse_name', 'warehouse_code', 'item_name', 'product_code', 'version', 'edition']))
+const rows = computed(() => localFilter(page.rows.value, keyword.value, ['warehouse_name', 'warehouse_code', 'item_name', 'product_code', 'finishing_code', 'version']))
 </script>
 <template>
-  <DataTableCard :embedded="orderItemId != null" v-model:search="keyword" search-placeholder="本页搜仓位、产品或版本">
+  <DataTableCard :embedded="orderItemId != null" v-model:search="keyword" search-placeholder="搜仓位、产品、表面效果编号或版本">
     <template #title><slot name="title">成品库存</slot></template>
     <template #actions><RefreshButton :loading="page.loading.value" @refresh="page.refresh" /></template>
     <ResizableTable v-if="!page.error.value" :width-key="orderItemId ? 'sales.select-stocks' : 'sales.finished-stocks'"

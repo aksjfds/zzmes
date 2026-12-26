@@ -3,14 +3,14 @@ import DataTableCard from '@/shared/layout/DataTableCard.vue'
 import ResizableTable from '@/shared/table/ResizableTable.vue'
 import type { AssemblyBomItem } from '../domain/types'
 
-const props = defineProps<{ items: AssemblyBomItem[]; versionValue: string; editable?: boolean; saving?: boolean; structureLocked?: boolean; editableRows?: boolean[] }>()
+const props = defineProps<{ items: AssemblyBomItem[]; finishingName: string; editable?: boolean; saving?: boolean; structureLocked?: boolean; editableRows?: boolean[] }>()
 const emit = defineEmits<{ 'update:items': [items: AssemblyBomItem[]] }>()
 
 function canEdit(index: number) {
   return props.editable && props.editableRows?.[index]
 }
 
-function updateLabel(index: number, field: 'assembly_code' | 'assembly_name', value: string) {
+function updateLabel(index: number, field: 'assembly_code' | 'assembly_name' | 'remark', value: string) {
   if (!props.editable || props.saving) return
   emit('update:items', props.items.map((item, i) => i === index ? { ...item, [field]: value } : item))
 }
@@ -39,8 +39,15 @@ function componentLabel(item: AssemblyBomItem) {
           <span v-else>{{ row.assembly_name }}</span>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="版本" width="90"><template #default>{{ versionValue }}</template></ElTableColumn>
+      <ElTableColumn label="表面效果" min-width="120"><template #default>{{ finishingName }}</template></ElTableColumn>
       <ElTableColumn label="组成配件及用量" min-width="300"><template #default="{ row }">{{ componentLabel(row) }}</template></ElTableColumn>
+      <ElTableColumn prop="remark" label="备注" min-width="180">
+        <template #default="{ row, $index }">
+          <ElInput v-if="canEdit($index)" :model-value="row.remark ?? ''" :disabled="saving" maxlength="1000"
+            placeholder="可为空" :aria-label="'第 ' + ($index + 1) + ' 行装配体备注'" @update:model-value="updateLabel($index, 'remark', $event)" />
+          <span v-else>{{ row.remark || '—' }}</span>
+        </template>
+      </ElTableColumn>
     </ResizableTable>
   </DataTableCard>
 </template>

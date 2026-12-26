@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from schemas.plans import EditionSelection, PlanContract, Quantity, RowId
+from schemas.plans import VersionSelection, PlanContract, Quantity, RowId
 
 BusinessNo = Annotated[str, Field(min_length=1, max_length=200)]
 CatalogCode = Annotated[str, Field(min_length=1, max_length=100)]
@@ -129,8 +129,8 @@ class StockRow(PlanContract):
     warehouse_code: str
     department_code: str
     product_code: str
+    finishing_code: str
     version: str
-    edition: str
     item_code: str
     progress_id: int
     entry_point_code: str | None
@@ -163,8 +163,8 @@ class RequestTask(PlanContract):
     id: int
     plan_no: str
     product_code: str
+    finishing_code: str
     version: str
-    edition: str
     item_code: str
     item_name: str
     operation_node_code: str
@@ -194,8 +194,8 @@ class MaterialSourceList(PlanContract):
 class RequestItemRow(PlanContract):
     issued_quantity: int | None = None
     product_name: str
+    finishing_code: str
     version: str
-    edition: str
     item_name: str
     product_code: str
     item_code: str
@@ -236,8 +236,8 @@ class MaterialDocumentLineRow(PlanContract):
     frozen: bool
     received_quantity: int | None
     product_code: str
+    finishing_code: str
     version: str
-    edition: str
     product_name: str | None
     item_name: str | None
     plan_no: str | None
@@ -314,8 +314,8 @@ class QualityMaterial(PlanContract):
     plan_nos: list[str]
     quantity: int
     product_code: str
+    finishing_code: str
     version: str
-    edition: str
     item_code: str
     item_name: str
 
@@ -347,8 +347,9 @@ class TransferOptions(PlanContract):
     data: list[TransferOption]
 
 
-class StockEdition(EditionSelection):
+class StockVersion(VersionSelection):
     product_name: str
+    finishing_name: str
 
 
 class EntryOperation(PlanContract):
@@ -365,7 +366,7 @@ class StockEntryOption(PlanContract):
     processing_nodes: list[EntryOperation]
 
 
-class StockEntrySelection(EditionSelection):
+class StockEntrySelection(VersionSelection):
     warehouse_code: CatalogCode
 
 
@@ -407,8 +408,8 @@ class PurchaseTask(PlanContract):
     id: int
     plan_no: str
     product_code: str
+    finishing_code: str
     version: str
-    edition: str
     item_code: str
     item_name: str
     task_quantity: int

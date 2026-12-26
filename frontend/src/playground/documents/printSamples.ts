@@ -68,7 +68,7 @@ export const sampleGroups: { name: string; samples: PrintSample[] }[] = [
       ['厂编', '品名', '计划数量'], [[product, '手袋扣', 800]], approvals, '分批交货'),
     businessSheet({
       kind: 'production_plan', no: 'P-TEST-006', header: { created_at: created, order_no: order, source_plan_no: plan, status: 'published' },
-      sections: { items: [{ product_code: 'Z8739', version: 'B', edition: '01', product_name: '手袋扣', quantity: 40 }] },
+      sections: { items: [{ product_code: 'Z8739', finishing_code: 'B', version: '01', product_name: '手袋扣', quantity: 40 }] },
       context: {}, events: [],
     }),
     business('stocking_plan', 'B-TEST-001', [['状态', '已发布'], ['制单人', '陈琳']],
@@ -85,7 +85,7 @@ export const sampleGroups: { name: string; samples: PrintSample[] }[] = [
       header: { created_at: created, task_id: 1, process_code: 'OS-03', worker_code: 'OS-01', quantity: 150 },
       context: {
         tasks: [{ id: 1, department_code: 'outsource', operation_node_code: 'OP-OUTSOURCE', plan_no: plan,
-          product_code: 'Z8739', version: 'B', edition: '01', item_code: part[0], item_name: part[1] }],
+          product_code: 'Z8739', finishing_code: 'B', version: '01', item_code: part[0], item_name: part[1] }],
         processes: [{ code: 'OS-03', name: '外发电镀' }], workers: [{ code: 'OS-01', name: '东兴电镀厂' }],
       }, sections: {}, events: [],
     }),

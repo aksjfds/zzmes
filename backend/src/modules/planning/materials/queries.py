@@ -9,7 +9,7 @@ from sqlalchemy import and_, func, or_, select
 from modules.customer_orders.order_api import order_statuses
 from modules.engineering.node_api import covered_workshop_codes, permitted_nodes
 from modules.engineering.planning_api import (
-    machining_operation_names, material_labels_projection, process_set_members_projection, published_editions,
+    machining_operation_names, material_labels_projection, process_set_members_projection, published_versions,
 )
 from modules.errors import DomainError
 from modules.organization.planning_catalog import shared_worker_scope, staff_labels_projection, staff_scope
@@ -74,8 +74,8 @@ def list_bins(session, actor):
 def _stock_row(balance, stock, department, progress, warehouse_name, item_name, product_name):
     return {"warehouse_name": warehouse_name, "product_name": product_name, "item_name": item_name,
             "stock_in_warehouse_id": balance.id, "stock_id": stock.id, "warehouse_code": balance.warehouse_code,
-            "department_code": department, "product_code": stock.product_code, "version": stock.version,
-            "edition": stock.edition, "item_code": stock.item_code, "progress_id": balance.progress_id,
+            "department_code": department, "product_code": stock.product_code, "finishing_code": stock.finishing_code,
+            "version": stock.version, "item_code": stock.item_code, "progress_id": balance.progress_id,
             "entry_point_code": progress.entry_point_code, "process_task_id": progress.process_task_id,
             "freeze_task_id": progress.freeze_task_id,
             "completed_operations": sorted(progress.completed_operations),
@@ -121,7 +121,7 @@ def list_warehouse_stock(session, actor, *, page_number=None, after_id, limit, w
                    labels.c.item_name, labels.c.product_name).join(
         Stock, Stock.id == StockInWarehouse.stock_id,
     ).join(labels, and_(
-        labels.c.product_code == Stock.product_code, labels.c.version == Stock.version,
+        labels.c.product_code == Stock.product_code, labels.c.finishing_code == Stock.finishing_code,
         labels.c.item_code == Stock.item_code,
     )).join(WarehouseBin, WarehouseBin.code == StockInWarehouse.warehouse_code).where(
         StockInWarehouse.quantity > 0,
@@ -133,8 +133,8 @@ def list_warehouse_stock(session, actor, *, page_number=None, after_id, limit, w
             ~task_state.c.frozen, task_state.c.status == "published",
         ).exists())
         query = query.join(StockProgress, StockProgress.id == StockInWarehouse.progress_id).where(
-            Stock.product_code == task.product_code, Stock.version == task.version,
-            Stock.edition == task.edition, StockInWarehouse.quality_status == "passed",
+            Stock.product_code == task.product_code, Stock.finishing_code == task.finishing_code,
+            Stock.version == task.version, StockInWarehouse.quality_status == "passed",
             reclaim if task.department_code == "stamp" else or_(StockProgress.freeze_task_id.is_(None), reclaim),
         )
     elif actor.actor_role == "production":
@@ -144,7 +144,7 @@ def list_warehouse_stock(session, actor, *, page_number=None, after_id, limit, w
                             StockInWarehouse.quality_status == "passed")
     if for_order:
         query = query.where(labels.c.item_kind == "finished",
-                            Stock.edition.in_(published_editions(Stock.product_code, Stock.version)))
+                            Stock.version.in_(published_versions(Stock.product_code, Stock.finishing_code)))
     if product_code is not None:
         query = query.where(Stock.product_code == product_code)
     if warehouse_code is not None:
@@ -219,16 +219,16 @@ def list_request_tasks(session, actor, *, after_id, limit, keyword):
     labels = material_labels_projection()
     task = OperationTask
     candidates = task_plan_statement(
-        task.id, task.product_code, task.version, task.edition, task.item_code, task.operation_node_code,
+        task.id, task.product_code, task.finishing_code, task.version, task.item_code, task.operation_node_code,
         task.due_date, labels.c.item_name, func.row_number().over(
             partition_by=(task.plan_type, task.plan_id, task.item_code, task.operation_node_code),
             order_by=task.id,
         ).label("occurrence"),
     ).join(labels, and_(
-        labels.c.product_code == task.product_code, labels.c.version == task.version, labels.c.item_code == task.item_code,
+        labels.c.product_code == task.product_code, labels.c.finishing_code == task.finishing_code, labels.c.item_code == task.item_code,
     )).where(_task_scope(session, actor), task.department_code.notin_(("qc", "warehouse", "purchase"))).subquery()
     c = candidates.c
-    query = select(c.id, c.plan_no, c.product_code, c.version, c.edition, c.item_code, c.item_name,
+    query = select(c.id, c.plan_no, c.product_code, c.finishing_code, c.version, c.item_code, c.item_name,
                    c.operation_node_code, c.due_date, c.occurrence, c.frozen).where(
         c.status == "published", c.id > after_id,
     )
@@ -293,19 +293,19 @@ def _request_rows(session, actor, heads):
     targets = {row.id: row for row in session.execute(tasks)}
     labels = material_labels_projection()
     lines = select(
-        MaterialRequestItem, Stock.product_code, labels.c.product_name, Stock.version, Stock.edition,
+        MaterialRequestItem, Stock.product_code, labels.c.product_name, Stock.finishing_code, Stock.version,
         Stock.item_code, labels.c.item_name, MaterialMoveLine.quantity,
     ).join_from(
         MaterialRequestItem, StockInWarehouse, StockInWarehouse.id == MaterialRequestItem.stock_in_warehouse_id,
     ).outerjoin(MaterialMoveLine, and_(
         MaterialMoveLine.request_item_id == MaterialRequestItem.id, MaterialMoveLine.reversed_by.is_(None),
     )).join(Stock, Stock.id == StockInWarehouse.stock_id).join(labels, and_(
-        labels.c.product_code == Stock.product_code, labels.c.version == Stock.version,
+        labels.c.product_code == Stock.product_code, labels.c.finishing_code == Stock.finishing_code,
         labels.c.item_code == Stock.item_code,
     )).where(MaterialRequestItem.request_no.in_(numbers)).order_by(MaterialRequestItem.line_no)
-    for item, product_code, product_name, version, edition, code, name, issued in session.execute(lines):
+    for item, product_code, product_name, finishing_code, version, code, name, issued in session.execute(lines):
         items[item.request_no].append({
-            "product_name": product_name, "version": version, "edition": edition,
+            "product_name": product_name, "finishing_code": finishing_code, "version": version,
             "product_code": product_code, "item_code": code, "item_name": name,
             "id": item.id, "line_no": item.line_no, "stock_in_warehouse_id": item.stock_in_warehouse_id,
             "quantity": item.quantity, "issued_quantity": issued,

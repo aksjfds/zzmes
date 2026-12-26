@@ -6,10 +6,10 @@ import { getApiErrorDetail } from '@/shared/api/request'
 import type { CustomerOrder } from '@/features/orders'
 import {
   operationName,
-  queryProductEdition,
+  queryProductVersion,
   queryProducts,
-  type ProductEditionDetail,
-  type ProductEditionKey,
+  type ProductVersionDetail,
+  type ProductVersionKey,
   type ProductSummary,
 } from '@/features/engineering'
 import { queryPreparationParts } from './plans'
@@ -25,19 +25,19 @@ const page = ref(1)
 const keyword = ref('')
 const productError = ref('')
 const loading = ref(false)
-const parts = ref<ProductEditionDetail['bom_items']>([])
+const parts = ref<ProductVersionDetail['bom_items']>([])
 const options = ref<PreparationOptions>()
 const optionError = ref('')
 const first = computed(() => options.value?.data.find(item => item.first_node_code === line.value.first_node_code))
 const entries = computed(() => first.value?.entry_points ?? [])
 let request = 0
 
-function identity(item: ProductEditionKey) {
-  return JSON.stringify([item.product_code, item.version, item.edition])
+function identity(item: ProductVersionKey) {
+  return JSON.stringify([item.product_code, item.finishing_code, item.version])
 }
 const selected = computed(() => line.value.design && identity(line.value.design))
 const choices = computed(() => {
-  const items: { key: string; item: ProductEditionKey; label: string }[] = products.value.map(item => ({ key: identity(item), item, label: `${formatFactoryCode(item)} · ${item.product_name}` }))
+  const items: { key: string; item: ProductVersionKey; label: string }[] = products.value.map(item => ({ key: identity(item), item, label: `${formatFactoryCode(item)} · ${item.product_name} · ${item.finishing_name}` }))
   const current = line.value.design
   if (current && !items.some(item => item.key === selected.value)) {
     items.unshift({ key: identity(current), label: formatFactoryCode(current), item: current })
@@ -67,7 +67,7 @@ async function search(term: string, target = 1, matchOrder = false): Promise<voi
     total.value = result.total
     page.value = target
   } catch (cause) {
-    if (token === request) productError.value = getApiErrorDetail(cause)?.message || '工程版号读取失败'
+    if (token === request) productError.value = getApiErrorDetail(cause)?.message || '工程版本读取失败'
   } finally {
     if (token === request) loading.value = false
   }
@@ -91,8 +91,8 @@ function resetPart() {
 function choose(key: string) {
   const choice = choices.value.find(item => item.key === key)
   if (!choice) return
-  const { product_code, version, edition } = choice.item
-  line.value.design = { product_code, version, edition }
+  const { product_code, finishing_code, version } = choice.item
+  line.value.design = { product_code, finishing_code, version }
   resetPart()
 }
 
@@ -103,7 +103,7 @@ watch([selected, () => line.value.item_kind], async (_, __, invalidate) => {
   let active = true
   invalidate(() => { active = false })
   try {
-    const result = await queryProductEdition(design, undefined, 'catalog')
+    const result = await queryProductVersion(design, undefined, 'catalog')
     if (active) parts.value = result.bom_items
   } catch (cause) {
     if (active) optionError.value = getApiErrorDetail(cause)?.message || '配件读取失败'
@@ -150,7 +150,7 @@ onBeforeUnmount(() => { request++ })
     </ElFormItem>
     <ElFormItem label="厂编" required>
       <ElSelect :model-value="selected" filterable remote :remote-method="search" :loading="loading"
-        placeholder="厂编、客编或品名" :disabled="kind === 'production' && !orderItem" @change="choose" @visible-change="(open: boolean) => open && !products.length && !loading && search('')">
+        placeholder="厂编、客编、品名或表面效果" :disabled="kind === 'production' && !orderItem" @change="choose" @visible-change="(open: boolean) => open && !products.length && !loading && search('')">
         <ElOption v-for="choice in choices" :key="choice.key" :label="choice.label" :value="choice.key" />
         <template v-if="products.length < total" #footer>
           <ElButton v-if="page < 100" link :loading="loading" @click="search(keyword, page + 1)">加载更多</ElButton>

@@ -46,10 +46,10 @@ def _join_task(query, task_id, filters, *, qc=False, item=None):
     labels = material_labels_projection()
     code = task.item_code if item is None else item
     query = query.join(tasks, task.id == task_id).join(labels, and_(
-        labels.c.product_code == task.product_code, labels.c.version == task.version,
+        labels.c.product_code == task.product_code, labels.c.finishing_code == task.finishing_code,
         labels.c.item_code == code,
     )).add_columns(
-        task.plan_no, func.concat(task.product_code, "-", task.version, task.edition, "\n", labels.c.product_name).label("factory"),
+        task.plan_no, func.concat(task.product_code, "-", task.finishing_code, task.version, "\n", labels.c.product_name).label("factory"),
         func.concat(code, " · ", labels.c.item_name).label("material"),
     )
     query = plan_scope(query, task.plan_type, task.plan_no, filters.plans)

@@ -33,8 +33,8 @@ class ShipmentLineRow(PlanContract):
     warehouse_name: str
     order_item_id: int
     product_code: str
+    finishing_code: str
     version: str
-    edition: str
     stock_in_warehouse_id: int
     quantity: int
 

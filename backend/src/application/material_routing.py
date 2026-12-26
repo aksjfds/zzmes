@@ -31,31 +31,31 @@ class MaterialPolicy:
         return self.contexts[task.id]
 
     def route(self, task):
-        key = task.product_code, task.version, task.edition
+        key = task.product_code, task.finishing_code, task.version
         if key not in self.routes:
             self.routes[key] = compile_material_routes(read_published_design(self.session, key), self.catalog)
             self.entries[key] = read_material_entries(self.session, key)
         route = self.routes[key]
         if task.route_id != route.design.route_id:
-            raise DomainError("material_route_changed", "任务与已发布工程版号路线不一致")
+            raise DomainError("material_route_changed", "任务与已发布工程版本路线不一致")
         return route
 
     def entry(self, task, progress, item_code):
         route = self.route(task)
         if progress.route_id != route.design.route_id:
-            raise DomainError("material_route_mismatch", "物料进度与任务不属于同一版号路线")
+            raise DomainError("material_route_mismatch", "物料进度与任务不属于同一版本路线")
         if progress.preparation_first_node_code is not None:
             if progress.entry_point_code != f"preparation:{progress.preparation_first_node_code}":
                 raise DomainError("material_preparation_entry_mismatch", "备料入库归组与实际首工序不一致")
             return MaterialEntry(progress.entry_point_code, "preparation", progress.route_id, None,
                                  item_code, progress.preparation_first_node_code)
-        entry = self.entries[task.product_code, task.version, task.edition].get(progress.entry_node_code)
+        entry = self.entries[task.product_code, task.finishing_code, task.version].get(progress.entry_node_code)
         if entry is None or entry.entry_point_code != progress.entry_point_code:
             raise DomainError("material_entry_required", "物料没有可领用的真实入库归组")
         return entry
 
     def eligible(self, stock, progress, task):
-        if ((stock.product_code, stock.version, stock.edition) != (task.product_code, task.version, task.edition)
+        if ((stock.product_code, stock.finishing_code, stock.version) != (task.product_code, task.finishing_code, task.version)
                 or task.department_code in {"qc", "warehouse", "purchase"}):
             return False
         if progress.freeze_task_id is not None:
@@ -84,7 +84,7 @@ class MaterialPolicy:
 
     def transfer(self, source, target, stock, progress):
         route = self.route(source)
-        if ((source.product_code, source.version, source.edition) != (target.product_code, target.version, target.edition)
+        if ((source.product_code, source.finishing_code, source.version) != (target.product_code, target.finishing_code, target.version)
                 or source.route_id != target.route_id or source.plan_type != target.plan_type or source.plan_id != target.plan_id
                 or source.node_code not in progress.completed_operations
                 or target.node_code in progress.completed_operations):
@@ -113,11 +113,11 @@ class MaterialPolicy:
                 entry = MaterialEntry(context.entry_point_code, "preparation", task.route_id, None,
                                       context.part_code, context.first_node_code)
             else:
-                entry = self.entries[task.product_code, task.version, task.edition].get(entry_point_code)
+                entry = self.entries[task.product_code, task.finishing_code, task.version].get(entry_point_code)
         else:
-            entry = self.entries[task.product_code, task.version, task.edition].get(entry_point_code)
+            entry = self.entries[task.product_code, task.finishing_code, task.version].get(entry_point_code)
         if entry is None:
-            raise DomainError("warehouse_entry_missing", "请选择本版号的真实入库节点")
+            raise DomainError("warehouse_entry_missing", "请选择本版本的真实入库节点")
         if entry.entry_kind != "preparation":
             source_key = task.node_code, stock.item_code
             quality_key = quality.node_code, stock.item_code
@@ -151,7 +151,7 @@ class MaterialPolicy:
                                     "item_code": candidate.item_code, "operation_node_code": candidate.operation_node_code})
             return options
         candidates = [context.entry_point_code] if context.item_kind == "part" else sorted(
-            self.entries[task.product_code, task.version, task.edition],
+            self.entries[task.product_code, task.finishing_code, task.version],
         )
         options = []
         for number in candidates:

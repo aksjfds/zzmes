@@ -6,11 +6,13 @@ const PrintSamples = defineAsyncComponent(() => import('@/playground/documents/P
 const TableSamples = defineAsyncComponent(() => import('./table-samples/TableSamples.vue'))
 const ReportSamples = defineAsyncComponent(() => import('./table-samples/ReportSamples.vue'))
 const CodeRules = defineAsyncComponent(() => import('./table-samples/CodeRules.vue'))
+const FinishingGenerator = defineAsyncComponent(() => import('./table-samples/FinishingGenerator.vue'))
+const DatabaseDesign = defineAsyncComponent(() => import('./table-samples/DatabaseDesign.vue'))
 const route = useRoute()
 const router = useRouter()
 const view = computed(() => {
   const value = route.query.view
-  return value === 'reports' || value === 'tables' || value === 'codes' ? value : 'print'
+  return value === 'reports' || value === 'tables' || value === 'codes' || value === 'database' || value === 'finishing' ? value : 'print'
 })
 </script>
 
@@ -22,10 +24,14 @@ const view = computed(() => {
       <ElTabPane label="业务表格" name="tables" />
       <ElTabPane label="部门报表" name="reports" />
       <ElTabPane label="编码规则" name="codes" />
+      <ElTabPane label="表面效果编码" name="finishing" />
+      <ElTabPane label="数据库表设计" name="database" />
     </ElTabs>
   </div>
   <KeepAlive>
-    <CodeRules v-if="view === 'codes'" class="tables" />
+    <DatabaseDesign v-if="view === 'database'" class="tables" />
+    <FinishingGenerator v-else-if="view === 'finishing'" class="tables" />
+    <CodeRules v-else-if="view === 'codes'" class="tables" />
     <ReportSamples v-else-if="view === 'reports'" class="tables" />
     <TableSamples v-else-if="view === 'tables'" class="tables" />
     <PrintSamples v-else />

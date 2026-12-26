@@ -19,8 +19,8 @@ class TaskReference:
     plan_id: int
     plan_no: str
     product_code: str
+    finishing_code: str
     version: str
-    edition: str
     route_id: int
     node_code: str | None
     preparation_qc_node_code: str | None

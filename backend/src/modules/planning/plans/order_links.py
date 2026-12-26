@@ -15,7 +15,7 @@ def list_order_plan_links(session: Session, order_numbers: Collection[str]) -> d
             ProductionPlan.order_no, ProductionPlan.no.label('plan_no'), ProductionPlan.status,
             ProductionPlan.source_plan_no,
             ProductionPlanItem.id.label("item_id"), ProductionPlanItem.order_item_id, ProductionPlanItem.frozen,
-            ProductionPlanItem.product_code, ProductionPlanItem.version, ProductionPlanItem.edition,
+            ProductionPlanItem.product_code, ProductionPlanItem.finishing_code, ProductionPlanItem.version,
             ProductionPlanItem.quantity,
         ).select_from(ProductionPlan)
         .join(ProductionPlanItem, ProductionPlanItem.plan_no == ProductionPlan.no)

@@ -69,16 +69,16 @@ def _materials():
     subjects = _subjects()
     ref = subjects.c
     tasks = task_plan_statement(OperationTask.id, OperationTask.item_code, OperationTask.product_code,
-                               OperationTask.version, OperationTask.edition).subquery()
+                               OperationTask.finishing_code, OperationTask.version).subquery()
     task = tasks.c
     items = select(
         ref.kind, ref.number, task.plan_no, func.coalesce(Stock.product_code, task.product_code).label("product_code"),
+        func.coalesce(Stock.finishing_code, task.finishing_code).label("finishing_code"),
         func.coalesce(Stock.version, task.version).label("version"),
-        func.coalesce(Stock.edition, task.edition).label("edition"),
         func.coalesce(Stock.item_code, task.item_code).label("item_code"), ref.quantity,
     ).select_from(subjects).outerjoin(tasks, task.id == ref.task_id).outerjoin(Stock, Stock.id == ref.stock_id)
     plans = [
-        select(literal(kind), model.plan_no, model.plan_no, model.product_code, model.version, model.edition,
+        select(literal(kind), model.plan_no, model.plan_no, model.product_code, model.finishing_code, model.version,
                code, model.quantity)
         for kind, model, code in (("production_plan", ProductionPlanItem, ProductionPlanItem.product_code),
                                   ("stocking_plan", StockingPlanItem,
@@ -104,18 +104,18 @@ def _material_rows(session, keys):
     materials = _materials()
     row = materials.c
     labels = material_labels_projection()
-    fields = (row.kind, row.number, row.plan_no, row.product_code, row.version, row.edition,
+    fields = (row.kind, row.number, row.plan_no, row.product_code, row.finishing_code, row.version,
               labels.c.product_name, row.item_code, labels.c.item_name)
     query = select(*fields, func.sum(row.quantity).label("quantity")).select_from(materials).outerjoin(labels, and_(
-        labels.c.product_code == row.product_code, labels.c.version == row.version, labels.c.item_code == row.item_code,
+        labels.c.product_code == row.product_code, labels.c.finishing_code == row.finishing_code, labels.c.item_code == row.item_code,
     )).where(tuple_(row.kind, row.number).in_(keys)).group_by(*fields).order_by(
-        row.plan_no, row.product_code, row.version, row.edition, row.item_code,
+        row.plan_no, row.product_code, row.finishing_code, row.version, row.item_code,
     )
     grouped = defaultdict(list)
     for entry in session.execute(query):
         grouped[entry.kind, entry.number].append({
             "plan_no": entry.plan_no, "product_code": entry.product_code,
-            "version": entry.version, "edition": entry.edition, "product_name": entry.product_name,
+            "finishing_code": entry.finishing_code, "version": entry.version, "product_name": entry.product_name,
             "item_code": entry.item_code, "item_name": entry.item_name,
             "quantity": int(entry.quantity) if entry.quantity is not None else None,
         })

@@ -10,7 +10,7 @@ import { warnInput } from '@/shared/feedback/actionMessage'
 type Purchase = { no: string; quantity: number; remaining: number }
 type Task = {
   frozen: boolean
-  id: number; plan_no: string; product_code: string; version: string; edition: string
+  id: number; plan_no: string; product_code: string; finishing_code: string; version: string
   item_code: string; item_name: string; task_quantity: number; purchases: Purchase[]
 }
 type Options = { data: Task[]; bins: { code: string; name: string }[]; next_after_id: number | null }

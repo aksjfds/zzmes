@@ -216,8 +216,8 @@ def list_inspections(session, actor, *, page_number=None, state, before_no=None,
         query = query.outerjoin(processes, processes.c.code == func.coalesce(Repair.process_code, Assignment.process_code))
     labels = material_labels_projection()
     query = query.join(Stock, Stock.id == Inspection.stock_id).join(labels, and_(
-        labels.c.product_code == Stock.product_code, labels.c.version == Stock.version, labels.c.item_code == Stock.item_code,
-    )).add_columns(Stock.item_code, labels.c.item_name, labels.c.product_name, Stock.product_code, Stock.version, Stock.edition)
+        labels.c.product_code == Stock.product_code, labels.c.finishing_code == Stock.finishing_code, labels.c.item_code == Stock.item_code,
+    )).add_columns(Stock.item_code, labels.c.item_name, labels.c.product_name, Stock.product_code, Stock.finishing_code, Stock.version)
     transfers = select(MaterialMoveLine.id).where(MaterialMoveLine.inspection_result_no == InspectionResult.no)
     query = query.add_columns(
         processes.c.name if can_return else literal(None), inspection_action("stamp_output") if can_return else literal(False),
@@ -240,7 +240,7 @@ def list_inspections(session, actor, *, page_number=None, state, before_no=None,
         if can_return and result and result.repair_quantity and not repair_transferred else None,
         "source_operation": source_operation, "plan_no": plan_no,
         "item_code": item_code, "item_name": item_name, "product_name": product_name, "submitted_quantity": inspection.quantity, "frozen": frozen,
-        "product_code": product_code, "version": version, "edition": edition,
+        "product_code": product_code, "finishing_code": finishing_code, "version": version,
         "no": inspection.no, "processing_record_no": inspection.processing_record_no, "assignment_no": assignment.no if assignment else None,
         "is_reinspection": bool(repair or direct_recheck),
         "repair_no": repair.no if repair else None, "qc_task_id": inspection.qc_task_id,
@@ -254,7 +254,7 @@ def list_inspections(session, actor, *, page_number=None, state, before_no=None,
         **{f"{kind}_quantity": getattr(result, f"{kind}_quantity") if result else None
            for kind in ("passed", "repair", "scrap", "lost")},
     } for (inspection, record, assignment, repair, quality, result, item_code, item_name, product_name,
-           product_code, version, edition, process_name, stamp_output, frozen, source_operation, plan_no, inspector_name, direct_recheck,
+           product_code, finishing_code, version, process_name, stamp_output, frozen, source_operation, plan_no, inspector_name, direct_recheck,
             passed_transferred, repair_transferred, scrap_transferred) in rows]
     if can_return:
         steps = _preview_passed_steps(session, records)
@@ -546,7 +546,7 @@ def list_dispatch_executions(session, actor, *, worker_code, balance_id, pending
         Inspection.sent_at.is_not(None).label("inspection_sent"),
         func.coalesce(_repair_available(balance_id), False).label("can_repair"),
     ).join(jobs, jobs.c.task_id == OperationTask.id).join(Stock, Stock.id == jobs.c.output_stock_id).join(labels, and_(
-        labels.c.product_code == OperationTask.product_code, labels.c.version == OperationTask.version,
+        labels.c.product_code == OperationTask.product_code, labels.c.finishing_code == OperationTask.finishing_code,
         labels.c.item_code == Stock.item_code,
     )).outerjoin(Inspection, Inspection.processing_record_no == jobs.c.processing_record_no).outerjoin(
         InspectionResult, InspectionResult.processing_record_no == jobs.c.processing_record_no,
@@ -709,7 +709,7 @@ def list_dispatch_materials(session, actor, *, keyword, workshop_code, cursor, p
         if keyword.strip():
             child = material_labels_projection()
             match = select(child.c.item_code).where(
-                child.c.product_code == Stock.product_code, child.c.version == Stock.version,
+                child.c.product_code == Stock.product_code, child.c.finishing_code == Stock.finishing_code,
                 child.c.item_code == Stock.item_code,
                 or_(child.c.item_code.icontains(keyword.strip(), autoescape=True),
                     child.c.item_name.icontains(keyword.strip(), autoescape=True)),
@@ -728,7 +728,7 @@ def list_dispatch_materials(session, actor, *, keyword, workshop_code, cursor, p
         func.bool_or(_in_execution()).over(partition_by=group).label("has_executions"),
         case((_idle_material(), balance.quantity), else_=0).label("idle_quantity"),
         case((func.count().over(partition_by=group) == 1, workers.c.name)).label("worker_name"),
-        Stock.product_code, Stock.version, Stock.edition, item.label("item_code"), labels.c.item_name, labels.c.product_name,
+        Stock.product_code, Stock.finishing_code, Stock.version, item.label("item_code"), labels.c.item_name, labels.c.product_name,
         case((balance.work_status == "pending_transfer", "processing"), else_=balance.work_status).label("work_status"),
         balance.quality_status,
         func.sum(func.coalesce(active.c.quantity, awaiting_qc.c.quantity, balance.quantity)).over(partition_by=group).label("quantity"),
@@ -743,7 +743,7 @@ def list_dispatch_materials(session, actor, *, keyword, workshop_code, cursor, p
     ).outerjoin(
         workers, workers.c.code == balance.processing_worker_code,
     ).join(Stock, Stock.id == balance.stock_id).join(labels, and_(
-        labels.c.product_code == Stock.product_code, labels.c.version == Stock.version, labels.c.item_code == item,
+        labels.c.product_code == Stock.product_code, labels.c.finishing_code == Stock.finishing_code, labels.c.item_code == item,
     )).where(
         OperationTask.department_code == actor.department_code, OperationTask.operation_node_code.in_(nodes),
         balance.department_code == actor.department_code,
@@ -767,7 +767,7 @@ def list_dispatch_materials(session, actor, *, keyword, workshop_code, cursor, p
         *([facts.c.assembly_inputs] if assembly is not None else []),
         *(facts.c["active_" + key] for key in _REPAIR_FIELDS),
         facts.c.id, facts.c.row_key, facts.c.task_id, facts.c.operation_node_code, facts.c.plan_no, facts.c.product_code,
-        facts.c.version, facts.c.edition, facts.c.item_code, facts.c.item_name, facts.c.product_name,
+        facts.c.finishing_code, facts.c.version, facts.c.item_code, facts.c.item_name, facts.c.product_name,
         facts.c.work_status, facts.c.quality_status, facts.c.quantity, facts.c.has_executions,
         case((selectable, facts.c.idle_quantity), else_=0).label("dispatchable_quantity"),
         case((facts.c.ready_for_main, facts.c.idle_quantity), else_=0).label("inspectable_quantity"),
@@ -794,7 +794,7 @@ def list_dispatch_materials(session, actor, *, keyword, workshop_code, cursor, p
 
 def _attach_components(session, rows):
     groups = [(row, row.pop("assembly_inputs")) for row in rows]
-    keys = {(row["product_code"], row["version"], row["item_code"]) for row, inputs in groups if inputs}
+    keys = {(row["product_code"], row["finishing_code"], row["item_code"]) for row, inputs in groups if inputs}
     if not keys:
         return
     boms = assembly_components(session, keys)
@@ -803,7 +803,7 @@ def _attach_components(session, rows):
             continue
         target = row["item_code"]
         parts = {code: dict(item_code=code, item_name=name, unit_usage=usage, quantity=0, available=0)
-                 for code, name, usage in boms[row["product_code"], row["version"], target]}
+                 for code, name, usage in boms[row["product_code"], row["finishing_code"], target]}
         converted = 0
         for code, quantity, idle in inputs:
             if code == target:

@@ -73,8 +73,8 @@ class DispatchMaterial(PlanContract):
     active_repair: ActiveRepair | None = None
     process_repairs: list[ProcessRepair]
     product_name: str
+    finishing_code: str
     version: str
-    edition: str
     stamp_returns: list[StampReceipt]
     row_key: str
     completed_processes: list[str]
@@ -267,8 +267,8 @@ class InspectionRow(PlanContract):
     frozen: bool
     product_name: str
     product_code: str
+    finishing_code: str
     version: str
-    edition: str
     submitted_quantity: int
     is_reinspection: bool
     inspector_name: str | None

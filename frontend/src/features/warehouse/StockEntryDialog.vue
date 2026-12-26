@@ -3,14 +3,14 @@ import { quantityIssue } from '@/shared/feedback/quantityMessage'
 import { computed, ref, watch } from 'vue'
 import { useCommand } from '@/shared/api/command'
 import { service } from '@/shared/api/request'
-import { operationName, type ProductEditionKey } from '@/features/engineering'
+import { operationName, type ProductVersionKey } from '@/features/engineering'
 import { ComplexFormDialog, DialogFieldGrid, DialogQuantity, DialogSection } from '@/shared/dialog'
 import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
 import { formatFactoryCode } from '@/shared/format/factoryCode'
 import type { Bin } from '@/features/inventory'
 import { usePage } from '@/features/production-ui'
 
-type Edition = ProductEditionKey & { product_name: string }
+type Version = ProductVersionKey & { product_name: string; finishing_name: string }
 type EntryNode = { node_code: string; operation_node_code: string }
 type Entry = {
   item_code: string; item_name: string; entry_point_code: string | null
@@ -22,28 +22,28 @@ const emit = defineEmits<{ close: []; saved: [warehouse: string] }>()
 const submit = useCommand()
 const warehouse = ref(props.initialBin)
 const keyword = ref('')
-const edition = ref<Edition>()
+const version = ref<Version>()
 const item = ref('')
 const completed = ref<string[]>([])
 const position = ref<string>()
 const quantity = ref<number>()
 const note = ref('')
 
-const editions = usePage(async () => {
+const versions = usePage(async () => {
   if (!warehouse.value) return { data: [] }
-  const { data } = await service.get<Edition[]>('/warehouse-stock/editions', { dialogLookup: true, params: { keyword: keyword.value } })
+  const { data } = await service.get<Version[]>('/warehouse-stock/versions', { dialogLookup: true, params: { keyword: keyword.value } })
   return { data: data.map(row => ({ ...row, factory: formatFactoryCode(row) })) }
 }, [warehouse, keyword])
 
 function selection() {
-  const { product_code, version, edition: number } = edition.value!
-  return { warehouse_code: warehouse.value, product_code, version, edition: number }
+  const { product_code, finishing_code, version: number } = version.value!
+  return { warehouse_code: warehouse.value, product_code, finishing_code, version: number }
 }
 
 const entries = usePage<Entry>(async () => {
-  if (!warehouse.value || !edition.value) return { data: [] }
+  if (!warehouse.value || !version.value) return { data: [] }
   return service.get<Entry[]>('/warehouse-stock/entry-options', { dialogLookup: true, params: selection() })
-}, [warehouse, edition])
+}, [warehouse, version])
 const items = computed(() => [...new Map(entries.rows.value.map(row => [row.item_code, row])).values()])
 const positions = computed(() => entries.rows.value.filter(row => row.item_code === item.value))
 // 同一物料可能多次入仓。只在匹配的路线中存在唯一最早入库点时自动选定。
@@ -72,16 +72,16 @@ const processingOptions = computed(() => {
   })
 })
 const quantityError = computed(() => quantity.value == null ? '' : quantityIssue('入库数量', quantity.value))
-const ready = computed(() => !!warehouse.value && !!edition.value && !!entry.value &&
+const ready = computed(() => !!warehouse.value && !!version.value && !!entry.value &&
   quantity.value != null && !quantityError.value)
 
 watch(warehouse, () => {
-  edition.value = undefined
+  version.value = undefined
   keyword.value = ''
 }, { flush: 'sync' })
-watch([warehouse, edition], () => { item.value = '' })
+watch([warehouse, version], () => { item.value = '' })
 watch(items, rows => { if (rows.length === 1) item.value = rows[0]!.item_code })
-watch([warehouse, edition, item], () => {
+watch([warehouse, version, item], () => {
   completed.value = []
   quantity.value = undefined
 }, { flush: 'sync' })
@@ -101,7 +101,7 @@ function save() {
     success-message="已登记入库" @closed="emit('close')" @success="emit('saved', warehouse)">
     <ElForm label-position="top" @submit.prevent>
       <DialogSection title="入库物料">
-        <LoadErrorAlert :message="editions.error.value" :loading="editions.loading.value" @retry="editions.refresh" />
+        <LoadErrorAlert :message="versions.error.value" :loading="versions.loading.value" @retry="versions.refresh" />
         <LoadErrorAlert :message="entries.error.value" :loading="entries.loading.value" @retry="entries.refresh" />
         <DialogFieldGrid>
           <ElFormItem label="仓位" required>
@@ -110,15 +110,15 @@ function save() {
             </ElSelect>
           </ElFormItem>
           <ElFormItem label="厂编" required>
-            <ElSelect v-model="edition" value-key="factory" :disabled="!warehouse" filterable remote
-              :remote-method="(text: string) => keyword = text.trim()" :loading="editions.loading.value"
-              placeholder="搜索厂编或品名" no-data-text="暂无已发布产品">
-              <ElOption v-for="row in editions.rows.value" :key="row.factory" :value="row"
-                :label="row.factory + ' · ' + row.product_name" />
+            <ElSelect v-model="version" value-key="factory" :disabled="!warehouse" filterable remote
+              :remote-method="(text: string) => keyword = text.trim()" :loading="versions.loading.value"
+              placeholder="厂编、品名或表面效果" no-data-text="暂无已发布产品">
+              <ElOption v-for="row in versions.rows.value" :key="row.factory" :value="row"
+                :label="row.factory + ' · ' + row.product_name + ' · ' + row.finishing_name" />
             </ElSelect>
           </ElFormItem>
           <ElFormItem label="物料" required>
-            <ElSelect v-model="item" filterable :disabled="!edition" :loading="entries.loading.value"
+            <ElSelect v-model="item" filterable :disabled="!version" :loading="entries.loading.value"
               placeholder="选择物料" no-data-text="该仓位没有可登记的物料">
               <ElOption v-for="row in items" :key="row.item_code" :value="row.item_code"
                 :label="row.item_code + ' · ' + row.item_name" />

@@ -1,17 +1,17 @@
-"""Rebuilt edition routes, shared assembly BOM, and their publication."""
+"""Rebuilt version routes, shared assembly BOM, and their publication."""
 
 from collections.abc import Callable, Mapping
 from itertools import count
 
-from domain.edition_routes import (
+from domain.version_routes import (
     AssemblyChild,
     assign_assembly_outputs,
     check_route_references,
-    validate_edition_route,
+    validate_version_route,
 )
 from domain.errors import DomainViolation
 from schemas.engineering import (
-    PublishEditionPayload,
+    PublishVersionPayload,
     RouteGraphPayload,
     RouteNodePayload,
     SaveRoutePayload,
@@ -29,38 +29,38 @@ from modules.engineering.persistence import (
     ProductRouteNode,
 )
 from modules.engineering.commands import (
-    VersionInUse,
-    has_published_edition,
+    FinishingInUse,
+    has_published_version,
     insert_route_graph,
     lock_product,
-    require_unlocked_version,
+    require_unlocked_finishing,
     touch_product,
 )
 from modules.engineering.queries import (
     AssemblyBom,
-    EditionKey,
     VersionKey,
-    get_edition,
-    get_edition_route,
+    FinishingKey,
+    get_version,
+    get_version_route,
     get_rebuilt_product,
     read_assemblies,
     read_assembly_bom,
     read_bom,
     read_route_graph,
     routes_with_drafts,
-    version_filter,
+    finishing_filter,
 )
 from modules.errors import DomainError
 
-type EditionInUse = Callable[[str, str, str], bool]
+type VersionInUse = Callable[[str, str, str], bool]
 type OperationNodes = Mapping[str, str]
 
 
-def _require_draft(session: Session, key: EditionKey):
-    edition = get_edition(session, key)
-    if edition.state != "draft":
-        raise DomainError("published_edition_locked", "已发布版号不能修改路线，请创建新版号", status_code=409)
-    return edition
+def _require_draft(session: Session, key: VersionKey):
+    version = get_version(session, key)
+    if version.state != "draft":
+        raise DomainError("published_version_locked", "已发布版本不能修改路线，请创建新版本", status_code=409)
+    return version
 
 
 def _assembly_numbers(nodes: list[RouteNodePayload]) -> set[str]:
@@ -135,7 +135,7 @@ def _other_assembly_references(session: Session, route: ProductRoute):
         select(ProductRouteNode.assembly_id)
         .join(ProductRoute, ProductRoute.id == ProductRouteNode.route_id)
         .where(
-            *version_filter(ProductRoute, (route.product_code, route.version)),
+            *finishing_filter(ProductRoute, (route.product_code, route.finishing_code)),
             ProductRoute.id != route.id, ProductRouteNode.assembly_id.is_not(None),
         ).distinct()
     ))
@@ -144,11 +144,11 @@ def _other_assembly_references(session: Session, route: ProductRoute):
 def _assembly_plan(
     session: Session, route: ProductRoute, output_numbers: set[str], derived: AssemblyBom, old_outputs: set[str],
     assemblies: dict[str, ProductAssembly], old_bom: AssemblyBom, labels: dict[str, str],
-    version_in_use: VersionInUse,
+    finishing_in_use: FinishingInUse,
 ):
     if not output_numbers and not old_outputs:
         return {}, set(), set()
-    key = route.product_code, route.version
+    key = route.product_code, route.finishing_code
     other_ids = _other_assembly_references(session, route)
     shared = {number for number, row in assemblies.items() if row.id in other_ids}
     obsolete = old_outputs - output_numbers - shared
@@ -159,20 +159,20 @@ def _assembly_plan(
     conflict = next((number for number in sorted(shared & changed) if old_bom[number]), None)
     if conflict is not None:
         raise DomainError(
-            "shared_assembly_bom_conflict", "同一版本的其他版号正在使用此装配体的组成，请保持 BOM 一致或创建新版本",
+            "shared_assembly_bom_conflict", "同一表面效果编号下的其他版本正在使用此装配体的组成，请保持 BOM 一致或创建新表面效果",
             status_code=409, path="nodes", element_id=conflict,
         )
     cosmetic_changes = any(number in assemblies and assemblies[number].assembly_name != name for number, name in labels.items())
     if changed or obsolete or cosmetic_changes:
-        require_unlocked_version(key, version_in_use)
-        if (changed or obsolete) and has_published_edition(session, key):
-            raise DomainError("published_version_bom", "该版本已有发布版号，请创建新版本以调整装配体组成",
+        require_unlocked_finishing(key, finishing_in_use)
+        if (changed or obsolete) and has_published_version(session, key):
+            raise DomainError("published_finishing_bom", "该表面效果编号下已有版本发布，请创建新表面效果以调整装配体组成",
                               status_code=409, path="nodes")
     return requested, changed, obsolete
 
 
 def _install_assemblies(
-    session: Session, key: VersionKey, assemblies: dict[str, ProductAssembly], requested: AssemblyBom,
+    session: Session, key: FinishingKey, assemblies: dict[str, ProductAssembly], requested: AssemblyBom,
     changed: set[str], labels: dict[str, str], part_names: dict[str, str],
 ) -> None:
     new_numbers = sorted(requested.keys() - assemblies.keys())
@@ -184,19 +184,19 @@ def _install_assemblies(
         ]
         default_name = "（" + "+".join(names)[:493] + "）装配体" if names else "装配体"
         row = ProductAssembly(
-            product_code=key[0], version=key[1], code=number, assembly_name=labels.get(number, default_name),
+            product_code=key[0], finishing_code=key[1], code=number, assembly_name=labels.get(number, default_name),
         )
         session.add(row)
         assemblies[number] = row
     for number, name in labels.items():
         assemblies[number].assembly_name = name
     session.flush()
-    session.add_all(ProductMaterial(product_code=key[0], version=key[1], item_code=number, item_kind="assembly") for number in new_numbers)
+    session.add_all(ProductMaterial(product_code=key[0], finishing_code=key[1], item_code=number, item_kind="assembly") for number in new_numbers)
     if changed:
         session.execute(delete(ProductAssemblyBom).where(ProductAssemblyBom.assembly_id.in_(sorted(assemblies[n].id for n in changed))))
     session.add_all(
         ProductAssemblyBom(
-            product_code=key[0], version=key[1], assembly_id=assemblies[number].id,
+            product_code=key[0], finishing_code=key[1], assembly_id=assemblies[number].id,
             child_kind=child.kind, part_code=child.item_code if child.kind == "part" else None,
             child_assembly_id=assemblies[child.item_code].id if child.kind == "assembly" else None,
             usage_quantity=child.usage_quantity,
@@ -206,7 +206,7 @@ def _install_assemblies(
 
 
 def _delete_unused_assemblies(
-    session: Session, key: VersionKey, assemblies: dict[str, ProductAssembly], obsolete: set[str],
+    session: Session, key: FinishingKey, assemblies: dict[str, ProductAssembly], obsolete: set[str],
 ) -> None:
     if not obsolete:
         return
@@ -215,22 +215,22 @@ def _delete_unused_assemblies(
     if session.scalar(select(ProductAssemblyBom.id).where(ProductAssemblyBom.child_assembly_id.in_(ids)).limit(1)) is not None:
         raise DomainError("assembly_used_in_bom", "装配体仍是另一装配体的直接子件", status_code=409, path="nodes")
     session.execute(delete(ProductMaterial).where(
-        *version_filter(ProductMaterial, key), ProductMaterial.item_code.in_(sorted(obsolete)),
+        *finishing_filter(ProductMaterial, key), ProductMaterial.item_code.in_(sorted(obsolete)),
     ))
     session.execute(delete(ProductAssembly).where(ProductAssembly.id.in_(ids)))
 
 
 def save_rebuilt_route(
-    session: Session, product_code: str, version: str, edition: str, payload: SaveRoutePayload,
-    *, operation_nodes: OperationNodes, version_in_use: VersionInUse, edition_in_use: EditionInUse,
+    session: Session, product_code: str, finishing_code: str, version: str, payload: SaveRoutePayload,
+    *, operation_nodes: OperationNodes, finishing_in_use: FinishingInUse, version_in_use: VersionInUse,
     allow_custom_assembly_numbers: bool = False,
 ):
     product = lock_product(session, product_code, expected_revision=payload.expected_revision)
-    key = product_code, version, edition
+    key = product_code, finishing_code, version
     _require_draft(session, key)
-    if edition_in_use(*key):
-        raise DomainError("edition_route_in_use", "该版号路线已被计划、库存或交接引用", status_code=409)
-    route = get_edition_route(session, key)
+    if version_in_use(*key):
+        raise DomainError("version_route_in_use", "该版本路线已被计划、库存或交接引用", status_code=409)
+    route = get_version_route(session, key)
     original = read_route_graph(session, route)
     parts = read_bom(session, key[:2])
     part_names = {row["part_code"]: row["part_name"] for row in parts}
@@ -245,15 +245,15 @@ def save_rebuilt_route(
         nodes = assign_assembly_outputs(
             payload.nodes, payload.edges, part_quantities=quantities, operation_nodes=operation_nodes, allocate=allocate,
         )
-        derived = validate_edition_route(nodes, payload.edges, part_quantities=quantities, operation_nodes=operation_nodes)
+        derived = validate_version_route(nodes, payload.edges, part_quantities=quantities, operation_nodes=operation_nodes)
         numbers = _assembly_numbers(nodes)
         labels = _assembly_labels(payload, numbers)
         requested, changed, obsolete = _assembly_plan(
-            session, route, numbers, derived, _assembly_numbers(original.nodes), assemblies, old_bom, labels, version_in_use,
+            session, route, numbers, derived, _assembly_numbers(original.nodes), assemblies, old_bom, labels, finishing_in_use,
         )
     except (DomainViolation, DomainError) as error:
         if payload.assembly_labels or isinstance(error, DomainError) and error.code not in {
-            "assembly_number_ambiguous", "shared_assembly_bom_conflict", "published_version_bom", "version_bom_locked",
+            "assembly_number_ambiguous", "shared_assembly_bom_conflict", "published_finishing_bom", "finishing_bom_locked",
         }:
             raise
         check_route_references(payload.nodes, payload.edges, quantities, operation_nodes, draft=True)
@@ -274,45 +274,45 @@ def save_rebuilt_route(
     return get_rebuilt_product(session, *key)
 
 
-def publish_rebuilt_edition(
-    session: Session, product_code: str, version: str, edition: str, payload: PublishEditionPayload,
+def publish_rebuilt_version(
+    session: Session, product_code: str, finishing_code: str, version: str, payload: PublishVersionPayload,
     *, operation_nodes: OperationNodes,
 ):
     product = lock_product(session, product_code, expected_revision=payload.expected_revision)
-    key = product_code, version, edition
+    key = product_code, finishing_code, version
     record = _require_draft(session, key)
-    route = get_edition_route(session, key)
+    route = get_version_route(session, key)
     if route.draft_graph is not None:
         draft = route.draft_graph
         raise DomainError(draft["code"], draft["message"], path=draft["path"], element_id=draft["element_id"])
     graph = read_route_graph(session, route)
     quantities = {row["part_code"]: row["usage_quantity"] for row in read_bom(session, key[:2])}
-    derived = validate_edition_route(
+    derived = validate_version_route(
         graph.nodes, graph.edges, part_quantities=quantities, operation_nodes=operation_nodes, complete=True,
     )
     _, saved = read_assembly_bom(session, key[:2])
     if derived != saved:
-        raise DomainError("edition_bom_mismatch", "该版号路线的装配体与版本共享 BOM 不一致", status_code=409, path="nodes")
+        raise DomainError("version_bom_mismatch", "该版本路线的装配体与该表面效果编号的共享 BOM 不一致", status_code=409, path="nodes")
     record.state = "published"
     touch_product(session, product)
     return get_rebuilt_product(session, *key)
 
 
 def update_rebuilt_assembly_labels(
-    session: Session, product_code: str, version: str, edition: str, payload: UpdateAssemblyLabelsPayload,
-    *, version_in_use: VersionInUse,
+    session: Session, product_code: str, finishing_code: str, version: str, payload: UpdateAssemblyLabelsPayload,
+    *, finishing_in_use: FinishingInUse,
 ):
     product = lock_product(session, product_code, expected_revision=payload.expected_revision)
-    key = product_code, version, edition
+    key = product_code, finishing_code, version
     _require_draft(session, key)
-    route = get_edition_route(session, key)
+    route = get_version_route(session, key)
     outputs = _assembly_numbers(read_route_graph(session, route).nodes)
     assemblies = {row.code: row for row in read_assemblies(session, key[:2])}
     items = {item.assembly_code: item for item in payload.items}
     if len(items) != len(payload.items):
         raise DomainError("duplicate_assembly_label", "同一装配体只能修改一次", path="items")
     if missing := items.keys() - outputs:
-        raise DomainError("assembly_not_in_route", "只能修改此版号的产出装配体", path="items", element_id=min(missing))
+        raise DomainError("assembly_not_in_route", "只能修改此版本的产出装配体", path="items", element_id=min(missing))
     renamed = {
         current: item.new_assembly_code for current, item in items.items()
         if item.new_assembly_code is not None and item.new_assembly_code != current
@@ -321,29 +321,35 @@ def update_rebuilt_assembly_labels(
         current: item.assembly_name for current, item in items.items()
         if item.assembly_name is not None and item.assembly_name != assemblies[current].assembly_name
     }
-    if changed_names or renamed:
-        require_unlocked_version(key[:2], version_in_use)
+    changed_remarks = {
+        current: item.remark or None for current, item in items.items()
+        if "remark" in item.model_fields_set and (item.remark or None) != assemblies[current].remark
+    }
+    if changed_names or changed_remarks or renamed:
+        require_unlocked_finishing(key[:2], finishing_in_use)
         if renamed:
             _rename_assemblies(session, key[:2], assemblies, renamed)
         for number, name in changed_names.items():
             assemblies[number].assembly_name = name
+        for number, remark in changed_remarks.items():
+            assemblies[number].remark = remark
         touch_product(session, product)
     return get_rebuilt_product(session, *key)
 
 
 def _rename_assemblies(
-    session: Session, key: VersionKey, assemblies: dict[str, ProductAssembly], renamed: dict[str, str],
+    session: Session, key: FinishingKey, assemblies: dict[str, ProductAssembly], renamed: dict[str, str],
 ) -> None:
-    if has_published_edition(session, key):
-        raise DomainError("published_version_bom", "该版本已有发布版号，请创建新版本以调整装配体厂编", status_code=409)
+    if has_published_version(session, key):
+        raise DomainError("published_finishing_bom", "该表面效果编号下已有版本发布，请创建新表面效果以调整装配体厂编", status_code=409)
     new_numbers = set(renamed.values())
     occupied = set(session.scalars(select(ProductMaterial.item_code).where(
-        *version_filter(ProductMaterial, key), ProductMaterial.item_code.in_(sorted(new_numbers)),
+        *finishing_filter(ProductMaterial, key), ProductMaterial.item_code.in_(sorted(new_numbers)),
     )))
     if len(new_numbers) != len(renamed) or occupied:
         raise DomainError("assembly_number_conflict", "新装配体厂编重复或已被占用", path="items")
     session.execute(delete(ProductMaterial).where(
-        *version_filter(ProductMaterial, key), ProductMaterial.item_code.in_(sorted(renamed)),
+        *finishing_filter(ProductMaterial, key), ProductMaterial.item_code.in_(sorted(renamed)),
     ))
     for old_number, new_number in renamed.items():
         assemblies[old_number].code = new_number
@@ -355,6 +361,6 @@ def _rename_assemblies(
         route.draft_graph = {**route.draft_graph, "graph": graph.model_dump(mode="json", exclude_none=True)}
     session.flush()
     session.add_all(
-        ProductMaterial(product_code=key[0], version=key[1], item_code=number, item_kind="assembly")
+        ProductMaterial(product_code=key[0], finishing_code=key[1], item_code=number, item_kind="assembly")
         for number in sorted(new_numbers)
     )

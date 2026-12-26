@@ -65,7 +65,7 @@ ORM 按原表归属在 `plans`、`execution`、`materials`、`ledger` 的 `persi
 | identity | 账户、会话、权限目录、部门默认、个人授权、范围 | `read_api`。需组织与工程资料时经声明的接口获取，仓位选项通过编排提供 |
 | sales | 客户档案 | `customer_api`，不要因名称把销售出库单放入本模块 |
 | customer_orders | 订单头、订单明细、交货及状态 | `order_api`，协作 sales、engineering。计划和销售经订单接口读取或更新 |
-| engineering | 产品、版本、版号、客编、BOM、流程节点和边、工艺路线与成员 | `planning_api`、`node_api`，协作 sales、organization |
+| engineering | 产品、表面效果编号、表面效果、版本、客编、BOM、流程节点和边、工艺路线与成员 | `planning_api`、`node_api`，协作 sales、organization |
 | planning | 生产与备料、任务、仓位、采购、库存、派工、返修、检验、领发、交接、销售出库、流水与追溯 | `accounting_api`、`execution_api`、`material_api`、`shipment_api`、`version_usage`、`plan_api`、`task_state_api`、`operation_access` |
 | department_* | 工序或部门工作台适配 | stamp、machining、surface、assembly、qc、outsource、purchase、warehouse 均不拥有独立余额表。目录中存在 purchase 不代表有外购部登录页面 |
 
@@ -124,18 +124,21 @@ ORM 按原表归属在 `plans`、`execution`、`materials`、`ledger` 的 `persi
 
 ### 6.1 工程、订单、计划
 
-- 产品以厂编、版本、版号识别。BOM 与客编按版本维护，流程按版号维护。草稿允许保留错误图，详情需返回编辑内容及问题。发布仍须校验连线、工序、QC、入库和引用。图节点 code 与工序定义编码不同，重复工序分支不能按部门合并为同一任务。
+- 产品由厂编 `product_code`、表面效果编号 `finishing_code` 和版本 `version` 识别。例如 Z8739-B01 对应 Z8739、B、01。表面效果编号及表面效果名称 `finishing_name` 去除首尾空白后均为 1～100 字符，版本为 2～100 位数字字符串，保留前导零。名称只用于展示和搜索，不拼入厂编，也不参与唯一性判断。工艺路线的 `set_version` 保持独立。
+- 新产品和 `POST /products/finishings` 需要表面效果编号与名称。复制表面效果传 `source_finishing_code`、`source_version`，同厂编按表面效果编号共享 BOM、客编和名称。`POST /products/versions` 通过查询参数指定厂编和表面效果编号，正文传新版本，可用 `source_version` 复制流程图；新版本沿用该表面效果编号的名称。既有授权标识保持不变，`engineering:product:version` 创建表面效果，`engineering:product:edition` 创建版本。
+- 修改产品资料时提交产品名称、表面效果名称和 `expected_revision`。厂编、表面效果编号和版本不在此动作中修改。修改受产品行锁、修订号和现有计划、库存、交接引用保护。工程目录、详情、版本列表、客编与登记入库候选按厂编和表面效果编号关联名称。产品目录支持按名称搜索，先过滤再分页。
+- 流程图按版本维护。草稿允许保留错误图，详情需返回编辑内容及问题。发布仍须校验连线、工序、QC、入库和引用。图节点 code 与工序定义编码不同，重复工序分支不能按部门合并为同一任务。
 - 工艺路线 URL 沿用 `process-sets`。`scopes` 查询可授权的部门或车间组，`next-operations` 查下一工序，`processes` 取可选工艺。`members` 传 1–500 个有序成员，每项含 process_code、unit_price 和 inspection_after。中间检验为 self 或 OP-QC-IQC/IPQC/FQC/OQC/LINE 对应的完整编码。只有末项允许 null，须再按实际后继判断。下一工序已是主流程 QC 时末项不加重复检验。非 QC 路径需安排自检或品质检验。
 - `PUT /products/process-sets/{set_id}?product_code=…` 沿用 `process-route:create`。提交新路线及 `expected_version`、`expected_members` 的完整原快照。厂编、适用范围固定。已被任务引用或系统默认路线锁定，另存新版本走 POST。配置任务另用任务权限与计划修订号，首次派工后锁定。
 - 客户订单新建含 customer_code、no、order_date、delivery_date、items。upstream_no 选填，空串归 null，不参与交货或主键判断。交货日期不能早于下单日期。1–1000 条明细含 customer_product_code、quantity、note。新建为草稿，录单不绑定工程。编辑和状态动作需遵循修订号，交齐由实际交货驱动。
-- 生产和备料的 `items` 均为 1–200 条。生产计划按 order_no、order_item_id 绑定，选择 product_code、version、edition 与 quantity。补料复用生产接口，头传 source_plan_no、行传 source_plan_item_id，保持原计划明细归属，不允许补料再补料。备料用 item_kind 区分 finished、part。配件传 part_code、first_node_code，按候选选择正式 entry_node_code 或指定 qc_node_code，不能伪造图节点。
+- 生产和备料的 `items` 均为 1–200 条。生产计划按 order_no、order_item_id 绑定，选择 product_code、finishing_code、version 与 quantity。补料复用生产接口，头传 source_plan_no、行传 source_plan_item_id，保持原计划明细归属，不允许补料再补料。备料用 item_kind 区分 finished、part。配件传 part_code、first_node_code，按候选选择正式 entry_node_code 或指定 qc_node_code，不能伪造图节点。
 - 计划动作 `publish/withdraw/cancel/complete` 与冻结 `frozen` 分开。编辑、动作、单项排产、产品排产、工艺路线选择按实际模型携带 expected_revision，不得拿任务 ID 充当修订号。单项 due_date 可为空，产品排产按 dates 逐项映射 task_id。计划列表和进度看板不得用派工量、发出量代替合格实收入库量。
 
 ### 6.2 领料、仓库、内部流转
 
 - 先查询任务、仓位、库存。申请传 warehouse_code、target_task_id、items，库存行携带 stock_in_warehouse_id 和 quantity，申请不扣仓。仓库发料按 request_no、可选 items（request_item_id 和 quantity）核实剩余库存。少发后原申请办结，未发部分释放可申请额度。移料传 balance_id、quantity、target_task_id。
 - 预览无实际单号、二维码及写入。内部确认一次完成开单、扣来源、入在单，直接待接收。交接列表按历史、类型、来源、范围统一分页。接收按 lines 的 line_no、quantity 逐行核对，少收须 note 并计遗失。`/material-documents/actions` 的 confirm 必须有 lines 且不能含取消原因，cancel 不得含接收行或备注。送检、回料分别还有专用接收入口，须一致检查状态。
-- 登记入库在发布版号、物料及仓位基础上传 quantity、可选 note、completed_operations，按候选和后端校验确定 entry_point_code，已加工工艺不凭空补全。库存转仓传 stock_in_warehouse_id、target_warehouse_code、quantity，检查双仓权限、同类、不同仓、非报废、无冻结转仓限制。禁止转仓增加计划进度。
+- 登记入库在发布版本、物料及仓位基础上传 quantity、可选 note、completed_operations，按候选和后端校验确定 entry_point_code，已加工工艺不凭空补全。库存转仓传 stock_in_warehouse_id、target_warehouse_code、quantity，检查双仓权限、同类、不同仓、非报废、无冻结转仓限制。禁止转仓增加计划进度。
 - 外购入库按 task_id、warehouse_code 和采购批次关联 purchase_no，quantity 为采购数，received 为本次接收，accepted 为实收，returned 为退货，后两项之和等于 received。退货必须填 note，累计数量和真实来源按采购记录复核。不得捏造独立交接单。
 
 ### 6.3 派工与质检
@@ -149,7 +152,7 @@ ORM 按原表归属在 `plans`、`execution`、`materials`、`ledger` 的 `persi
 
 ### 6.4 销售出库
 
-成品候选首次展示全厂编，单条订单明细选定后用 product_code 在分页前筛选，可混用同厂编不同版本版号。`POST /sales-shipments` 含 order_no 和 1–200 条 lines（order_item_id、stock_in_warehouse_id、quantity），一单可多条订单明细。业务开单不预占。仓库 `/sales-shipments/actions?shipment_no=…` 传 `{"action":"confirm"}`，一次完成扣库、交货和发货。计算时既合并检查每条订单行的未交量，也合并检查同一库存行在整张单中的总使用量。不能只逐行比较。确认前等待期间库存可能改变，锁后不足应整笔拒绝。
+成品候选首次展示全厂编，单条订单明细选定后用 product_code 在分页前筛选，可混用同厂编不同表面效果、版本。`POST /sales-shipments` 含 order_no 和 1–200 条 lines（order_item_id、stock_in_warehouse_id、quantity），一单可多条订单明细。业务开单不预占。仓库 `/sales-shipments/actions?shipment_no=…` 传 `{"action":"confirm"}`，一次完成扣库、交货和发货。计算时既合并检查每条订单行的未交量，也合并检查同一库存行在整张单中的总使用量。不能只逐行比较。确认前等待期间库存可能改变，锁后不足应整笔拒绝。
 
 ## 7. 查询、排序与性能
 
@@ -247,7 +250,7 @@ ORM 按原表归属在 `plans`、`execution`、`materials`、`ledger` 的 `persi
 | `POST /material-documents/outbound` | — | `OutboundHandoffInput` | 必填 | `MaterialOperationEnvelope` |
 | `POST /material-documents/internal` | — | `InternalHandoffInput` | 必填 | `MaterialOperationEnvelope` |
 | `POST /material-documents/actions` | document_no | `MaterialDocumentActionInput` | 必填 | `MaterialOperationEnvelope` |
-| `GET /warehouse-stock/editions` | keyword | — | — | `list[StockEdition]` |
+| `GET /warehouse-stock/versions` | keyword | — | — | `list[StockVersion]` |
 | `GET /warehouse-stock/entry-options` | StockEntrySelection | — | — | `list[StockEntryOption]` |
 | `POST /warehouse-stock/transfers` | — | `WarehouseTransferInput` | 必填 | `MaterialOperationEnvelope` |
 | `POST /warehouse-stock/entries` | — | `ManualStockInput` | 必填 | `MaterialOperationEnvelope` |
@@ -280,7 +283,7 @@ ORM 按原表归属在 `plans`、`execution`、`materials`、`ledger` 的 `persi
 | `GET /stocking-plans/detail` | plan_no | — | — | `PlanEnvelope` |
 | `PUT /stocking-plans/detail` | plan_no | `StockingPlanUpdate` | 必填 | `PlanEnvelope` |
 | `POST /stocking-plans/actions` | plan_no | `PlanStateChange` | 必填 | `PlanEnvelope` |
-| `GET /stocking-plans/preparation-options` | product_code、version、edition、part_code | — | — | `PreparationOptionsEnvelope` |
+| `GET /stocking-plans/preparation-options` | product_code、finishing_code、version、part_code | — | — | `PreparationOptionsEnvelope` |
 | `GET /operation-tasks` | kind、plan_no、item_id、operation_node_code、department_code、order_no、keyword、due_from、due_to、state、after_id、page_number、limit | — | — | `OperationTaskListEnvelope` |
 | `GET /operation-tasks/schedule-context` | task_id | — | — | `ScheduleEnvelope` |
 | `PUT /operation-tasks/product-schedule` | task_id | `ProductScheduleChange` | 必填 | `ScheduleEnvelope` |
@@ -301,18 +304,18 @@ ORM 按原表归属在 `plans`、`execution`、`materials`、`ledger` 的 `persi
 | 方法及路径 | 查询字段或模型 | 请求体 | 键 | 响应 |
 |---|---|---|---|---|
 | `GET /products` | page、page_size、keyword、customer_code、product_code、sort_order、published_only | — | — | `ProductListEnvelope` |
-| `GET /products/detail` | product_code、version、edition | — | — | `ProductDetailEnvelope` |
-| `GET /products/editions` | product_code | — | — | `EditionsEnvelope` |
+| `GET /products/detail` | product_code、finishing_code、version | — | — | `ProductDetailEnvelope` |
+| `GET /products/versions` | product_code | — | — | `VersionsEnvelope` |
 | `GET /products/customer-codes` | customer_code、keyword、limit | — | — | `EngineeringCustomerCodeSearchEnvelope` |
 | `POST /products` | — | `CreateProductPayload` | — | `ProductDetailEnvelope` |
-| `PUT /products/detail` | product_code、version、edition | `UpdateProductPayload` | — | `ProductDetailEnvelope` |
-| `POST /products/versions` | product_code | `CreateVersionPayload` | — | `ProductDetailEnvelope` |
-| `POST /products/editions` | product_code、version | `CreateEditionPayload` | — | `ProductDetailEnvelope` |
-| `PUT /products/customer-codes` | product_code、version、edition | `ReplaceCustomerCodesPayload` | — | `ProductDetailEnvelope` |
-| `PUT /products/bom` | product_code、version、edition | `ReplaceBomPayload` | — | `ProductDetailEnvelope` |
-| `PUT /products/assembly-bom` | product_code、version、edition | `UpdateAssemblyLabelsPayload` | — | `ProductDetailEnvelope` |
-| `PUT /products/route` | product_code、version、edition | `SaveRoutePayload` | — | `ProductDetailEnvelope` |
-| `POST /products/editions/publish` | product_code、version、edition | `PublishEditionPayload` | — | `ProductDetailEnvelope` |
+| `PUT /products/detail` | product_code、finishing_code、version | `UpdateProductPayload` | — | `ProductDetailEnvelope` |
+| `POST /products/finishings` | product_code | `CreateFinishingPayload` | — | `ProductDetailEnvelope` |
+| `POST /products/versions` | product_code、finishing_code | `CreateVersionPayload` | — | `ProductDetailEnvelope` |
+| `PUT /products/customer-codes` | product_code、finishing_code、version | `ReplaceCustomerCodesPayload` | — | `ProductDetailEnvelope` |
+| `PUT /products/bom` | product_code、finishing_code、version | `ReplaceBomPayload` | — | `ProductDetailEnvelope` |
+| `PUT /products/assembly-bom` | product_code、finishing_code、version | `UpdateAssemblyLabelsPayload` | — | `ProductDetailEnvelope` |
+| `PUT /products/route` | product_code、finishing_code、version | `SaveRoutePayload` | — | `ProductDetailEnvelope` |
+| `POST /products/versions/publish` | product_code、finishing_code、version | `PublishVersionPayload` | — | `ProductDetailEnvelope` |
 | `GET /products/process-sets` | keyword、before_id | — | — | `ProcessSetCatalogEnvelope` |
 | `GET /products/process-sets/scopes` | — | — | — | `list[RouteScopeChoice]` |
 | `GET /products/process-sets/next-operations` | product_code、scope_kind、scope_code | — | — | `list[str]` |

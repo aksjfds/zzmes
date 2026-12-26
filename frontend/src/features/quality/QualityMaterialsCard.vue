@@ -16,7 +16,7 @@ const page = usePage((cursor, page_number) => readRows<QualityMaterial>('/materi
 const keyword = ref('')
 const visibleRows = computed(() => localFilter(
   page.rows.value.map(row => ({ ...row, plan_no: row.plan_nos.join('、') })), keyword.value,
-  ['plan_no', 'product_code', 'version', 'edition', 'item_code', 'item_name']))
+  ['plan_no', 'product_code', 'finishing_code', 'version', 'item_code', 'item_name']))
 </script>
 
 <template>

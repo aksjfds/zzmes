@@ -82,8 +82,8 @@ def completion_statement(kind, item_ids):
 
 def _plan_item(item, completed_quantity):
     result = {
-        "id": item.id, "product_code": item.product_code, "version": item.version,
-        "edition": item.edition, "quantity": item.quantity, "completed_quantity": completed_quantity,
+        "id": item.id, "product_code": item.product_code, "finishing_code": item.finishing_code,
+        "version": item.version, "quantity": item.quantity, "completed_quantity": completed_quantity,
     }
     if isinstance(item, ProductionPlanItem):
         return {**result, "order_item_id": item.order_item_id, "frozen": item.frozen,
@@ -293,7 +293,7 @@ def list_rebuilt_operation_tasks(
         raise DomainError("invalid_date_range", "开始日期不能晚于结束日期", path="due_from")
     labels = material_labels_projection()
     query = task_plan_statement(OperationTask, labels.c.product_name, labels.c.item_name).join(labels, and_(
-        labels.c.product_code == OperationTask.product_code, labels.c.version == OperationTask.version,
+        labels.c.product_code == OperationTask.product_code, labels.c.finishing_code == OperationTask.finishing_code,
         labels.c.item_code == OperationTask.item_code,
     ))
     query = filter_task_scope(query, scope=scope, allowed_nodes=permitted_nodes(session, scope))
@@ -330,7 +330,7 @@ def list_rebuilt_operation_tasks(
     return {"data": [{
         **task_snapshot(task), **neighbors[task.id], "plan_type": task.plan_type, "plan_id": task.plan_id,
         "plan_no": number, "order_no": order, "product_code": task.product_code,
-        "product_name": product_name, "item_name": item_name, "version": task.version, "edition": task.edition,
+        "product_name": product_name, "item_name": item_name, "finishing_code": task.finishing_code, "version": task.version,
         "route_id": task.route_id, "status": state, "plan_revision": revision, "frozen": frozen,
         "supports_process_set": task.operation_node_code in routed_nodes,
         "process_set": process_sets.get(task.process_set_id),

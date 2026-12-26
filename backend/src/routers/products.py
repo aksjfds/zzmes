@@ -6,16 +6,16 @@ from domain import permissions as p
 from domain.errors import DomainViolation
 from fastapi import APIRouter, Depends, Query, status
 from schemas.engineering import (
-    CreateEditionPayload,
+    CreateVersionPayload,
     CreateProcessSetInput,
     UpdateProcessSetInput,
     CreateProductPayload,
-    CreateVersionPayload,
-    EditionsEnvelope,
+    CreateFinishingPayload,
+    VersionsEnvelope,
     EngineeringCustomerCodeSearchEnvelope,
     ProductDetailEnvelope,
     ProductListEnvelope,
-    PublishEditionPayload,
+    PublishVersionPayload,
     ReplaceBomPayload,
     ReplaceCustomerCodesPayload,
     RouteProcessChoices,
@@ -29,8 +29,8 @@ from schemas.plans import ProcessSetCatalogEnvelope, ProcessSetData
 router = APIRouter(prefix="/products", tags=["engineering-products"])
 
 ProductNumber = Annotated[str, Query(min_length=1, max_length=200)]
-Version = Annotated[str, Query(min_length=1, max_length=100)]
-Edition = Annotated[str, Query(pattern=r"^[0-9]{2,}$", max_length=100)]
+FinishingCode = Annotated[str, Query(min_length=1, max_length=100)]
+Version = Annotated[str, Query(pattern=r"^[0-9]{2,}$", max_length=100)]
 DesignViewer = Annotated[dict, Depends(require_any_permission(p.PRODUCT_VIEW, p.PLAN_VIEW, p.PREPARATION_VIEW))]
 OrderProductReader = Annotated[dict, Depends(require_any_permission(p.PRODUCT_VIEW, p.PLAN_VIEW, p.PREPARATION_VIEW, "order:view"))]
 
@@ -51,15 +51,15 @@ def list_products(
 
 
 @router.get("/detail", response_model=ProductDetailEnvelope)
-def product_detail(product_code: ProductNumber, version: Version, edition: Edition, *, user: DesignViewer):
+def product_detail(product_code: ProductNumber, finishing_code: FinishingCode, version: Version, *, user: DesignViewer):
     return engineering.get_product(
-        product_code, version, edition, published_only=p.PRODUCT_VIEW not in user["permissions"],
+        product_code, finishing_code, version, published_only=p.PRODUCT_VIEW not in user["permissions"],
     )
 
 
-@router.get("/editions", response_model=EditionsEnvelope)
-def list_editions(product_code: ProductNumber, *, user: DesignViewer):
-    return engineering.list_editions(product_code, published_only=p.PRODUCT_VIEW not in user["permissions"])
+@router.get("/versions", response_model=VersionsEnvelope)
+def list_versions(product_code: ProductNumber, *, user: DesignViewer):
+    return engineering.list_versions(product_code, published_only=p.PRODUCT_VIEW not in user["permissions"])
 
 
 @router.get("/customer-codes", response_model=EngineeringCustomerCodeSearchEnvelope)
@@ -78,66 +78,66 @@ def create_product(payload: CreateProductPayload, *, user: CsrfUser):
 
 @router.put("/detail", response_model=ProductDetailEnvelope)
 def update_product(
-    product_code: ProductNumber, version: Version, edition: Edition, payload: UpdateProductPayload, *, user: CsrfUser,
+    product_code: ProductNumber, finishing_code: FinishingCode, version: Version, payload: UpdateProductPayload, *, user: CsrfUser,
 ):
     p.require_grant(user["permissions"], p.PRODUCT_EDIT)
-    return engineering.update_product(product_code, version, edition, payload)
+    return engineering.update_product(product_code, finishing_code, version, payload)
+
+
+@router.post("/finishings", response_model=ProductDetailEnvelope, status_code=status.HTTP_201_CREATED)
+def create_finishing(product_code: ProductNumber, payload: CreateFinishingPayload, *, user: CsrfUser):
+    p.require_grant(user["permissions"], p.PRODUCT_FINISHING)
+    return engineering.create_finishing(product_code, payload)
 
 
 @router.post("/versions", response_model=ProductDetailEnvelope, status_code=status.HTTP_201_CREATED)
-def create_version(product_code: ProductNumber, payload: CreateVersionPayload, *, user: CsrfUser):
+def create_version(product_code: ProductNumber, finishing_code: FinishingCode, payload: CreateVersionPayload, *, user: CsrfUser):
     p.require_grant(user["permissions"], p.PRODUCT_VERSION)
-    return engineering.create_version(product_code, payload)
-
-
-@router.post("/editions", response_model=ProductDetailEnvelope, status_code=status.HTTP_201_CREATED)
-def create_edition(product_code: ProductNumber, version: Version, payload: CreateEditionPayload, *, user: CsrfUser):
-    p.require_grant(user["permissions"], p.PRODUCT_EDITION)
-    return engineering.create_edition(product_code, version, payload)
+    return engineering.create_version(product_code, finishing_code, payload)
 
 
 @router.put("/customer-codes", response_model=ProductDetailEnvelope)
 def replace_customer_codes(
-    product_code: ProductNumber, version: Version, edition: Edition, payload: ReplaceCustomerCodesPayload, *, user: CsrfUser,
+    product_code: ProductNumber, finishing_code: FinishingCode, version: Version, payload: ReplaceCustomerCodesPayload, *, user: CsrfUser,
 ):
     p.require_grant(user["permissions"], p.PRODUCT_CODES)
-    return engineering.replace_customer_codes(product_code, version, edition, payload)
+    return engineering.replace_customer_codes(product_code, finishing_code, version, payload)
 
 
 @router.put("/bom", response_model=ProductDetailEnvelope)
 def replace_bom(
-    product_code: ProductNumber, version: Version, edition: Edition, payload: ReplaceBomPayload, *, user: CsrfUser,
+    product_code: ProductNumber, finishing_code: FinishingCode, version: Version, payload: ReplaceBomPayload, *, user: CsrfUser,
 ):
     p.require_grant(user["permissions"], p.PRODUCT_BOM)
-    return engineering.replace_bom(product_code, version, edition, payload)
+    return engineering.replace_bom(product_code, finishing_code, version, payload)
 
 
 @router.put("/assembly-bom", response_model=ProductDetailEnvelope)
 def update_assembly_labels(
-    product_code: ProductNumber, version: Version, edition: Edition, payload: UpdateAssemblyLabelsPayload, *, user: CsrfUser,
+    product_code: ProductNumber, finishing_code: FinishingCode, version: Version, payload: UpdateAssemblyLabelsPayload, *, user: CsrfUser,
 ):
     p.require_grant(user["permissions"], p.PRODUCT_ASSEMBLY_BOM)
-    return engineering.update_assembly_labels(product_code, version, edition, payload)
+    return engineering.update_assembly_labels(product_code, finishing_code, version, payload)
 
 
 @router.put("/route", response_model=ProductDetailEnvelope)
 def save_route(
-    product_code: ProductNumber, version: Version, edition: Edition, payload: SaveRoutePayload, *, user: CsrfUser,
+    product_code: ProductNumber, finishing_code: FinishingCode, version: Version, payload: SaveRoutePayload, *, user: CsrfUser,
 ):
     p.require_grant(user["permissions"], p.PRODUCT_FLOW_EDIT)
     if payload.assembly_labels:
         p.require_grant(user["permissions"], p.PRODUCT_ASSEMBLY_BOM)
     return engineering.save_route(
-        product_code, version, edition, payload, allow_custom_assembly_numbers=p.PRODUCT_ASSEMBLY_BOM in user["permissions"],
+        product_code, finishing_code, version, payload, allow_custom_assembly_numbers=p.PRODUCT_ASSEMBLY_BOM in user["permissions"],
     )
 
 
-@router.post("/editions/publish", response_model=ProductDetailEnvelope)
-def publish_edition(
-    product_code: ProductNumber, version: Version, edition: Edition, payload: PublishEditionPayload, *, user: CsrfUser,
+@router.post("/versions/publish", response_model=ProductDetailEnvelope)
+def publish_version(
+    product_code: ProductNumber, finishing_code: FinishingCode, version: Version, payload: PublishVersionPayload, *, user: CsrfUser,
 ):
     p.require_grant(user["permissions"], p.PRODUCT_VERSION_PUBLISH)
-    return engineering.publish_edition(product_code, version, edition, payload)
+    return engineering.publish_version(product_code, finishing_code, version, payload)
 
 
 def _route_scope(user: CurrentUser):

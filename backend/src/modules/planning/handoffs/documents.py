@@ -112,8 +112,8 @@ def _context(session, kind, number, header, children):
     if stock_ids:
         labels = material_labels_projection()
         context["stocks"] = [dict(row) for row in session.execute(select(
-            Stock.id, Stock.product_code, Stock.version, Stock.edition, Stock.item_code, labels.c.item_name,
-        ).join(labels, and_(labels.c.product_code == Stock.product_code, labels.c.version == Stock.version,
+            Stock.id, Stock.product_code, Stock.finishing_code, Stock.version, Stock.item_code, labels.c.item_name,
+        ).join(labels, and_(labels.c.product_code == Stock.product_code, labels.c.finishing_code == Stock.finishing_code,
                             labels.c.item_code == Stock.item_code)).where(Stock.id.in_(stock_ids))).mappings()]
     for catalog, suffix in (("workers", "worker_code"), ("processes", "process_code")):
         codes = {value for row in facts for key, value in row.items() if key.endswith(suffix) and value is not None}
@@ -133,7 +133,7 @@ def _document_lines(child, reference, number):
         labels = material_labels_projection()
         code = child.product_code if child is ProductionPlanItem else func.coalesce(child.part_code, child.product_code)
         return query.outerjoin(labels, and_(
-            labels.c.product_code == child.product_code, labels.c.version == child.version, labels.c.item_code == code,
+            labels.c.product_code == child.product_code, labels.c.finishing_code == child.finishing_code, labels.c.item_code == code,
         )).add_columns(labels.c.product_name, labels.c.item_name, code.label("item_code"))
     if child is MaterialRequestItem:
         query = query.join(StockInWarehouse, StockInWarehouse.id == child.stock_in_warehouse_id)
@@ -141,9 +141,9 @@ def _document_lines(child, reference, number):
         stock_id = StockInWarehouse.stock_id
         labels = material_labels_projection()
         return query.join(Stock, Stock.id == stock_id).join(labels, and_(
-            labels.c.product_code == Stock.product_code, labels.c.version == Stock.version,
+            labels.c.product_code == Stock.product_code, labels.c.finishing_code == Stock.finishing_code,
             labels.c.item_code == Stock.item_code,
-        )).add_columns(Stock.product_code, Stock.version, Stock.edition, Stock.item_code, labels.c.item_name)
+        )).add_columns(Stock.product_code, Stock.finishing_code, Stock.version, Stock.item_code, labels.c.item_name)
     elif child is InspectionSource:
         query = query.join(StockInOperation, StockInOperation.id == child.stock_in_operation_id)
         stock_id = StockInOperation.stock_id

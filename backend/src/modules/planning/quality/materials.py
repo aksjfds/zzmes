@@ -134,9 +134,9 @@ def list_quality_materials(session, actor, *, page_number=None, cursor=None, lim
     labels = material_labels_projection()
     query = select(
         groups.c.id, groups.c.sources, groups.c.result_type, groups.c.result_nos, groups.c.plan_nos, groups.c.frozen_plan_nos, groups.c.quantity,
-        Stock.product_code, Stock.version, Stock.edition, Stock.item_code, labels.c.item_name, labels.c.product_name,
+        Stock.product_code, Stock.finishing_code, Stock.version, Stock.item_code, labels.c.item_name, labels.c.product_name,
     ).select_from(groups).join(Stock, Stock.id == groups.c.stock_id).join(labels, and_(
-        labels.c.product_code == Stock.product_code, labels.c.version == Stock.version,
+        labels.c.product_code == Stock.product_code, labels.c.finishing_code == Stock.finishing_code,
         labels.c.item_code == Stock.item_code,
     ))
     rows, following, total = read_list_page(session, query, ("id",), page_number=page_number, cursor=cursor, limit=limit)

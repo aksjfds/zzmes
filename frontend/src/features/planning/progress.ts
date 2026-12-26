@@ -13,8 +13,8 @@ export type ProgressTask = Pick<Task, 'id' | 'node_code' | 'operation_node_code'
 export type ProgressItem = {
   id: number
   product_code: string
+  finishing_code: string
   version: string
-  edition: string
   quantity: number
   completed_quantity: number
   frozen: boolean
@@ -63,7 +63,7 @@ export type ProgressOrder = ProgressQuantities & {
   })[]
 }
 
-export type BoardItem = Pick<ProgressItem, 'id' | 'product_code' | 'version' | 'edition' | 'quantity' | 'completed_quantity' | 'frozen'> & {
+export type BoardItem = Pick<ProgressItem, 'id' | 'product_code' | 'finishing_code' | 'version' | 'quantity' | 'completed_quantity' | 'frozen'> & {
   product_name: string
   order_quantity: number
   materials: { item_code: string; item_name: string }[]

@@ -27,9 +27,9 @@ def list_tasks(**filters):
 
 
 def _read_task_route(session, context, placements):
-    design = read_published_design(session, (context.product_code, context.version, context.edition))
+    design = read_published_design(session, (context.product_code, context.finishing_code, context.version))
     if design.route_id != context.route_id:
-        raise DomainError("plan_task_route_changed", "工序任务与计划版号的路线不一致", status_code=409)
+        raise DomainError("plan_task_route_changed", "工序任务与计划版本的路线不一致", status_code=409)
     route, _ = route_for_item(context, design, execution_catalog(placements), stored=True)
     return route
 

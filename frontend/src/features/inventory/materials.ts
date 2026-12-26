@@ -10,8 +10,8 @@ export type WarehouseStock = {
   warehouse_code: string
   item_code: string
   product_code: string
+  finishing_code: string
   version: string
-  edition: string
   entry_point_code: string | null
   freeze_task_id: number | null
   completed_operations: string[]
@@ -20,12 +20,12 @@ export type WarehouseStock = {
 }
 export type RequestTask = {
   frozen: boolean
-  id: number; plan_no: string; product_code: string; version: string; edition: string
+  id: number; plan_no: string; product_code: string; finishing_code: string; version: string
   item_code: string; item_name: string; operation_node_code: string; occurrence: number; due_date: string | null
 }
 export type RequestItem = {
   issued_quantity?: number | null
-  product_name: string; product_code: string; version: string; edition: string
+  product_name: string; product_code: string; finishing_code: string; version: string
   item_name: string; item_code: string; id: number; stock_in_warehouse_id: number; quantity: number
 }
 export type MaterialRequest = {
@@ -49,8 +49,8 @@ export type QualityMaterial = {
   result_nos: string[]
   result_type: 'passed' | 'scrap'
   product_code: string
+  finishing_code: string
   version: string
-  edition: string
   item_code: string
   item_name: string
   quantity: number
@@ -78,7 +78,7 @@ export type MaterialDocument = {
   to_department_code: string
   lines: {
     frozen: boolean
-    product_code: string; version: string; edition: string
+    product_code: string; finishing_code: string; version: string
     product_name: string | null; item_name: string | null; plan_no: string | null
     source_operation: string | null; target_operation: string | null; next_step?: string | null; result_qc: string | null
     inspection_no: string | null
@@ -89,7 +89,7 @@ export type MaterialDocument = {
 }
 export type Inbound = { entry_point_code: string | null; target_item_code: string; warehouse_codes: string[] }
 export type TransferMaterial = {
-  product_code: string; version: string; edition: string
+  product_code: string; finishing_code: string; version: string
   operation_node_code: string | null; plan_no: string | null
   item_code: string
   item_name: string

@@ -1,8 +1,8 @@
-"""Queries for the rebuilt engineering catalog and edition graph."""
+"""Queries for the rebuilt engineering catalog and version graph."""
 
 from collections import defaultdict
 
-from domain.edition_routes import AssemblyChild
+from domain.version_routes import AssemblyChild
 from schemas.engineering import RouteGraphPayload
 from sqlalchemy import Select, func, or_, select, tuple_
 from sqlalchemy.orm import Session
@@ -11,7 +11,8 @@ from modules.engineering.persistence import (
     Product,
     ProductAssembly,
     ProductAssemblyBom,
-    ProductEdition,
+    ProductVersion,
+    ProductFinishing,
     ProductMapping,
     ProductPart,
     ProductPartBom,
@@ -21,34 +22,34 @@ from modules.engineering.persistence import (
 )
 from modules.errors import DomainError, product_not_found
 
-type VersionKey = tuple[str, str]
-type EditionKey = tuple[str, str, str]
+type FinishingKey = tuple[str, str]
+type VersionKey = tuple[str, str, str]
 type AssemblyBom = dict[str, tuple[AssemblyChild, ...]]
 
 
-def version_filter(model, key: VersionKey):
-    return model.product_code == key[0], model.version == key[1]
+def finishing_filter(model, key: FinishingKey):
+    return model.product_code == key[0], model.finishing_code == key[1]
 
 
-def get_edition(session: Session, key: EditionKey) -> ProductEdition:
-    record = session.get(ProductEdition, key)
+def get_version(session: Session, key: VersionKey) -> ProductVersion:
+    record = session.get(ProductVersion, key)
     if record is None:
-        raise DomainError("edition_not_found", "工程版号不存在", status_code=404)
+        raise DomainError("version_not_found", "工程版本不存在", status_code=404)
     return record
 
 
-def get_edition_route(session: Session, key: EditionKey) -> ProductRoute:
-    route = session.scalar(select(ProductRoute).where(*version_filter(ProductRoute, key[:2]), ProductRoute.edition == key[2]))
+def get_version_route(session: Session, key: VersionKey) -> ProductRoute:
+    route = session.scalar(select(ProductRoute).where(*finishing_filter(ProductRoute, key[:2]), ProductRoute.version == key[2]))
     if route is None:
-        raise DomainError("edition_route_missing", "该版号缺少工艺路线", status_code=409)
+        raise DomainError("version_route_missing", "该版本缺少工艺路线", status_code=409)
     return route
 
 
-def read_bom(session: Session, key: VersionKey):
+def read_bom(session: Session, key: FinishingKey):
     rows = session.execute(
         select(ProductPartBom, ProductPart.part_name)
         .join(ProductPart, (ProductPart.product_code == ProductPartBom.product_code) & (ProductPart.code == ProductPartBom.part_code))
-        .where(*version_filter(ProductPartBom, key))
+        .where(*finishing_filter(ProductPartBom, key))
         .order_by(ProductPartBom.part_code)
     )
     return [
@@ -57,19 +58,19 @@ def read_bom(session: Session, key: VersionKey):
     ]
 
 
-def read_assemblies(session: Session, key: VersionKey):
+def read_assemblies(session: Session, key: FinishingKey):
     return list(
         session.scalars(
-            select(ProductAssembly).where(*version_filter(ProductAssembly, key)).order_by(ProductAssembly.code)
+            select(ProductAssembly).where(*finishing_filter(ProductAssembly, key)).order_by(ProductAssembly.code)
         )
     )
 
 
-def read_assembly_lines(session: Session, key: VersionKey):
-    return list(session.scalars(select(ProductAssemblyBom).where(*version_filter(ProductAssemblyBom, key))))
+def read_assembly_lines(session: Session, key: FinishingKey):
+    return list(session.scalars(select(ProductAssemblyBom).where(*finishing_filter(ProductAssemblyBom, key))))
 
 
-def read_assembly_bom(session: Session, key: VersionKey) -> tuple[dict[str, ProductAssembly], AssemblyBom]:
+def read_assembly_bom(session: Session, key: FinishingKey) -> tuple[dict[str, ProductAssembly], AssemblyBom]:
     assemblies = {row.code: row for row in read_assemblies(session, key)}
     if not assemblies:
         return {}, {}
@@ -85,12 +86,13 @@ def read_assembly_bom(session: Session, key: VersionKey) -> tuple[dict[str, Prod
     return assemblies, bom
 
 
-def _assembly_bom(session: Session, key: VersionKey):
+def _assembly_bom(session: Session, key: FinishingKey):
     assemblies, bom = read_assembly_bom(session, key)
     return [
         {
             "assembly_code": number,
             "assembly_name": assembly.assembly_name,
+            "remark": assembly.remark,
             "components": [
                 {"kind": child.kind, "item_code": child.item_code, "usage_quantity": child.usage_quantity}
                 for child in bom[number]
@@ -100,9 +102,9 @@ def _assembly_bom(session: Session, key: VersionKey):
     ]
 
 
-def routes_with_drafts(session: Session, key: VersionKey):
+def routes_with_drafts(session: Session, key: FinishingKey):
     return session.scalars(select(ProductRoute).where(
-        *version_filter(ProductRoute, key), ProductRoute.draft_graph.is_not(None),
+        *finishing_filter(ProductRoute, key), ProductRoute.draft_graph.is_not(None),
     ))
 
 
@@ -143,24 +145,30 @@ def read_route_graph(session: Session, route: ProductRoute) -> RouteGraphPayload
     )
 
 
-def list_customer_codes(session: Session, keys: set[VersionKey]):
+def list_customer_codes(session: Session, keys: set[FinishingKey]):
     records = defaultdict(list)
     if keys:
         query = select(ProductMapping).where(
-            tuple_(ProductMapping.product_code, ProductMapping.version).in_(sorted(keys))
+            tuple_(ProductMapping.product_code, ProductMapping.finishing_code).in_(sorted(keys))
         )
         for row in session.scalars(query.order_by(ProductMapping.customer_code, ProductMapping.customer_product_code)):
-            records[(row.product_code, row.version)].append({"customer_code": row.customer_code, "customer_product_code": row.customer_product_code})
+            records[(row.product_code, row.finishing_code)].append({"customer_code": row.customer_code, "customer_product_code": row.customer_product_code})
     return records
 
 
-def _summary(product: Product, edition: ProductEdition, customer_codes: list[dict]):
+def finishing_join(model):
+    return ((ProductFinishing.product_code == model.product_code)
+            & (ProductFinishing.finishing_code == model.finishing_code))
+
+
+def _summary(product: Product, version: ProductVersion, finishing_name: str, customer_codes: list[dict]):
     return {
         "product_code": product.code,
         "product_name": product.product_name,
-        "version": edition.version,
-        "edition": edition.edition,
-        "state": edition.state,
+        "finishing_code": version.finishing_code,
+        "finishing_name": finishing_name,
+        "version": version.version,
+        "state": version.state,
         "revision": product.revision,
         "created_at": product.created_at,
         "updated_at": product.updated_at,
@@ -168,22 +176,27 @@ def _summary(product: Product, edition: ProductEdition, customer_codes: list[dic
     }
 
 
-def get_rebuilt_product(session: Session, product_code: str, version: str, edition: str, *, published_only: bool = False):
+def get_rebuilt_product(session: Session, product_code: str, finishing_code: str, version: str, *, published_only: bool = False):
     product = session.get(Product, product_code)
     if product is None:
         raise product_not_found()
-    key = product_code, version, edition
-    version_key = product_code, version
-    selected = get_edition(session, key)
+    key = product_code, finishing_code, version
+    finishing_key = product_code, finishing_code
+    row = session.execute(select(ProductVersion, ProductFinishing.finishing_name)
+        .join(ProductFinishing, finishing_join(ProductVersion))
+        .where(*finishing_filter(ProductVersion, finishing_key), ProductVersion.version == version)).one_or_none()
+    if row is None:
+        raise DomainError("version_not_found", "工程版本不存在", status_code=404)
+    selected, finishing_name = row
     if published_only and selected.state != "published":
-        raise DomainError("edition_not_found", "已发布的工程版号不存在", status_code=404)
-    route = get_edition_route(session, key)
+        raise DomainError("version_not_found", "已发布的工程版本不存在", status_code=404)
+    route = get_version_route(session, key)
     draft = route.draft_graph if selected.state == "draft" else None
     return {
         "data": {
-            **_summary(product, selected, list_customer_codes(session, {version_key})[version_key]),
-            "bom_items": read_bom(session, version_key),
-            "assembly_bom_items": _assembly_bom(session, version_key),
+            **_summary(product, selected, finishing_name, list_customer_codes(session, {finishing_key})[finishing_key]),
+            "bom_items": read_bom(session, finishing_key),
+            "assembly_bom_items": _assembly_bom(session, finishing_key),
             "route": RouteGraphPayload.model_validate(draft["graph"]) if draft else read_route_graph(session, route),
             "draft_error": draft["message"] if draft else None,
         }
@@ -203,9 +216,11 @@ def list_rebuilt_products(
     ascending: bool = False,
 ):
     code = select(ProductMapping.customer_code).where(
-        ProductMapping.product_code == ProductEdition.product_code, ProductMapping.version == ProductEdition.version,
+        ProductMapping.product_code == ProductVersion.product_code, ProductMapping.finishing_code == ProductVersion.finishing_code,
     )
-    query = select(Product, ProductEdition).join(ProductEdition, ProductEdition.product_code == Product.code)
+    query = select(Product, ProductVersion, ProductFinishing.finishing_name).join_from(
+        Product, ProductVersion, ProductVersion.product_code == Product.code
+    ).join(ProductFinishing, finishing_join(ProductVersion))
     if product_code is not None:
         query = query.where(Product.code == product_code)
     if customer_code is not None:
@@ -215,50 +230,54 @@ def list_rebuilt_products(
         query = query.where(or_(
             Product.code.icontains(search, autoescape=True),
             Product.product_name.icontains(search, autoescape=True),
-            ProductEdition.version.icontains(search, autoescape=True),
-            ProductEdition.edition.icontains(search, autoescape=True),
+            ProductVersion.finishing_code.icontains(search, autoescape=True),
+            ProductFinishing.finishing_name.icontains(search, autoescape=True),
+            ProductVersion.version.icontains(search, autoescape=True),
             code.where(or_(
                 ProductMapping.customer_code.in_(matching_customers) if matching_customers is not None else False,
                 ProductMapping.customer_product_code.icontains(search, autoescape=True),
             )).exists(),
         ))
     if published_only:
-        query = query.where(ProductEdition.state == "published")
+        query = query.where(ProductVersion.state == "published")
     total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
     updated = Product.updated_at.asc() if ascending else Product.updated_at.desc()
     rows = session.execute(
-        query.order_by(updated, Product.code, ProductEdition.version, ProductEdition.edition)
+        query.order_by(updated, Product.code, ProductVersion.finishing_code, ProductVersion.version)
         .offset(offset).limit(limit)
     ).all()
-    codes = list_customer_codes(session, {(product.code, edition.version) for product, edition in rows})
+    codes = list_customer_codes(session, {(product.code, version.finishing_code) for product, version, _ in rows})
     return {
-        "data": [_summary(product, edition, codes[(product.code, edition.version)]) for product, edition in rows],
+        "data": [_summary(product, version, name, codes[(product.code, version.finishing_code)])
+                 for product, version, name in rows],
         "total": total,
     }
 
 
-def list_rebuilt_editions(session: Session, product_code: str, *, published_only: bool = False):
+def list_rebuilt_versions(session: Session, product_code: str, *, published_only: bool = False):
     if session.get(Product, product_code) is None:
         raise product_not_found()
-    query = select(ProductEdition).where(ProductEdition.product_code == product_code)
+    query = select(
+        ProductVersion.product_code, ProductVersion.finishing_code, ProductFinishing.finishing_name,
+        ProductVersion.version, ProductVersion.state,
+    ).join_from(ProductVersion, ProductFinishing, finishing_join(ProductVersion)).where(
+        ProductVersion.product_code == product_code
+    )
     if published_only:
-        query = query.where(ProductEdition.state == "published")
-    rows = session.scalars(query.order_by(ProductEdition.version, ProductEdition.edition))
-    return {
-        "data": [
-            {"product_code": row.product_code, "version": row.version, "edition": row.edition, "state": row.state} for row in rows
-        ]
-    }
+        query = query.where(ProductVersion.state == "published")
+    rows = session.execute(query.order_by(ProductVersion.finishing_code, ProductVersion.version)).mappings()
+    return {"data": [dict(row) for row in rows]}
 
 
 def search_rebuilt_customer_codes(session: Session, *, customer_code: str, keyword: str = "", limit: int = 50):
-    query = select(ProductMapping, Product.product_name).join(
-        Product, Product.code == ProductMapping.product_code
-    ).where(ProductMapping.customer_code == customer_code)
+    query = select(ProductMapping, Product.product_name, ProductFinishing.finishing_name).join_from(
+        ProductMapping, Product, Product.code == ProductMapping.product_code
+    ).join(ProductFinishing, finishing_join(ProductMapping)).where(ProductMapping.customer_code == customer_code)
     if keyword:
         query = query.where(or_(
             ProductMapping.customer_product_code.icontains(keyword, autoescape=True),
             ProductMapping.product_code.icontains(keyword, autoescape=True),
+            ProductFinishing.finishing_name.icontains(keyword, autoescape=True),
             Product.product_name.icontains(keyword, autoescape=True),
         ))
     rows = session.execute(query.order_by(ProductMapping.customer_product_code).limit(limit))
@@ -268,7 +287,8 @@ def search_rebuilt_customer_codes(session: Session, *, customer_code: str, keywo
             "customer_product_code": row.customer_product_code,
             "product_code": row.product_code,
             "product_name": name,
-            "version": row.version,
+            "finishing_code": row.finishing_code,
+            "finishing_name": finishing_name,
         }
-        for row, name in rows
+        for row, name, finishing_name in rows
     ]

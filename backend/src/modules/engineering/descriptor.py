@@ -5,8 +5,8 @@ MODULE = ModuleDescriptor(
     public_api="modules.engineering.api",
     owns=(
         "product",
+        "product_finishing",
         "product_version",
-        "product_edition",
         "product_mapping",
         "product_part",
         "product_part_bom",

@@ -10,7 +10,7 @@ export function documentFor(lesson: Lesson): PrintSheet | undefined {
     title: '销售出库单', createdAt: new Date().toISOString(), no, fields: [['客户',p.to],['订单号','SO-001']],
     columns: ['客编','数量'], rows: [['CL-01',p.count]], signatures: ['制单','收货'], total: p.count,
   }
-  const base = { source: p.from, destination: p.to, product_code: 'Z8739', version: 'B', edition: '01',
+  const base = { source: p.from, destination: p.to, product_code: 'Z8739', finishing_code: 'B', version: '01',
     item_code: 'Z8739-01', item_name: '主体', plan_no: 'P-001' }
   const lines = p.repair ? [
     { ...base, quantity: p.count - p.repair, result: '合格' },

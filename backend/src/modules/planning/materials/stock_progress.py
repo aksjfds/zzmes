@@ -21,8 +21,8 @@ from modules.planning.common.quantity_sql import lock_keys
 @dataclass(frozen=True, slots=True)
 class StockIdentity:
     product_code: str
+    finishing_code: str
     version: str
-    edition: str
     item_code: str
 
 
@@ -59,12 +59,12 @@ def ensure_stock_identities(session, identities):
     if not identities:
         return {}
     session.execute(insert(Stock).values([asdict(identity) for identity in identities]).on_conflict_do_nothing(
-        constraint="uq_stock_product_code_version_edition_item_code",
+        constraint="uq_stock_product_code_finishing_code_version_item_code",
     ))
     rows = session.scalars(select(Stock).where(tuple_(
-        Stock.product_code, Stock.version, Stock.edition, Stock.item_code,
+        Stock.product_code, Stock.finishing_code, Stock.version, Stock.item_code,
     ).in_([tuple(asdict(identity).values()) for identity in identities])))
-    return {StockIdentity(row.product_code, row.version, row.edition, row.item_code): row.id for row in rows}
+    return {StockIdentity(row.product_code, row.finishing_code, row.version, row.item_code): row.id for row in rows}
 
 
 def _progress_specs(session, candidates):

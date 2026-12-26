@@ -5,9 +5,9 @@ const value = defineModel<string | number>()
 const show = ref(false)
 const selected = ref<string[]>([])
 const stock = [
-  { code: 'Z8739', edition: 'B01', count: 50 },
-  { code: 'Z8750', edition: 'A01', count: 70 },
-  { code: 'Z8739', edition: 'B02', count: 30 },
+  { code: 'Z8739', suffix: 'B01', count: 50 },
+  { code: 'Z8750', suffix: 'A01', count: 70 },
+  { code: 'Z8739', suffix: 'B02', count: 30 },
 ]
 const rows = computed(() => stock.filter(row => !selected.value.length || selected.value[0]?.startsWith(row.code + '-')))
 function toggle(code: string) {
@@ -29,12 +29,12 @@ function confirm() {
     <div data-practice="field0">
       <ElTable :data="rows">
         <ElTableColumn label="仓位" min-width="100"><template #default>成品仓1</template></ElTableColumn>
-        <ElTableColumn label="厂编" min-width="130"><template #default="{ row }">{{ row.code }}-{{ row.edition }}</template></ElTableColumn>
+        <ElTableColumn label="厂编" min-width="130"><template #default="{ row }">{{ row.code }}-{{ row.suffix }}</template></ElTableColumn>
         <ElTableColumn label="库存" prop="count" width="80" />
         <ElTableColumn label="操作" fixed="right" width="90">
           <template #default="{ row }">
-            <ElButton link type="primary" @click="toggle(row.code + '-' + row.edition)">
-              {{ selected.includes(row.code + '-' + row.edition) ? '取消选择' : '选择' }}
+            <ElButton link type="primary" @click="toggle(row.code + '-' + row.suffix)">
+              {{ selected.includes(row.code + '-' + row.suffix) ? '取消选择' : '选择' }}
             </ElButton>
           </template>
         </ElTableColumn>

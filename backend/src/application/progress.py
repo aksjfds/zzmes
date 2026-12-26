@@ -44,15 +44,15 @@ def _add_entries(design, tasks):
 
 def annotate_progress(session, records):
     catalog = execution_catalog(planning_nodes(session))
-    designs = read_published_designs(session, {(item["product_code"], item["version"], item["edition"])
+    designs = read_published_designs(session, {(item["product_code"], item["finishing_code"], item["version"])
                                              for plan in records for item in plan["items"]})
     for plan in records:
         for item in plan["items"]:
-            key = item["product_code"], item["version"], item["edition"]
+            key = item["product_code"], item["finishing_code"], item["version"]
             route, _ = route_for_item(SimpleNamespace(**item), designs[key], catalog, stored=True)
             tasks = {(row["node_code"], row["item_code"]): row for row in item["tasks"]}
             if tasks.keys() != route.successors.keys():
-                raise DomainError("progress_tasks_mismatch", "实际任务与本计划版号路线不一致", status_code=409)
+                raise DomainError("progress_tasks_mismatch", "实际任务与本计划版本路线不一致", status_code=409)
             if plan["kind"] == "production":
                 _add_entries(designs[key], tasks)
             for identity, row in tasks.items():

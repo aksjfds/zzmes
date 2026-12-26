@@ -15,7 +15,7 @@ const props = defineProps<{
   modelValue: BomItem[]
   factoryCode: string
   productName: string
-  versionValue: string
+  finishingName: string
   readonly?: boolean
   structureLocked?: boolean
   canSave?: boolean
@@ -84,7 +84,7 @@ function fieldError(index: number, field: 'part_name' | 'part_code' | 'usage_qua
   ) return '配件厂编重复'
   return ''
 }
-function bomIdentity(row: BomItem) { return { ...row, part_no: row.part_code, factory_code: props.factoryCode, product_name: props.productName, version_value: props.versionValue } }
+function bomIdentity(row: BomItem) { return { ...row, part_no: row.part_code, factory_code: props.factoryCode, product_name: props.productName, finishing_name: props.finishingName } }
 </script>
 
 <template>
@@ -144,7 +144,7 @@ function bomIdentity(row: BomItem) { return { ...row, part_no: row.part_code, fa
           </ElFormItem>
         </template>
       </ElTableColumn>
-      <ElTableColumn v-if="!readonly" label="版本" width="90"><template #default>{{ versionValue || '—' }}</template></ElTableColumn>
+      <ElTableColumn v-if="!readonly" label="表面效果" min-width="120"><template #default>{{ finishingName || '—' }}</template></ElTableColumn>
       <ElTableColumn label="用量" width="140">
         <template #default="{ row, $index }">
           <span v-if="readonly" class="readonly-value numeric">{{ row.usage_quantity }}</span>

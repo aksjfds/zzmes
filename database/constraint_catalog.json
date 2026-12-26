@@ -17,7 +17,7 @@
       "purpose": "Preserve exact order item and product identity across supplemental plan lines.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "7657cedab0d33ccfe19d7314d6d3d5635a6398a3231cfcfcc1c617d1f1358939",
+      "body_sha256": "4cd64e5be39b71328aa4e72d671da828221a4be3bfb7c1987500a880edeaee17",
       "lookup_paths": [
         {"table": "production_plan", "columns": ["no"]},
         {"table": "production_plan_item", "columns": ["id"]},
@@ -29,7 +29,7 @@
       "purpose": "Protect the polymorphic plan-item reference and manual-QC identity.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "99f43e248598d92e28179a52445592866709f16bde3cff83c9c2a69ca55df490",
+      "body_sha256": "2910c5383dbf14ddf87e493ed58d8acc1938ecddaaaddea88027b0776bf60dad",
       "lookup_paths": [
         {
           "table": "production_plan_item",
@@ -124,10 +124,10 @@
     },
     "check_stock_progress_scope": {
       "file": "schema/16_triggers.sql",
-      "purpose": "Protect stock/progress/route/task edition consistency.",
+      "purpose": "Protect stock/progress/route/task version consistency.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "629b609824e79ed3b9cabe173d0da2629cb62391ee9683a93b23f9e0419710fe",
+      "body_sha256": "4f61db08638c7493834643531f88e9a056c85304fe933f1797c3101c0b170f02",
       "lookup_paths": [
         {
           "table": "stock",
@@ -154,7 +154,7 @@
       "purpose": "Validate balance references while allowing internal QC and assembly inputs.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "2ebf3164568cb5b8c369aee894c954e81d6737498bc463341137ee8036ac3f42",
+      "body_sha256": "f47211956eac42dcdbca4fccaaf7710123e5d6add06fad9f4bbc33f758f721e2",
       "lookup_paths": [
         {
           "table": "stock",
@@ -187,7 +187,7 @@
       "purpose": "Protect assignment task/set/process/worker/output references.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "e8f8409e51cf9984127184776f6a88e749c92c18d74041ec051c91aaad16cce7",
+      "body_sha256": "d1beff4a7e0462ec6503be8c1c389251e4378d5643c56ff88b9b4bab29b7b169",
       "lookup_paths": [
         {
           "table": "workshop",
@@ -509,10 +509,10 @@
     },
     "check_move_line_reference": {
       "file": "schema/16_triggers.sql",
-      "purpose": "Protect handoff sender, receiver, target edition and per-request-line references.",
+      "purpose": "Protect handoff sender, receiver, target version and per-request-line references.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "59faaf888ffd333c4a968bf670d1b32a9c43c963e916cf1b0d576927a568fc21",
+      "body_sha256": "6db37e4a867abeeb2d5a91c05da03d7e3967bc1448688fd6893a8ef043d9d6c4",
       "lookup_paths": [
         {
           "table": "material_move",
@@ -554,7 +554,7 @@
           "table": "product_material",
           "columns": [
             "product_code",
-            "version",
+            "finishing_code",
             "item_code"
           ]
         },
@@ -598,7 +598,7 @@
       "purpose": "Protect actual finished-stock identity without warehouse-type flags.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "e056abde960442ad4085a700152087e4f7cbdea67d28833840b956ab957b0474",
+      "body_sha256": "7c5da582f789440a15c37302882716c1e5036689bb2a44ca860fa14b7d2a3168",
       "lookup_paths": [
         {
           "table": "stock_in_warehouse",
@@ -616,7 +616,7 @@
           "table": "product_material",
           "columns": [
             "product_code",
-            "version",
+            "finishing_code",
             "item_code"
           ]
         }
@@ -903,10 +903,10 @@
     },
     "protect_route_identity": {
       "file": "schema/16_triggers.sql",
-      "purpose": "Keep an actual route ID permanently tied to the same product edition.",
+      "purpose": "Keep an actual route ID permanently tied to the same product version.",
       "signature": "",
       "returns": "TRIGGER",
-      "body_sha256": "9ae3059a02adc137b3bfa58106ecf839abbaa4f9b3b785d433ba5239d4359ff4",
+      "body_sha256": "fb369c6e677037b173bb576b899d0836cfd6193f2c127590846d6deb79a04afd",
       "lookup_paths": []
     },
     "protect_warehouse_custody": {
@@ -1025,7 +1025,7 @@
       "table": "production_plan_item",
       "function": "check_production_item_source",
       "timing": "BEFORE",
-      "events": "INSERT OR UPDATE OF plan_no, source_plan_item_id, order_item_id, product_code, version, edition",
+      "events": "INSERT OR UPDATE OF plan_no, source_plan_item_id, order_item_id, product_code, finishing_code, version",
       "arguments": [],
       "deferred": false
     },
@@ -1033,7 +1033,7 @@
       "table": "operation_task",
       "function": "check_task_plan_reference",
       "timing": "BEFORE",
-      "events": "INSERT OR UPDATE OF plan_type, plan_id, product_code, version, edition, preparation_qc_node_code",
+      "events": "INSERT OR UPDATE OF plan_type, plan_id, product_code, finishing_code, version, preparation_qc_node_code",
       "arguments": [],
       "deferred": false
     },

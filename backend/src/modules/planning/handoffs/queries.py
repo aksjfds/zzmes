@@ -93,14 +93,14 @@ def material_document_lines(session, numbers):
     plans = task_plan_statement(OperationTask.id).subquery()
     query = select(
         line.move_no, *(getattr(line, field) for field in line_fields),
-        Stock.item_code, Stock.product_code, Stock.version, Stock.edition,
+        Stock.item_code, Stock.product_code, Stock.finishing_code, Stock.version,
         labels.c.item_name, labels.c.product_name, plans.c.plan_no, func.coalesce(plans.c.frozen, False).label("frozen"),
         source.operation_node_code.label("source_operation"), target.operation_node_code.label("target_operation"),
         origin.name.label("source_bin"), destination.name.label("target_bin"),
         Inspection.qc_node_code.label("result_qc"),
         Inspection.no.label("inspection_no"),
     ).select_from(rows).join(Stock, Stock.id == line.stock_id).outerjoin(labels, and_(
-        labels.c.product_code == Stock.product_code, labels.c.version == Stock.version, labels.c.item_code == Stock.item_code,
+        labels.c.product_code == Stock.product_code, labels.c.finishing_code == Stock.finishing_code, labels.c.item_code == Stock.item_code,
     )).outerjoin(StockInOperation, StockInOperation.id == line.source_stock_in_operation_id).outerjoin(
         source, source.id == StockInOperation.task_id,
     ).outerjoin(target, target.id == line.target_task_id).outerjoin(

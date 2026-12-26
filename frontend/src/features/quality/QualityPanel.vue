@@ -106,7 +106,7 @@ const visibleRows = computed(() => {
     }
   })
   return localFilter(tickets, keyword.value, [
-    'no', 'product_code', 'product_name', 'version', 'edition', 'item_code', 'item_name', 'assignment_no', 'repair_no', 'quality_assignment_no',
+    'no', 'product_code', 'product_name', 'finishing_code', 'version', 'item_code', 'item_name', 'assignment_no', 'repair_no', 'quality_assignment_no',
     'inspector_name', 'stage', 'workshop', 'statusText',
   ])
 })

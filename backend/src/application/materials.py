@@ -164,8 +164,8 @@ def result_destinations(number, kind, *, actor, repair_balance_id=None):
     return _read(read)
 
 
-def stock_editions(actor, keyword):
-    return _read(lambda session: api.stock_editions(session, actor, keyword))
+def stock_versions(actor, keyword):
+    return _read(lambda session: api.stock_versions(session, actor, keyword))
 
 
 def stock_entry_options(actor, payload):
@@ -174,7 +174,7 @@ def stock_entry_options(actor, payload):
 
 def transfer_stock(payload, *, request_id, actor):
     def perform(session, journal):
-        keys = api.stock_edition_keys(session, [payload.stock_in_warehouse_id])
+        keys = api.stock_version_keys(session, [payload.stock_in_warehouse_id])
         lock_material_subjects(session, (), products={key[0] for key in keys})
         return api.transfer_stock(session, journal, actor, payload)
 

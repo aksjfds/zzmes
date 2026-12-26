@@ -44,7 +44,7 @@ BEGIN
         PERFORM 1 FROM production_plan_item
         WHERE id = NEW.source_plan_item_id AND plan_no = parent_no AND source_plan_item_id IS NULL
           AND order_item_id = NEW.order_item_id AND product_code = NEW.product_code
-          AND version = NEW.version AND edition = NEW.edition
+          AND finishing_code = NEW.finishing_code AND version = NEW.version
         FOR SHARE;
         IF NOT FOUND THEN
             RAISE EXCEPTION 'Invalid supplement source item' USING ERRCODE = '23514';
@@ -62,10 +62,10 @@ DECLARE
     selected_qc TEXT;
 BEGIN
     IF NEW.plan_type = 'production' THEN
-        SELECT product_code, version, edition INTO source_row FROM production_plan_item
+        SELECT product_code, finishing_code, version INTO source_row FROM production_plan_item
         WHERE id = NEW.plan_id FOR SHARE;
     ELSIF NEW.plan_type = 'stocking' THEN
-        SELECT product_code, version, edition INTO source_row FROM stocking_plan_item
+        SELECT product_code, finishing_code, version INTO source_row FROM stocking_plan_item
         WHERE id = NEW.plan_id FOR SHARE;
     ELSE
         RAISE EXCEPTION 'Unknown plan type' USING ERRCODE = '23514';
@@ -73,9 +73,9 @@ BEGIN
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Missing plan item %/%', NEW.plan_type, NEW.plan_id USING ERRCODE = '23503';
     END IF;
-    IF ROW(NEW.product_code, NEW.version, NEW.edition) IS DISTINCT FROM
-       ROW(source_row.product_code, source_row.version, source_row.edition) THEN
-        RAISE EXCEPTION 'Task edition differs from its plan item' USING ERRCODE = '23514';
+    IF ROW(NEW.product_code, NEW.finishing_code, NEW.version) IS DISTINCT FROM
+       ROW(source_row.product_code, source_row.finishing_code, source_row.version) THEN
+        RAISE EXCEPTION 'Task version differs from its plan item' USING ERRCODE = '23514';
     END IF;
     IF NEW.preparation_qc_node_code IS NOT NULL THEN
         IF NEW.plan_type <> 'stocking' THEN
@@ -167,7 +167,7 @@ BEGIN
 END;
 $function$;
 
--- Protect stock/progress/route/task edition consistency.
+-- Protect stock/progress/route/task version consistency.
 CREATE FUNCTION check_stock_progress_scope() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
 DECLARE
@@ -175,12 +175,12 @@ DECLARE
     route_scope RECORD;
     task_scope RECORD;
 BEGIN
-    SELECT product_code, version, edition INTO material FROM stock WHERE id = NEW.stock_id FOR KEY SHARE;
-    SELECT product_code, version, edition INTO route_scope FROM product_route WHERE id = NEW.route_id FOR SHARE;
+    SELECT product_code, finishing_code, version INTO material FROM stock WHERE id = NEW.stock_id FOR KEY SHARE;
+    SELECT product_code, finishing_code, version INTO route_scope FROM product_route WHERE id = NEW.route_id FOR SHARE;
     IF material IS NULL OR route_scope IS NULL OR
-       ROW(material.product_code, material.version, material.edition) IS DISTINCT FROM
-       ROW(route_scope.product_code, route_scope.version, route_scope.edition) THEN
-        RAISE EXCEPTION 'Progress material and route editions differ' USING ERRCODE = '23514';
+       ROW(material.product_code, material.finishing_code, material.version) IS DISTINCT FROM
+       ROW(route_scope.product_code, route_scope.finishing_code, route_scope.version) THEN
+        RAISE EXCEPTION 'Progress material and route versions differ' USING ERRCODE = '23514';
     END IF;
     IF NEW.freeze_task_id IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM operation_task t WHERE t.id = NEW.freeze_task_id AND t.plan_type = 'production'
@@ -189,12 +189,12 @@ BEGIN
         RAISE EXCEPTION 'Frozen stock must retain its production task' USING ERRCODE = '23514';
     END IF;
     IF NEW.process_task_id IS NOT NULL THEN
-        SELECT product_code, version, edition INTO task_scope FROM operation_task
+        SELECT product_code, finishing_code, version INTO task_scope FROM operation_task
         WHERE id = NEW.process_task_id FOR SHARE;
         IF task_scope IS NULL OR
-           ROW(task_scope.product_code, task_scope.version, task_scope.edition) IS DISTINCT FROM
-           ROW(material.product_code, material.version, material.edition) THEN
-            RAISE EXCEPTION 'Progress process task has a different edition' USING ERRCODE = '23514';
+           ROW(task_scope.product_code, task_scope.finishing_code, task_scope.version) IS DISTINCT FROM
+           ROW(material.product_code, material.finishing_code, material.version) THEN
+            RAISE EXCEPTION 'Progress process task has a different version' USING ERRCODE = '23514';
         END IF;
     END IF;
     RETURN NEW;
@@ -209,12 +209,12 @@ DECLARE
     task_scope RECORD;
     worker_department TEXT;
 BEGIN
-    SELECT product_code, version, edition INTO material FROM stock WHERE id = NEW.stock_id FOR KEY SHARE;
-    SELECT product_code, version, edition INTO task_scope FROM operation_task WHERE id = NEW.task_id FOR SHARE;
+    SELECT product_code, finishing_code, version INTO material FROM stock WHERE id = NEW.stock_id FOR KEY SHARE;
+    SELECT product_code, finishing_code, version INTO task_scope FROM operation_task WHERE id = NEW.task_id FOR SHARE;
     IF material IS NULL OR task_scope IS NULL OR
-       ROW(material.product_code, material.version, material.edition) IS DISTINCT FROM
-       ROW(task_scope.product_code, task_scope.version, task_scope.edition) THEN
-        RAISE EXCEPTION 'Operation stock and task editions differ' USING ERRCODE = '23514';
+       ROW(material.product_code, material.finishing_code, material.version) IS DISTINCT FROM
+       ROW(task_scope.product_code, task_scope.finishing_code, task_scope.version) THEN
+        RAISE EXCEPTION 'Operation stock and task versions differ' USING ERRCODE = '23514';
     END IF;
     IF NEW.processing_worker_code IS NOT NULL THEN
         SELECT department_code INTO worker_department FROM worker WHERE code = NEW.processing_worker_code;
@@ -241,7 +241,7 @@ DECLARE
     material RECORD;
     task_scope RECORD;
 BEGIN
-    SELECT department_code, process_set_id, product_code, version, edition INTO task_scope
+    SELECT department_code, process_set_id, product_code, finishing_code, version INTO task_scope
     FROM operation_task WHERE id = NEW.task_id FOR SHARE;
     IF task_scope IS NULL OR NEW.process_set_id IS DISTINCT FROM task_scope.process_set_id THEN
         RAISE EXCEPTION 'Assignment differs from the selected task process set' USING ERRCODE = '23514';
@@ -256,11 +256,11 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'Assignment worker and process must match task department and workshop' USING ERRCODE = '23514';
     END IF;
-    SELECT product_code, version, edition INTO material FROM stock WHERE id = NEW.output_stock_id;
+    SELECT product_code, finishing_code, version INTO material FROM stock WHERE id = NEW.output_stock_id;
     IF material IS NULL OR
-       ROW(material.product_code, material.version, material.edition) IS DISTINCT FROM
-       ROW(task_scope.product_code, task_scope.version, task_scope.edition) THEN
-        RAISE EXCEPTION 'Assignment output edition differs from task' USING ERRCODE = '23514';
+       ROW(material.product_code, material.finishing_code, material.version) IS DISTINCT FROM
+       ROW(task_scope.product_code, task_scope.finishing_code, task_scope.version) THEN
+        RAISE EXCEPTION 'Assignment output version differs from task' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
 END;
@@ -480,7 +480,7 @@ BEGIN
 END;
 $function$;
 
--- Protect handoff sender, receiver, target edition and per-request-line references.
+-- Protect handoff sender, receiver, target version and per-request-line references.
 CREATE FUNCTION check_move_line_reference() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
 DECLARE
@@ -504,16 +504,16 @@ BEGIN
     IF source_department IS DISTINCT FROM head.from_department_code THEN
         RAISE EXCEPTION 'Handoff sender differs from actual material custodian' USING ERRCODE = '23514';
     END IF;
-    SELECT s.product_code, s.version, s.edition, m.item_kind INTO source_material
+    SELECT s.product_code, s.finishing_code, s.version, m.item_kind INTO source_material
     FROM stock s JOIN product_material m ON m.product_code = s.product_code
-        AND m.version = s.version AND m.item_code = s.item_code WHERE s.id = NEW.stock_id;
-    SELECT s.product_code, s.version, s.edition, m.item_kind INTO target_material
+        AND m.finishing_code = s.finishing_code AND m.item_code = s.item_code WHERE s.id = NEW.stock_id;
+    SELECT s.product_code, s.finishing_code, s.version, m.item_kind INTO target_material
     FROM stock s JOIN product_material m ON m.product_code = s.product_code
-        AND m.version = s.version AND m.item_code = s.item_code WHERE s.id = NEW.target_stock_id;
+        AND m.finishing_code = s.finishing_code AND m.item_code = s.item_code WHERE s.id = NEW.target_stock_id;
     IF source_material IS NULL OR target_material IS NULL OR
-       ROW(source_material.product_code, source_material.version, source_material.edition) IS DISTINCT FROM
-       ROW(target_material.product_code, target_material.version, target_material.edition) THEN
-        RAISE EXCEPTION 'Handoff source and target material editions differ' USING ERRCODE = '23514';
+       ROW(source_material.product_code, source_material.finishing_code, source_material.version) IS DISTINCT FROM
+       ROW(target_material.product_code, target_material.finishing_code, target_material.version) THEN
+        RAISE EXCEPTION 'Handoff source and target material versions differ' USING ERRCODE = '23514';
     END IF;
     IF NEW.target_stock_id <> NEW.stock_id AND (
        head.move_type <> 'warehouse_in' OR NEW.target_warehouse_code IS NULL OR
@@ -523,13 +523,13 @@ BEGIN
             USING ERRCODE = '23514';
     END IF;
     IF NEW.target_task_id IS NOT NULL THEN
-        SELECT product_code, version, edition, department_code INTO task_scope
+        SELECT product_code, finishing_code, version, department_code INTO task_scope
         FROM operation_task WHERE id = NEW.target_task_id FOR SHARE;
-        SELECT product_code, version, edition INTO material FROM stock WHERE id = NEW.stock_id;
+        SELECT product_code, finishing_code, version INTO material FROM stock WHERE id = NEW.stock_id;
         IF task_scope IS NULL OR material IS NULL OR
-           ROW(task_scope.product_code, task_scope.version, task_scope.edition) IS DISTINCT FROM
-           ROW(material.product_code, material.version, material.edition) THEN
-            RAISE EXCEPTION 'Handoff target task has a different edition' USING ERRCODE = '23514';
+           ROW(task_scope.product_code, task_scope.finishing_code, task_scope.version) IS DISTINCT FROM
+           ROW(material.product_code, material.finishing_code, material.version) THEN
+            RAISE EXCEPTION 'Handoff target task has a different version' USING ERRCODE = '23514';
         END IF;
         expected_department := task_scope.department_code;
     ELSE
@@ -576,14 +576,14 @@ LANGUAGE plpgsql AS $function$
 DECLARE
     material RECORD;
 BEGIN
-    SELECT s.product_code, s.version, s.edition, m.item_kind, w.quality_status INTO material
+    SELECT s.product_code, s.finishing_code, s.version, m.item_kind, w.quality_status INTO material
     FROM stock_in_warehouse w JOIN stock s ON s.id = w.stock_id
-    JOIN product_material m ON m.product_code = s.product_code AND m.version = s.version AND m.item_code = s.item_code
+    JOIN product_material m ON m.product_code = s.product_code AND m.finishing_code = s.finishing_code AND m.item_code = s.item_code
     WHERE w.id = NEW.stock_in_warehouse_id;
     IF material IS NULL OR material.item_kind <> 'finished' OR material.quality_status <> 'passed' OR
-       ROW(material.product_code, material.version, material.edition) IS DISTINCT FROM
-       ROW(NEW.product_code, NEW.version, NEW.edition) THEN
-        RAISE EXCEPTION 'Sales line must reference qualified finished stock of its selected edition' USING ERRCODE = '23514';
+       ROW(material.product_code, material.finishing_code, material.version) IS DISTINCT FROM
+       ROW(NEW.product_code, NEW.finishing_code, NEW.version) THEN
+        RAISE EXCEPTION 'Sales line must reference qualified finished stock of its selected version' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
 END;
@@ -689,7 +689,7 @@ END;
 $function$;
 
 CREATE TRIGGER task_plan_reference
-BEFORE INSERT OR UPDATE OF plan_type, plan_id, product_code, version, edition, preparation_qc_node_code ON operation_task
+BEFORE INSERT OR UPDATE OF plan_type, plan_id, product_code, finishing_code, version, preparation_qc_node_code ON operation_task
 FOR EACH ROW EXECUTE FUNCTION check_task_plan_reference();
 
 CREATE TRIGGER production_plan_source
@@ -697,7 +697,7 @@ BEFORE INSERT OR UPDATE OF source_plan_no, status ON production_plan
 FOR EACH ROW EXECUTE FUNCTION check_production_plan_source();
 
 CREATE TRIGGER production_item_source
-BEFORE INSERT OR UPDATE OF plan_no, source_plan_item_id, order_item_id, product_code, version, edition ON production_plan_item
+BEFORE INSERT OR UPDATE OF plan_no, source_plan_item_id, order_item_id, product_code, finishing_code, version ON production_plan_item
 FOR EACH ROW EXECUTE FUNCTION check_production_item_source();
 
 CREATE TRIGGER production_item_identity
@@ -1296,13 +1296,13 @@ CREATE TRIGGER source_projection_history
 BEFORE DELETE ON stock_source_balance
 FOR EACH ROW EXECUTE FUNCTION reject_fact_change();
 
--- Keep an actual route ID permanently tied to the same product edition.
+-- Keep an actual route ID permanently tied to the same product version.
 CREATE FUNCTION protect_route_identity() RETURNS TRIGGER
 LANGUAGE plpgsql AS $function$
 BEGIN
-    IF (NEW.id, NEW.product_code, NEW.version, NEW.edition)
-       IS DISTINCT FROM (OLD.id, OLD.product_code, OLD.version, OLD.edition) THEN
-        RAISE EXCEPTION 'A route cannot be reassigned to another product edition' USING ERRCODE = '55000';
+    IF (NEW.id, NEW.product_code, NEW.finishing_code, NEW.version)
+       IS DISTINCT FROM (OLD.id, OLD.product_code, OLD.finishing_code, OLD.version) THEN
+        RAISE EXCEPTION 'A route cannot be reassigned to another product version' USING ERRCODE = '55000';
     END IF;
     RETURN NEW;
 END;

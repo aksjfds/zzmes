@@ -41,9 +41,9 @@ def purchase_options(session, actor, after_id, limit, keyword=""):
     task = OperationTask
     labels = material_labels_projection()
     tasks = task_plan_statement(
-        task.id, task.product_code, task.version, task.edition, task.item_code, task.task_quantity, labels.c.item_name,
+        task.id, task.product_code, task.finishing_code, task.version, task.item_code, task.task_quantity, labels.c.item_name,
     ).join(labels, and_(
-        labels.c.product_code == task.product_code, labels.c.version == task.version, labels.c.item_code == task.item_code,
+        labels.c.product_code == task.product_code, labels.c.finishing_code == task.finishing_code, labels.c.item_code == task.item_code,
     )).where(task.operation_node_code == "OP-BUY", task.department_code == "purchase", task.item_kind == "part",
              task.id > after_id).subquery()
     query = select(tasks).where(tasks.c.status == "published")
@@ -53,7 +53,7 @@ def purchase_options(session, actor, after_id, limit, keyword=""):
         ))))
     rows = session.execute(query.order_by(tasks.c.id).limit(limit + 1)).mappings().all()
     orders = _open_orders(session, actor, [row.id for row in rows[:limit]])
-    fields = ("id", "plan_no", "frozen", "product_code", "version", "edition", "item_code", "item_name", "task_quantity")
+    fields = ("id", "plan_no", "frozen", "product_code", "finishing_code", "version", "item_code", "item_name", "task_quantity")
     bins = session.scalars(select(WarehouseBin).where(
         WarehouseBin.department_code == actor.department_code, allowed_bin(actor, WarehouseBin.code),
     ).order_by(WarehouseBin.code))
@@ -94,7 +94,7 @@ def receive_purchase(session, journal, actor, payload):
         received=payload.received, accepted=payload.accepted, returned=payload.returned, note=payload.note or None,
     ))
     if payload.accepted:
-        identity = StockIdentity(task.product_code, task.version, task.edition, task.item_code)
+        identity = StockIdentity(task.product_code, task.finishing_code, task.version, task.item_code)
         stock = ensure_stock_identities(session, [identity])[identity]
         spec = ProgressSpec(stock, task.route_id, entry_point_code=task.node_code,
                             entry_node_code=task.node_code, completed_operations=(task.node_code,))

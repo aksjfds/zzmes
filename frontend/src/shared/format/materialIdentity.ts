@@ -7,12 +7,12 @@ export type MaterialIdentitySource = {
   material?: string
   part_no?: string
   part_name?: string
-  version_value?: string
+  finishing_name?: string
   is_finished?: boolean
 }
 
 export const materialIdentityColumns: {
-  key: 'factoryCode' | 'name' | 'version'
+  key: 'factoryCode' | 'name' | 'finishingName'
   label: string
   width?: number
   minWidth?: number
@@ -20,7 +20,7 @@ export const materialIdentityColumns: {
 }[] = [
   { key: 'factoryCode', label: '厂编', width: 170, className: 'data-reference' },
   { key: 'name', label: '配件', minWidth: 260, className: 'data-primary' },
-  { key: 'version', label: '版本', width: 90 },
+  { key: 'finishingName', label: '表面效果', width: 120 },
 ]
 
 function splitLabel(label: string) {
@@ -29,7 +29,7 @@ function splitLabel(label: string) {
 }
 
 export function materialIdentity(source?: MaterialIdentitySource) {
-  if (!source) return { factoryCode: '', name: '', version: '' }
+  if (!source) return { factoryCode: '', name: '', finishingName: '' }
   const product = splitLabel(source.product || '')
   const material = splitLabel(source.material || '')
   const productName = source.product_name ?? product.name
@@ -38,6 +38,6 @@ export function materialIdentity(source?: MaterialIdentitySource) {
   return {
     factoryCode: (finished ? source.factory_code || product.number : source.material_no || source.part_no || material.number) || '—',
     name: (finished ? productName : [productName, materialName].filter(Boolean).join('-')) || '—',
-    version: source.version_value || '—',
+    finishingName: source.finishing_name || '—',
   }
 }

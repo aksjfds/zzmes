@@ -27,16 +27,16 @@ def list_products(*, search, customer_code, offset, limit, published_only, produ
         )
 
 
-def get_product(product_code, version, edition, *, published_only):
+def get_product(product_code, finishing_code, version, *, published_only):
     with SessionLocal() as session:
         # The response reads the revision, flat graph and shared BOM in separate queries.
         session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
-        return api.get_rebuilt_product(session, product_code, version, edition, published_only=published_only)
+        return api.get_rebuilt_product(session, product_code, finishing_code, version, published_only=published_only)
 
 
-def list_editions(product_code, *, published_only):
+def list_versions(product_code, *, published_only):
     with SessionLocal() as session:
-        return api.list_rebuilt_editions(session, product_code, published_only=published_only)
+        return api.list_rebuilt_versions(session, product_code, published_only=published_only)
 
 
 def search_customer_codes(*, customer_code, keyword, limit):
@@ -51,62 +51,62 @@ def create_product(payload):
         )
 
 
-def update_product(product_code, version, edition, payload):
+def update_product(product_code, finishing_code, version, payload):
     with SessionLocal.begin() as session:
         return api.update_rebuilt_product(
-            session, product_code, version, edition, payload,
+            session, product_code, finishing_code, version, payload,
             product_in_use=partial(has_protected_engineering_references, session),
         )
 
 
-def create_version(product_code, payload):
+def create_finishing(product_code, payload):
     with SessionLocal.begin() as session:
-        return api.create_rebuilt_version(session, product_code, payload)
+        return api.create_rebuilt_finishing(session, product_code, payload)
 
 
-def create_edition(product_code, version, payload):
+def create_version(product_code, finishing_code, payload):
     with SessionLocal.begin() as session:
-        return api.create_rebuilt_edition(session, product_code, version, payload)
+        return api.create_rebuilt_version(session, product_code, finishing_code, payload)
 
 
-def replace_customer_codes(product_code, version, edition, payload):
+def replace_customer_codes(product_code, finishing_code, version, payload):
     with SessionLocal.begin() as session:
         return api.replace_rebuilt_customer_codes(
-            session, product_code, version, edition, payload,
+            session, product_code, finishing_code, version, payload,
             missing_customer_codes=partial(missing_customer_codes, session),
         )
 
 
-def replace_bom(product_code, version, edition, payload):
+def replace_bom(product_code, finishing_code, version, payload):
     with SessionLocal.begin() as session:
         return api.replace_rebuilt_bom(
-            session, product_code, version, edition, payload,
-            version_in_use=partial(has_protected_engineering_references, session),
+            session, product_code, finishing_code, version, payload,
+            finishing_in_use=partial(has_protected_engineering_references, session),
         )
 
 
-def update_assembly_labels(product_code, version, edition, payload):
+def update_assembly_labels(product_code, finishing_code, version, payload):
     with SessionLocal.begin() as session:
         return api.update_rebuilt_assembly_labels(
-            session, product_code, version, edition, payload,
-            version_in_use=partial(has_protected_engineering_references, session),
+            session, product_code, finishing_code, version, payload,
+            finishing_in_use=partial(has_protected_engineering_references, session),
         )
 
 
-def save_route(product_code, version, edition, payload, *, allow_custom_assembly_numbers):
+def save_route(product_code, finishing_code, version, payload, *, allow_custom_assembly_numbers):
     with SessionLocal.begin() as session:
         references = partial(has_protected_engineering_references, session)
         return api.save_rebuilt_route(
-            session, product_code, version, edition, payload, operation_nodes=operation_departments(session),
-            version_in_use=references, edition_in_use=references,
+            session, product_code, finishing_code, version, payload, operation_nodes=operation_departments(session),
+            finishing_in_use=references, version_in_use=references,
             allow_custom_assembly_numbers=allow_custom_assembly_numbers,
         )
 
 
-def publish_edition(product_code, version, edition, payload):
+def publish_version(product_code, finishing_code, version, payload):
     with SessionLocal.begin() as session:
-        return api.publish_rebuilt_edition(
-            session, product_code, version, edition, payload, operation_nodes=operation_departments(session),
+        return api.publish_rebuilt_version(
+            session, product_code, finishing_code, version, payload, operation_nodes=operation_departments(session),
         )
 
 

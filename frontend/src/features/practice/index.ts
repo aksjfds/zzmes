@@ -38,7 +38,7 @@ export function lessonsFor(user: UserProfile | null): Lesson[] {
     fields: [input('撤回原因','数量有误')], confirm: '确认撤回', outcome: '已撤回本笔操作，保留原流水与撤回记录。' }, ['ledger:view'])
   for (const [permission, tab, title, field, value, outcome] of [
     ['stock:view',dept ? '库存' : '物料','查询仓库库存','仓位','半成品仓','半成品仓有 50 件主体，已完成打磨。'],
-    ['sales:stock','成品库存','查询成品库存','厂编','Z8739','成品仓1 同厂编两个版号共 80 件。'],
+    ['sales:stock','成品库存','查询成品库存','厂编','Z8739','成品仓1 同厂编两个版本共 80 件。'],
     ['sales:view','出库记录','查询出库记录','订单号','SO-001','已发货 50 件。'],
     ['plan:progress','生产计划','查看生产进度','计划号','P-001','任务 100 件，已合格入库 50 件。'],
     ['sales:ledger','操作流水','查询销售流水','订单号','SO-001','已找到销售出库记录 50 件。'],

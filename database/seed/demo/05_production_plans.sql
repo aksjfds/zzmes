@@ -10,7 +10,7 @@ INSERT INTO production_plan (
 );
 
 INSERT INTO production_plan_item (
-    plan_no, order_no, order_item_id, product_code, version, edition, quantity
+    plan_no, order_no, order_item_id, product_code, finishing_code, version, quantity
 ) VALUES (
     'P-3D6DA772', 'order01',
     (SELECT id FROM customer_order_item
@@ -20,12 +20,12 @@ INSERT INTO production_plan_item (
 
 -- 按发布时的任务顺序恢复，plan_id 指向生产计划明细。
 INSERT INTO operation_task (
-    plan_type, plan_id, product_code, version, edition, route_id, node_code,
+    plan_type, plan_id, product_code, finishing_code, version, route_id, node_code,
     operation_node_code, department_code, item_kind, item_code, task_quantity
 )
-SELECT 'production', i.id, i.product_code, i.version, i.edition,
+SELECT 'production', i.id, i.product_code, i.finishing_code, i.version,
        (SELECT id FROM product_route
-        WHERE product_code = i.product_code AND version = i.version AND edition = i.edition),
+        WHERE product_code = i.product_code AND finishing_code = i.finishing_code AND version = i.version),
        t.node_code, t.operation_node_code, t.department_code, t.item_kind, t.item_code, i.quantity
 FROM production_plan_item i
 CROSS JOIN (VALUES

@@ -31,7 +31,7 @@ def _check_node(node, part_quantities, operation_nodes, *, draft):
         raise _node_error('route_qc_type_missing', '请双击 QC 节点选择检验类型', node.code)
     if node.node_kind == 'part':
         if node.part_code not in part_quantities:
-            raise _node_error('route_part_missing', '配件起点必须引用该版本的配件 BOM', node.code)
+            raise _node_error('route_part_missing', '配件起点必须引用该表面效果的配件 BOM', node.code)
         if any(value is not None for value in (
             node.operation_node_code, node.assembly_code, node.outsource_process,
         )):
@@ -292,7 +292,7 @@ def _check_assembly_composition(bom, producers):
         collect_parts(assembly_code)
 
 
-def validate_edition_route(
+def validate_version_route(
     nodes,
     edges,
     *,
@@ -300,7 +300,7 @@ def validate_edition_route(
     operation_nodes: Mapping[str, str],
     complete: bool = False,
 ) -> dict[str, tuple[AssemblyChild, ...]]:
-    """Validate a normalized route and derive version-level direct assembly components."""
+    """Validate a normalized route and derive finishing_code-level direct assembly components."""
     by_no, incoming, outgoing = _index_route(nodes, edges, part_quantities, operation_nodes)
     reachable = _reachable_from_parts(by_no, outgoing)
     if complete:

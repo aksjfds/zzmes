@@ -72,7 +72,7 @@ PLAN_REPORT_VIEW = 'plan:report-view'
 PLAN_REPORT = 'plan:report-export'
 PREPARATION_ADD = 'preparation:add'
 PREPARATION_EDIT = 'preparation:edit'
-PRODUCT_VERSION = 'engineering:product:version'
+PRODUCT_FINISHING = 'engineering:product:version'
 PRODUCT_VERSION_PUBLISH = 'engineering:product:version-publish'
 PRODUCT_BOM = 'engineering:product:bom'
 PRODUCT_ASSEMBLY_BOM = 'engineering:product:assembly-bom'
@@ -98,7 +98,7 @@ ORDINARY_RECEIVE = {
 }
 
 PRODUCT_ROUTE_CREATE = 'engineering:product:route-create'
-PRODUCT_EDITION = 'engineering:product:edition'
+PRODUCT_VERSION = 'engineering:product:edition'
 PRODUCT_CODES = 'engineering:product:codes'
 CUSTOMER_ADD = 'customer:add'
 PREPARATION_VIEW = 'preparation:view'

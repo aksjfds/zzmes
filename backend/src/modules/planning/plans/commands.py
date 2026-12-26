@@ -51,8 +51,8 @@ PLAN_TRANSITIONS = {
 class PlanItemSnapshot:
     id: int
     product_code: str
+    finishing_code: str
     version: str
-    edition: str
     quantity: int
     order_item_id: int | None = None
     frozen: bool = False
@@ -120,7 +120,7 @@ def require_task_plan_available(
 
 def _item_snapshot(row: ProductionPlanItem | StockingPlanItem) -> PlanItemSnapshot:
     common = {
-        "id": row.id, "product_code": row.product_code, "version": row.version, "edition": row.edition,
+        "id": row.id, "product_code": row.product_code, "finishing_code": row.finishing_code, "version": row.version,
         "quantity": row.quantity,
     }
     if isinstance(row, ProductionPlanItem):
@@ -179,7 +179,7 @@ def _new_header(
 def _check_plan_item_keys(kind: PlanKind, items: Sequence[dict]) -> None:
     if not items:
         raise DomainError("plan_items_required", "计划必须至少填写一条明细", path="items")
-    product_fields = ("product_code", "version", "edition")
+    product_fields = ("product_code", "finishing_code", "version")
     key_fields = (*product_fields, "order_item_id" if kind == "production" else "part_code")
     keys = {tuple(item.get(field) for field in key_fields) for item in items}
     if len(keys) != len(items):
@@ -206,7 +206,7 @@ def _check_source(session: Session, order_no: str | None, source_no: str | None,
     for index, item in enumerate(items):
         original = originals.get(item["source_plan_item_id"])
         if original is None or any(item[key] != getattr(original, key)
-                                   for key in ("order_item_id", "product_code", "version", "edition")):
+                                   for key in ("order_item_id", "product_code", "finishing_code", "version")):
             raise DomainError("plan_source_mismatch", f"第 {index + 1} 行与原计划明细不符，请重新选择", path="items")
 
 
@@ -287,14 +287,14 @@ def _withdraw(session: Session, kind: PlanKind, plan: Plan) -> None:
 
 def _publish(session: Session, kind: PlanKind, plan: Plan, tasks: Sequence[dict], actor_id: int, now: datetime) -> None:
     item = PLAN_MODELS[kind][1]
-    statement = select(item.id, item.product_code, item.version, item.edition).where(item.plan_no == plan.no)
-    planned_items = {item_id: (product, version, edition) for item_id, product, version, edition in session.execute(statement)}
+    statement = select(item.id, item.product_code, item.finishing_code, item.version).where(item.plan_no == plan.no)
+    planned_items = {item_id: (product, finishing_code, version) for item_id, product, finishing_code, version in session.execute(statement)}
     item_ids = set()
     for task in tasks:
         item_id = task.get("plan_id")
         item_ids.add(item_id)
         if (task.get("plan_type") != kind
-                or planned_items.get(item_id) != (task.get("product_code"), task.get("version"), task.get("edition"))):
+                or planned_items.get(item_id) != (task.get("product_code"), task.get("finishing_code"), task.get("version"))):
             raise DomainError("plan_task_item_invalid", "工序任务与当前计划明细不一致", path="items")
     if not planned_items or item_ids != planned_items.keys():
         raise DomainError("plan_tasks_missing", "计划明细缺少有效工序任务", path="items")

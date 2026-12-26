@@ -20,7 +20,7 @@ def process_set_in_use(session, set_id):
     return session.scalar(select(task_process_sets().where(OperationTask.process_set_id == set_id).exists()))
 
 
-def has_protected_engineering_references(session, product_code, version=None, edition=None):
+def has_protected_engineering_references(session, product_code, finishing_code=None, version=None):
     production = select(ProductionPlanItem.id).join(
         ProductionPlan, ProductionPlan.no == ProductionPlanItem.plan_no,
     ).where(ProductionPlan.status.in_(("published", "completed")))
@@ -31,9 +31,9 @@ def has_protected_engineering_references(session, product_code, version=None, ed
     statements = []
     for query, model in ((production, ProductionPlanItem), (stocking, StockingPlanItem), (select(Stock.id), Stock)):
         query = query.where(model.product_code == product_code)
+        if finishing_code is not None:
+            query = query.where(model.finishing_code == finishing_code)
         if version is not None:
             query = query.where(model.version == version)
-        if edition is not None:
-            query = query.where(model.edition == edition)
         statements.append(query.exists())
     return bool(session.scalar(select(or_(*statements))))

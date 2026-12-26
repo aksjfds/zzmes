@@ -20,7 +20,7 @@ export type Task = {
   stamp_output_quantity: number
   stamp_input_quantity: number | null
   id: number; plan_type: 'production' | 'stocking'; plan_id: number; plan_no: string; order_no: string | null
-  product_code: string; product_name: string; version: string; edition: string
+  product_code: string; product_name: string; finishing_code: string; version: string
   node_code: string | null; operation_node_code: string; department_code: string; item_code: string; item_name: string
   task_quantity: number; due_date: string | null; process_set_id: number | null
   status: 'published' | 'completed'; frozen: boolean; plan_revision: number
@@ -48,7 +48,7 @@ export type DispatchMaterial = {
   has_executions: boolean
   active_repair?: ActiveRepair | null
   process_repairs: ProcessRepair[]
-  version: string; edition: string
+  finishing_code: string; version: string
   row_key: string
   process_names: Record<string, string>
   completed_processes: string[]
@@ -124,7 +124,7 @@ export type Inspection = {
   repair_next_step: string | null; passed_next_step: string | null
   source_operation: string; plan_no: string
   frozen: boolean
-  product_code: string; product_name: string; version: string; edition: string; submitted_quantity: number
+  product_code: string; product_name: string; finishing_code: string; version: string; submitted_quantity: number
   item_name: string; item_code: string
   inspector_name: string | null; scrap_quantity: number | null; lost_quantity: number | null
   passed_transferred: boolean; repair_transferred: boolean; scrap_transferred: boolean

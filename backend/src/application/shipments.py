@@ -24,7 +24,7 @@ def create_shipment(payload, *, request_id, actor):
     def perform(session, journal):
         order = lock_open_order(session, payload.order_no, purpose="shipment")
         items = lock_order_items(session, order.order_no, {line.order_item_id for line in payload.lines})
-        keys = api.stock_edition_keys(session, [line.stock_in_warehouse_id for line in payload.lines])
+        keys = api.stock_version_keys(session, [line.stock_in_warehouse_id for line in payload.lines])
         lock_material_subjects(session, (), products={key[0] for key in keys})
         return api.create_sales_shipment(session, journal, actor, payload, order, items,
                                          _designs(session, keys))
@@ -43,7 +43,7 @@ def act_shipment(number, payload, *, request_id, actor):
         if api.discover_shipment(session, number) != before:
             raise DomainError("sales_shipment_changed", "销售关联已变化，请重试", status_code=409)
         api.require_visible_shipment(session, actor, number)
-        keys = before.editions
+        keys = before.versions
         return api.confirm_sales_shipment(session, journal, actor, number, payload, items,
                                           _designs(session, keys), locks.deliveries)
     return execute_operation(request_id, actor, "sales_shipment_confirm", payload,

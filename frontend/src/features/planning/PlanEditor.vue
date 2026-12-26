@@ -32,7 +32,7 @@ function draft(item?: PlanItem): PlanLineDraft {
   const single = !item && order.value?.items.length === 1 ? order.value.items[0] : undefined
   return {
     key: ++nextKey, quantity: item?.quantity ?? (kind === 'stocking' ? 1 : undefined),
-    design: item && { product_code: item.product_code, version: item.version, edition: item.edition },
+    design: item && { product_code: item.product_code, finishing_code: item.finishing_code, version: item.version },
     order_item_id: item && 'order_item_id' in item ? item.order_item_id : single?.id,
     item_kind: part ? 'part' : 'finished',
     part_code: part?.part_code, first_node_code: part?.first_node_code,

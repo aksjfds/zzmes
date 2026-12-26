@@ -80,7 +80,7 @@ def stamp_material(session, actor, payload, permission):
     task, remaining = stamp_capacity(session, actor, payload.task_id, permission)
     if payload.quantity > remaining:
         raise DomainError("stamp_input_exceeded", f"投料和出料共用计划数量，剩余 {remaining} 件", status_code=409)
-    identity = StockIdentity(task.product_code, task.version, task.edition, task.item_code)
+    identity = StockIdentity(task.product_code, task.finishing_code, task.version, task.item_code)
     stock_id = ensure_stock_identities(session, [identity])[identity]
     spec = ProgressSpec(stock_id, task.route_id, process_task_id=task.id)
     progress_id = reuse_stock_progress(session, [spec])[spec]

@@ -1,10 +1,10 @@
 import type { OrderStatus } from '@/features/orders'
-import type { ProductEditionKey } from '@/features/engineering'
+import type { ProductVersionKey } from '@/features/engineering'
 
 export type PlanStatus = 'draft' | 'published' | 'cancelled' | 'completed'
 export type PlanAction = 'publish' | 'withdraw' | 'complete' | 'cancel'
 export type PlanKind = 'production' | 'stocking'
-export type PlanItemInput = ProductEditionKey & { quantity: number } & (
+export type PlanItemInput = ProductVersionKey & { quantity: number } & (
   | { order_item_id: number; source_plan_item_id?: number | null }
   | { item_kind: 'finished' }
   | { item_kind: 'part'; part_code: string; first_node_code: string; entry_node_code: string | null; qc_node_code: string | null }
@@ -50,7 +50,7 @@ export type PreparationOptions = {
 
 export type PlanLineDraft = {
   key: number
-  design?: ProductEditionKey
+  design?: ProductVersionKey
   quantity?: number
   order_item_id?: number
   item_kind: 'finished' | 'part'

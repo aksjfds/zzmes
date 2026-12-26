@@ -41,10 +41,10 @@ def _warehouse(query, actor, code):
 def _labels(query, source):
     labels = material_labels_projection()
     return query.outerjoin(labels, and_(
-        labels.c.product_code == source.product_code, labels.c.version == source.version,
+        labels.c.product_code == source.product_code, labels.c.finishing_code == source.finishing_code,
         labels.c.item_code == source.item_code,
     )).add_columns(
-        func.concat_ws("\n", func.concat(source.product_code, "-", source.version, source.edition),
+        func.concat_ws("\n", func.concat(source.product_code, "-", source.finishing_code, source.version),
                        labels.c.product_name).label("factory"),
         func.concat_ws(" · ", source.item_code, labels.c.item_name).label("material"),
     )

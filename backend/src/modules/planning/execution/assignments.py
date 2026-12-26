@@ -116,7 +116,7 @@ def create_assignment(session, journal, actor, config, payload):
         if (balance.task_id != task.id or balance.department_code != task.department_code
                 or balance.work_status != "idle" or balance.quality_status not in {"passed", "unclassified"}
                 or balance.processing_worker_code is not None or balance.inspection_worker_code is not None
-                or (stock.product_code, stock.version, stock.edition) != (task.product_code, task.version, task.edition)
+                or (stock.product_code, stock.finishing_code, stock.version) != (task.product_code, task.finishing_code, task.version)
                 or (spec.completed_processes and spec.process_task_id != task.id)):
             raise DomainError("assignment_source_denied", "只能派工本任务内空闲、无人持有且非返修/报废的物料")
         if task.node_code in spec.completed_operations:
@@ -131,7 +131,7 @@ def create_assignment(session, journal, actor, config, payload):
         source.quantity for source in sources if not progresses[source.balance.progress_id].completed_processes
     )
     _require_initial_capacity(session, task, initial)
-    identity = StockIdentity(task.product_code, task.version, task.edition, task.item_code)
+    identity = StockIdentity(task.product_code, task.finishing_code, task.version, task.item_code)
     output_stock_id = ensure_stock_identities(session, [identity])[identity]
     number = f"A-{journal.no}"
     session.add(Assignment(no=number, **fact_values(journal, actor), task_id=task.id,

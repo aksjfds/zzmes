@@ -11,7 +11,7 @@ import { formatTimeCell } from '@/shared/format/dateTime'
 import { useCompactViewport } from '@/shared/layout/useCompactViewport'
 import PageHeader from '@/shared/layout/PageHeader.vue'
 import LoadErrorAlert from '@/shared/feedback/LoadErrorAlert.vue'
-import { productEditionKey, productVersionStatusLabels, type ProductSummary } from '../domain/types'
+import { productVersionKey, productVersionStatusLabels, type ProductSummary } from '../domain/types'
 import { useEngineeringProductsStore } from '../stores/engineeringProducts'
 import { getApiErrorDetail } from '@/shared/api/request'
 import { queryCustomers } from '@/features/customers'
@@ -26,8 +26,8 @@ const customer = ref<string>()
 const sortOrder = ref<'ascending' | 'descending' | null>('descending')
 const page = ref(1)
 const focusedProductCode = ref<string | null>(null)
-function openEdition({ product_code, version, edition }: ProductSummary) {
-  return router.push({ name: 'engineering-product-edit', query: { product_code, version, edition } })
+function openVersion({ product_code, finishing_code, version }: ProductSummary) {
+  return router.push({ name: 'engineering-product-edit', query: { product_code, finishing_code, version } })
 }
 let pageBeforeFocus = 1
 const pageSize = 50
@@ -95,7 +95,7 @@ onMounted(() => {
 <template>
   <main class="page-shell">
     <PageHeader section-name="工程管理" page-title="工程资料" />
-    <DataTableCard class="content-card" v-model:search="keyword" search-placeholder="客户、客编、厂编或品名">
+    <DataTableCard class="content-card" v-model:search="keyword" search-placeholder="客户、客编、厂编、品名或表面效果">
       <template #title>产品目录</template>
       <template #actions>
         <RefreshButton :loading="loading" @refresh="invalidateQueries(); load()" />
@@ -109,7 +109,7 @@ onMounted(() => {
       <LoadErrorAlert :message="customerError" @retry="loadCustomers" />
       <ElAlert v-if="total > maxResults" :title="`共 ${total} 条，仅显示前 100 页，请缩小范围`" type="info" :closable="false" />
       <LoadErrorAlert :message="productsError" :loading="loading" @retry="load" />
-      <ResizableTable width-key="engineering.products" v-loading="loading" :data="products" :row-key="productEditionKey"
+      <ResizableTable width-key="engineering.products" v-loading="loading" :data="products" :row-key="productVersionKey"
         :default-sort="{ prop: 'updated_at', order: 'descending' }" :empty-text="emptyText"
         @sort-change="sortProducts">
         <ElTableColumn label="客户" min-width="200" column-key="customer_code">
@@ -137,10 +137,11 @@ onMounted(() => {
           <template #default="{ row }">
             <ElButton link type="primary" class="record-title product-scope"
               :aria-pressed="focusedProductCode === row.product_code"
-              :title="focusedProductCode === row.product_code ? '恢复产品目录' : '查看全部版本'"
+              :title="focusedProductCode === row.product_code ? '恢复产品目录' : '查看全部表面效果和版本'"
               @click="toggleProduct(row.product_code)">{{ row.product_name }}</ElButton>
           </template>
         </ElTableColumn>
+        <ElTableColumn prop="finishing_name" label="表面效果" min-width="128" />
         <ElTableColumn label="状态" width="92">
           <template #default="{ row }">
             <ElTag size="small" :type="row.state === 'published' ? 'success' : 'warning'" effect="light">
@@ -155,7 +156,7 @@ onMounted(() => {
               <ElButton
                 v-permission="PRODUCT_PERMISSIONS.view"
                 link
-                @click="openEdition(row)"
+                @click="openVersion(row)"
               >查看</ElButton>
             </div>
           </template>

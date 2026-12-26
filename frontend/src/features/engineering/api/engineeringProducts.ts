@@ -1,10 +1,10 @@
 import { service } from '@/shared/api/request'
 import type {
   AssemblyBomLabelUpdate, BomItem, CreateProductPayload, CustomerMapping,
-  ProductChoice, ProductEdition, ProductEditionDetail, ProductEditionKey, ProductRoute, ProductSummary,
+  ProductChoice, ProductFinishing, ProductVersion, ProductVersionDetail, ProductVersionKey, ProductRoute, ProductSummary,
 } from '../domain/types'
 
-type DetailEnvelope = { data: ProductEditionDetail }
+type DetailEnvelope = { data: ProductVersionDetail }
 
 export async function queryCustomerCodes(customer_code: string, keyword: string, signal: AbortSignal) {
   const response = await service.get<{ data: ProductChoice[] }>('/products/customer-codes', {
@@ -28,17 +28,17 @@ export async function queryProducts(
   return { items: response.data.data, total: response.data.total }
 }
 
-function editionParams({ product_code, version, edition }: ProductEditionKey) {
-  return { product_code, version, edition }
+function versionParams({ product_code, finishing_code, version }: ProductVersionKey) {
+  return { product_code, finishing_code, version }
 }
 
-export async function queryProductEdition(key: ProductEditionKey, signal?: AbortSignal, lookup?: 'catalog' | 'dialog') {
-  const response = await service.get<DetailEnvelope>('/products/detail', { params: editionParams(key), signal, catalogLookup: lookup === 'catalog', dialogLookup: lookup === 'dialog' })
+export async function queryProductVersion(key: ProductVersionKey, signal?: AbortSignal, lookup?: 'catalog' | 'dialog') {
+  const response = await service.get<DetailEnvelope>('/products/detail', { params: versionParams(key), signal, catalogLookup: lookup === 'catalog', dialogLookup: lookup === 'dialog' })
   return response.data.data
 }
 
-export async function queryProductEditions(product_code: string) {
-  const response = await service.get<{ data: ProductEdition[] }>('/products/editions', { params: { product_code } })
+export async function queryProductVersions(product_code: string) {
+  const response = await service.get<{ data: ProductVersion[] }>('/products/versions', { params: { product_code } })
   return response.data.data
 }
 
@@ -47,29 +47,29 @@ export async function createProduct(payload: CreateProductPayload) {
   return response.data.data
 }
 
-export async function createProductVersion(source: ProductSummary, version: string, edition: string) {
-  const response = await service.post<DetailEnvelope>('/products/versions', {
-    expected_revision: source.revision, source_version: source.version, source_edition: source.edition, version, edition,
+export async function createProductFinishing(source: ProductSummary, finishing: ProductFinishing, version: string) {
+  const response = await service.post<DetailEnvelope>('/products/finishings', {
+    expected_revision: source.revision, source_finishing_code: source.finishing_code, source_version: source.version, ...finishing, version,
   }, { params: { product_code: source.product_code } })
   return response.data.data
 }
 
-export async function createProductEdition(source: ProductSummary, edition: string, copyRoute: boolean) {
-  const response = await service.post<DetailEnvelope>('/products/editions', {
-    expected_revision: source.revision, source_edition: copyRoute ? source.edition : null, edition,
-  }, { params: { product_code: source.product_code, version: source.version } })
+export async function createProductVersion(source: ProductSummary, version: string, copyRoute: boolean) {
+  const response = await service.post<DetailEnvelope>('/products/versions', {
+    expected_revision: source.revision, source_version: copyRoute ? source.version : null, version,
+  }, { params: { product_code: source.product_code, finishing_code: source.finishing_code } })
   return response.data.data
 }
 
-export async function publishProductEdition(product: ProductSummary) {
-  const response = await service.post<DetailEnvelope>('/products/editions/publish', {
+export async function publishProductVersion(product: ProductSummary) {
+  const response = await service.post<DetailEnvelope>('/products/versions/publish', {
     expected_revision: product.revision,
-  }, { params: editionParams(product) })
+  }, { params: versionParams(product) })
   return response.data.data
 }
 
 type ProductUpdate = {
-  detail: { product_name: string }
+  detail: { product_name: string; finishing_name: string }
   'customer-codes': { customer_codes: CustomerMapping[] }
   bom: { bom_items: BomItem[] }
   'assembly-bom': { items: AssemblyBomLabelUpdate[] }
@@ -79,6 +79,6 @@ type ProductUpdate = {
 export async function updateProduct<K extends keyof ProductUpdate>(product: ProductSummary, section: K, payload: ProductUpdate[K]) {
   const response = await service.put<DetailEnvelope>(`/products/${section}`, {
     ...payload, expected_revision: product.revision,
-  }, { params: editionParams(product) })
+  }, { params: versionParams(product) })
   return response.data.data
 }

@@ -209,8 +209,8 @@ def discover_material(session, *, request_no=None, move_no=None):
     return MaterialBinding(tuple(sorted(task_ids)), tuple(docs), head.move_type)
 
 
-def stock_edition_keys(session, ids):
-    return frozenset((stock.product_code, stock.version, stock.edition)
+def stock_version_keys(session, ids):
+    return frozenset((stock.product_code, stock.finishing_code, stock.version)
                      for _, stock in warehouse_stocks(session, ids).values())
 
 
